@@ -276,6 +276,18 @@ const apiWorkerLaunchWorkOrderWriteModelPath = path.join(
   "api-worker",
   "launchWorkOrderWriteModel.ts"
 );
+const apiWorkerLaunchReadinessWriteModelPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "launchReadinessWriteModel.ts"
+);
+const apiWorkerLaunchReadinessWriteModelTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "launchReadinessWriteModel.test.ts"
+);
 const apiWorkerInvitationAcceptWriteRoutesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1250,6 +1262,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "tenantLaunchActivationWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "tenantLaunchSignOffWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "launchWorkOrderWriteModel.test.ts"),
+  path.join("cloudflare", "api-worker", "launchReadinessWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "launchWorkOrderUpdateWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "launchWorkOrderSlaMonitorWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "launchWorkOrderSlaReviewWriteRoutes.test.ts"),
@@ -5738,6 +5751,89 @@ function checkApiWorkerLaunchWorkOrderWriteModelBoundary(
   });
 }
 
+function checkApiWorkerLaunchReadinessWriteModelBoundary(
+  apiWorkerSource,
+  launchReadinessWriteModelSource,
+  launchReadinessWriteModelTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/launchReadinessWriteModel",
+    "createLaunchReadinessWriteModel",
+    "hardenAdoptionReadinessInPostgres",
+    "hardenAdoptionReadinessInTransaction",
+    "hardenLaunchApprovalInPostgres",
+    "hardenLaunchReadinessInPostgres"
+  ];
+  const exclusiveModuleFragments = [
+    "export function createLaunchReadinessWriteModel",
+    "function defaultWorkerLaunchReadinessNote(",
+    "function launchReadinessHardeningAuditMetadata(",
+    "function buildWorkerLaunchReadinessFromChecklistItems(",
+    "async function readWorkerLaunchEvidencePacketInTransaction(",
+    "function launchApprovalHardeningAuditMetadata(",
+    "async function hardenLaunchReadinessInPostgres(",
+    "async function hardenLaunchApprovalInTransaction(",
+    "async function hardenLaunchApprovalInPostgres(",
+    "async function hardenAdoptionReadinessInTransaction(",
+    "async function hardenAdoptionReadinessInPostgres(",
+    "launch_readiness_hardening_write_model_rollback_failed",
+    "launch_approval_hardening_write_model_rollback_failed",
+    "adoption_readiness_hardening_write_model_rollback_failed"
+  ];
+  const sharedDependencyFragments = [
+    "tenantExternalKeyToUuid",
+    "requiredSessionProof",
+    "authorizeWorkerSessionForRoute",
+    "readPolicyReadinessEvidencePacketsInTransaction",
+    "canManageAllLaunchWorkOrdersForAuthority",
+    "appendAuditLogEntry",
+    "upsertOperationalRecord",
+    "hardenLmsReadinessInTransaction",
+    "completeAdoptionReadinessMilestonesInTransaction",
+    "publishAdoptionReadinessAssignmentsInTransaction",
+    "workerLaunchReadinessWarningCheckTitles"
+  ];
+  const requiredTestFragments = [
+    "createLaunchReadinessWriteModel",
+    "launch_readiness_hardening_scope_denied",
+    "SELECT set_config('app.tenant_id', $1, true)",
+    "BEGIN ISOLATION LEVEL SERIALIZABLE",
+    "ROLLBACK"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingModuleFragments = [
+    ...exclusiveModuleFragments,
+    ...sharedDependencyFragments
+  ].filter((fragment) => !launchReadinessWriteModelSource.includes(fragment));
+  const missingTestFragments = requiredTestFragments.filter(
+    (fragment) => !launchReadinessWriteModelTestSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = exclusiveModuleFragments
+    .filter((fragment) => fragment !== "export function createLaunchReadinessWriteModel")
+    .filter((fragment) => apiWorkerSource.includes(fragment));
+
+  if (
+    missingWorkerFragments.length ||
+    missingModuleFragments.length ||
+    missingTestFragments.length ||
+    unsafeWorkerFragments.length
+  ) {
+    return failed("cloudflare-api-worker-launch-readiness-write-model-boundary", {
+      missingModuleFragments,
+      missingTestFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-launch-readiness-write-model-boundary", {
+    boundary: path.relative(rootDir, apiWorkerLaunchReadinessWriteModelPath),
+    test: path.relative(rootDir, apiWorkerLaunchReadinessWriteModelTestPath)
+  });
+}
+
 function checkApiWorkerRequestPrimitivesBoundary(
   apiWorkerSource,
   requestPrimitivesSource,
@@ -8696,6 +8792,8 @@ async function main() {
     apiWorkerDataGovernanceWriteModelSource,
     apiWorkerTenantSettingsWriteModelSource,
     apiWorkerLaunchWorkOrderWriteModelSource,
+    apiWorkerLaunchReadinessWriteModelSource,
+    apiWorkerLaunchReadinessWriteModelTestSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -8892,6 +8990,8 @@ async function main() {
       fs.readFile(apiWorkerDataGovernanceWriteModelPath, "utf8"),
       fs.readFile(apiWorkerTenantSettingsWriteModelPath, "utf8"),
       fs.readFile(apiWorkerLaunchWorkOrderWriteModelPath, "utf8"),
+      fs.readFile(apiWorkerLaunchReadinessWriteModelPath, "utf8"),
+      fs.readFile(apiWorkerLaunchReadinessWriteModelTestPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteModelPath, "utf8"),
@@ -9089,6 +9189,7 @@ async function main() {
     apiWorkerDataGovernanceWriteModelSource,
     apiWorkerTenantSettingsWriteModelSource,
     apiWorkerLaunchWorkOrderWriteModelSource,
+    apiWorkerLaunchReadinessWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -9422,6 +9523,11 @@ async function main() {
       apiWorkerSource,
       apiWorkerLaunchWorkOrderWriteModelSource
     ),
+    checkApiWorkerLaunchReadinessWriteModelBoundary(
+      apiWorkerSource,
+      apiWorkerLaunchReadinessWriteModelSource,
+      apiWorkerLaunchReadinessWriteModelTestSource
+    ),
     checkApiWorkerSnapshotBoundary(apiWorkerRouteSource, apiWorkerSnapshotReadModelSource),
     checkApiWorkerRateLimitRouteBoundary(
       [
@@ -9452,7 +9558,8 @@ async function main() {
         apiWorkerIdpDirectoryWriteModelSource,
         apiWorkerDataGovernanceWriteModelSource,
         apiWorkerTenantSettingsWriteModelSource,
-        apiWorkerLaunchWorkOrderWriteModelSource
+        apiWorkerLaunchWorkOrderWriteModelSource,
+        apiWorkerLaunchReadinessWriteModelSource
       ].join("\n"),
       apiWorkerTestSource,
       apiWorkerPostgresTransactionSource,
