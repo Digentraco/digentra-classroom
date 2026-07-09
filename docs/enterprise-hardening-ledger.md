@@ -32,6 +32,13 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `c1694e6` recorded Slice S44i continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `33a9a2c` roster-import issue parser extraction, canonical type-ownership
+  gate, 29,800 line ratchet, local verification evidence, and no-remote-state
+  boundary survive context compaction and satisfy the continuity-ledger gate.
+
 - 2026-07-10: Commit `33a9a2c` completed Slice S44i by extracting roster-import
   issue status parsing, its writable-status set, and both status/input types
   into `cloudflare/api-worker/rosterImportIssuePrimitives.ts` (78 lines).
