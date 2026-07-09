@@ -5762,7 +5762,12 @@ function checkApiWorkerLaunchReadinessWriteModelBoundary(
     "hardenAdoptionReadinessInPostgres",
     "hardenAdoptionReadinessInTransaction",
     "hardenLaunchApprovalInPostgres",
-    "hardenLaunchReadinessInPostgres"
+    "hardenLaunchReadinessInPostgres",
+    "hardenRenewalReadinessInPostgres",
+    "hardenPolicyReadinessInPostgres",
+    "createLaunchApprovalWorkOrdersInPostgres",
+    "activateTenantLaunchInPostgres",
+    "signOffTenantLaunchInPostgres"
   ];
   const exclusiveModuleFragments = [
     "export function createLaunchReadinessWriteModel",
@@ -5776,9 +5781,27 @@ function checkApiWorkerLaunchReadinessWriteModelBoundary(
     "async function hardenLaunchApprovalInPostgres(",
     "async function hardenAdoptionReadinessInTransaction(",
     "async function hardenAdoptionReadinessInPostgres(",
+    "function defaultWorkerRenewalReadinessNote(",
+    "function workerRenewalReportExportTypes(",
+    "async function createReportExportInTransaction(",
+    "async function reviewTenantHealthInTransaction(",
+    "async function completeRenewalMilestoneInTransaction(",
+    "async function completeRenewalOpenWorkOrdersInTransaction(",
+    "async function readRenewalEvidenceInTransaction(",
+    "function renewalReadinessHardenedAuditMetadata(",
+    "async function hardenRenewalReadinessInPostgres(",
+    "async function hardenPolicyReadinessInPostgres(",
+    "async function createLaunchApprovalWorkOrdersInPostgres(",
+    "async function activateTenantLaunchInPostgres(",
+    "async function signOffTenantLaunchInPostgres(",
     "launch_readiness_hardening_write_model_rollback_failed",
     "launch_approval_hardening_write_model_rollback_failed",
-    "adoption_readiness_hardening_write_model_rollback_failed"
+    "adoption_readiness_hardening_write_model_rollback_failed",
+    "renewal_readiness_hardening_write_model_rollback_failed",
+    "policy_readiness_hardening_write_model_rollback_failed",
+    "launch_approval_work_order_write_model_rollback_failed",
+    "tenant_launch_activation_write_model_rollback_failed",
+    "tenant_launch_sign_off_write_model_rollback_failed"
   ];
   const sharedDependencyFragments = [
     "tenantExternalKeyToUuid",
@@ -5791,11 +5814,30 @@ function checkApiWorkerLaunchReadinessWriteModelBoundary(
     "hardenLmsReadinessInTransaction",
     "completeAdoptionReadinessMilestonesInTransaction",
     "publishAdoptionReadinessAssignmentsInTransaction",
-    "workerLaunchReadinessWarningCheckTitles"
+    "workerLaunchReadinessWarningCheckTitles",
+    "commitTenantLaunchGateAuditAndReject",
+    "launchWorkOrderOrganizationUnitsSql",
+    "launchWorkOrderSlaReviewForUpdateSql",
+    "policyViolationsForWorkOrdersForUpdateSql",
+    "workerLaunchWorkOrderRecordWrite",
+    "workerPolicyViolationRecordWrite",
+    "workerReportExportRecordWrite",
+    "readWorkerReportExportMetrics",
+    "workerTenantHealthReviewNotification",
+    "buildWorkerRenewalEvidencePacket",
+    "buildWorkerPolicyRemediationEvidence",
+    "buildLaunchWorkOrderQueueSummary",
+    "buildWorkerLaunchApprovalRequirementWorkOrder",
+    "workerLaunchApprovalWorkOrderNotification"
   ];
   const requiredTestFragments = [
     "createLaunchReadinessWriteModel",
     "launch_readiness_hardening_scope_denied",
+    "renewal_adoption_dependency_failed",
+    "policy_readiness_hardening_scope_denied",
+    "launch_approval_work_order_scope_denied",
+    "tenant_launch_activation_status_blocked",
+    "tenant_launch_sign_off_gate_blocked",
     "SELECT set_config('app.tenant_id', $1, true)",
     "BEGIN ISOLATION LEVEL SERIALIZABLE",
     "ROLLBACK"
