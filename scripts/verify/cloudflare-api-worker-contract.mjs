@@ -258,6 +258,12 @@ const apiWorkerIdpDirectoryWriteModelPath = path.join(
   "api-worker",
   "idpDirectoryWriteModel.ts"
 );
+const apiWorkerDataGovernanceWriteModelPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "dataGovernanceWriteModel.ts"
+);
 const apiWorkerInvitationAcceptWriteRoutesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1297,7 +1303,8 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "approvalsWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "curriculumWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "rosterOperationsWriteModel.test.ts"),
-  path.join("cloudflare", "api-worker", "idpDirectoryWriteModel.test.ts")
+  path.join("cloudflare", "api-worker", "idpDirectoryWriteModel.test.ts"),
+  path.join("cloudflare", "api-worker", "dataGovernanceWriteModel.test.ts")
 ];
 const packageJsonPath = path.join(rootDir, "package.json");
 const serverApiDir = path.join(rootDir, "server", "api");
@@ -5427,6 +5434,113 @@ function checkApiWorkerIdpDirectoryWriteModelBoundary(
   });
 }
 
+function checkApiWorkerDataGovernanceWriteModelBoundary(
+  apiWorkerSource,
+  dataGovernanceWriteModelSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/dataGovernanceWriteModel",
+    "createDataGovernanceWriteModel",
+    "createDataExportInPostgres",
+    "createDataRetentionRunInPostgres",
+    "createDataSubjectRequestInPostgres",
+    "createReportExportInPostgres",
+    "hardenDataGovernanceReadinessInPostgres",
+    "updateDataSubjectRequestStatusInPostgres"
+  ];
+  const requiredModuleFragments = [
+    "const dataSubjectRequestForStatusForUpdateSql =",
+    "const dataSubjectRequestsForHardeningForUpdateSql =",
+    "const dataSubjectRequestCreateStudentForUpdateSql =",
+    "const dataExportStudentForScopeSql =",
+    "const dataExportOrganizationUnitForScopeSql =",
+    "const dataExportStudentsRecordCountSql =",
+    "const dataExportResourcesRecordCountSql =",
+    "const dataExportAuditRecordCountSql =",
+    "const dataExportTenantRecordCountSql =",
+    "const dataRetentionTenantPolicyForUpdateSql =",
+    "const dataRetentionSummarySql =",
+    "const dataRetentionPolicyViolationSoftDeleteSql =",
+    "const dataRetentionExpiredSessionDeleteSql =",
+    "const dataRetentionExpiredInvitationSoftDeleteSql =",
+    "function generatedWorkerDataExportExternalKey(",
+    "function workerDataExportRecordCount(",
+    "function emptyWorkerDataRetentionSummary(",
+    "function generatedWorkerDataRetentionRunExternalKey(",
+    "function workerDataRetentionSummaryFromRow(",
+    "async function readWorkerDataRetentionSummary(",
+    "async function workerDataRetentionRemovedCount(",
+    "async function applyWorkerDataRetentionCleanup(",
+    "function buildWorkerDataRetentionRun(",
+    "function workerDataRetentionRunRecordWrite(",
+    "function dataRetentionRunAuditMetadata(",
+    "async function assertWorkerDataExportScopeReferences(",
+    "async function readWorkerDataExportRecordCount(",
+    "function buildWorkerDataExport(",
+    "function workerDataExportRecordWrite(",
+    "function dataExportCompletedAuditMetadata(",
+    "function dataExportRequestedAuditMetadata(",
+    "function dataSubjectRequestInvalidPayload(",
+    "function isTerminalDataSubjectRequestStatus(",
+    "function dataSubjectRequestStatus(",
+    "function dataSubjectRequestType(",
+    "function requiredDataSubjectRequestText(",
+    "function optionalDataSubjectRequestText(",
+    "function requiredDataSubjectRequestTimestamp(",
+    "function optionalDataSubjectRequestTimestamp(",
+    "async function dataSubjectRequestFromOperationalRow(",
+    "function applyWorkerDataSubjectRequestStatusUpdate(",
+    "function workerDataSubjectRequestRecordWrite(",
+    "function dataSubjectRequestAuditMetadata(",
+    "function generatedWorkerDataSubjectRequestExternalKey(",
+    "function dataSubjectRequestStudentFromRow(",
+    "function buildWorkerDataSubjectRequest(",
+    "function dataSubjectRequestCreatedAuditMetadata(",
+    "async function createDataRetentionRunInPostgres(",
+    "async function createDataExportInPostgres(",
+    "async function createReportExportInPostgres(",
+    "async function createDataSubjectRequestInPostgres(",
+    "async function updateDataSubjectRequestStatusInPostgres(",
+    "async function hardenDataGovernanceReadinessInPostgres(",
+    "readReportExportMetrics",
+    "reportExportPeriod",
+    "generatedReportExportExternalKey"
+  ];
+  const forbiddenWorkerFragments = requiredModuleFragments.filter(
+    (fragment) =>
+      ![
+        "readReportExportMetrics",
+        "reportExportPeriod",
+        "generatedReportExportExternalKey"
+      ].includes(fragment)
+  );
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingModuleFragments = requiredModuleFragments.filter(
+    (fragment) => !dataGovernanceWriteModelSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    missingModuleFragments.length ||
+    unsafeWorkerFragments.length
+  ) {
+    return failed("cloudflare-api-worker-data-governance-write-model-boundary", {
+      missingModuleFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-data-governance-write-model-boundary", {
+    boundary: path.relative(rootDir, apiWorkerDataGovernanceWriteModelPath)
+  });
+}
+
 function checkApiWorkerRequestPrimitivesBoundary(
   apiWorkerSource,
   requestPrimitivesSource,
@@ -8382,6 +8496,7 @@ async function main() {
     apiWorkerCurriculumWriteModelSource,
     apiWorkerRosterOperationsWriteModelSource,
     apiWorkerIdpDirectoryWriteModelSource,
+    apiWorkerDataGovernanceWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -8575,6 +8690,7 @@ async function main() {
       fs.readFile(apiWorkerCurriculumWriteModelPath, "utf8"),
       fs.readFile(apiWorkerRosterOperationsWriteModelPath, "utf8"),
       fs.readFile(apiWorkerIdpDirectoryWriteModelPath, "utf8"),
+      fs.readFile(apiWorkerDataGovernanceWriteModelPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteModelPath, "utf8"),
@@ -8769,6 +8885,7 @@ async function main() {
     apiWorkerCurriculumWriteModelSource,
     apiWorkerRosterOperationsWriteModelSource,
     apiWorkerIdpDirectoryWriteModelSource,
+    apiWorkerDataGovernanceWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -9090,6 +9207,10 @@ async function main() {
       apiWorkerSource,
       apiWorkerIdpDirectoryWriteModelSource
     ),
+    checkApiWorkerDataGovernanceWriteModelBoundary(
+      apiWorkerSource,
+      apiWorkerDataGovernanceWriteModelSource
+    ),
     checkApiWorkerSnapshotBoundary(apiWorkerRouteSource, apiWorkerSnapshotReadModelSource),
     checkApiWorkerRateLimitRouteBoundary(
       [
@@ -9117,7 +9238,8 @@ async function main() {
         apiWorkerApprovalsWriteModelSource,
         apiWorkerCurriculumWriteModelSource,
         apiWorkerRosterOperationsWriteModelSource,
-        apiWorkerIdpDirectoryWriteModelSource
+        apiWorkerIdpDirectoryWriteModelSource,
+        apiWorkerDataGovernanceWriteModelSource
       ].join("\n"),
       apiWorkerTestSource,
       apiWorkerPostgresTransactionSource,
