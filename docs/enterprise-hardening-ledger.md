@@ -32,6 +32,50 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `50cd16e` completed Slice S27b
+  (`docs/enterprise-worker-monolith-split-plan.md` Wave 7), moving the remaining
+  launch readiness mutation chain -- `hardenRenewalReadinessInPostgres`,
+  `hardenPolicyReadinessInPostgres`,
+  `createLaunchApprovalWorkOrdersInPostgres`, `activateTenantLaunchInPostgres`,
+  and `signOffTenantLaunchInPostgres` -- plus the renewal/report-export,
+  tenant-health, customer-success, policy/work-order, and launch gate helper
+  chain into `cloudflare/api-worker/launchReadinessWriteModel.ts` (4,061
+  lines).
+
+  The Worker shell now wires that chain through explicit dependency injection:
+  SQL strings, row mappers, policy/readiness evidence builders, report-export
+  builders, audit metadata builders, operational-record writers, tenant launch
+  gate audit/reject helpers, notification writers, and work-order writers remain
+  visible at the factory boundary. This preserves the existing enterprise
+  contracts: Clerk/session authority still enters through the route auth helper,
+  tenant RLS is still set with `set_config('app.tenant_id', ...)` before
+  business side effects, launch/work-order scope checks still fail closed, and
+  blocked activation/sign-off gates still reject before unsafe persistence.
+
+  `launchReadinessWriteModel.test.ts` now has 6 focused tests proving
+  RLS-first transaction order and rollback-before-side-effects for launch
+  readiness scope denial, renewal child hardening failure, policy readiness
+  scope denial, launch approval work-order scope denial, tenant activation
+  status blocking, and launch sign-off gate blocking. The Cloudflare contract
+  verifier's `cloudflare-api-worker-launch-readiness-write-model-boundary`
+  ratchet now requires the S27b methods/helpers/rollback codes in the module and
+  forbids their drift back into `cloudflare/api-worker.ts`.
+
+  Verification passed locally: focused S27 module tests 6/6,
+  `npm run typecheck -- --pretty false`,
+  `npm run verify:cloudflare-api-worker` 59/59 with 166 behavior files / 2,910
+  tests, full `npm test` 597 files / 5,576 tests,
+  `npm run verify:enterprise-security-baseline`,
+  `npm run verify:enterprise-continuity-ledger`, and `git diff --check`. The
+  Worker line-budget report now counts `cloudflare/api-worker.ts` at 37,273
+  lines with 12,127 lines of headroom under the 49,400 ratchet; inline
+  `*InPostgres` commands dropped from 13 to 8.
+
+  No Cloudflare publish, protected GitHub environment mutation, Clerk/KMS
+  credential mutation, managed PostgreSQL smoke, live IdP/provider call, or
+  other remote production state change was performed. This is local regression
+  and static-boundary evidence only; live production evidence gates remain open.
+
 - 2026-07-09: Commits `63dc541` and `5c661f9` landed Slice S27a
   (`docs/enterprise-worker-monolith-split-plan.md` Wave 7), extracting the first
   half of the launch readiness mutation chain --
