@@ -141,6 +141,7 @@ import {
   stringArrayFromPg,
   type WorkerSessionAuthority
 } from "./api-worker/sessionAuthority";
+import { createIdempotency } from "./api-worker/idempotency";
 import { generateResourceInputFromRequest } from "./api-worker/generateResourcePrimitives";
 import { registerWorkerCompliancePolicyWriteRoutes } from "./api-worker/compliancePolicyWriteRoutes";
 import { registerWorkerCurriculumStandardWriteRoutes } from "./api-worker/curriculumStandardWriteRoutes";
@@ -1906,17 +1907,6 @@ type WorkerAiJobGovernanceDecision = {
   modelConfigId: string;
 };
 
-type WorkerIdempotencyClaim =
-  | {
-      recordId: string;
-      status: "started";
-    }
-  | {
-      responseBody: Record<string, unknown>;
-      responseStatus: number;
-      status: "replayed";
-    };
-
 type EnterpriseMediaAssetLifecycleInput = {
   reason?: string;
 };
@@ -3676,8 +3666,6 @@ type WorkerOperationalRecordWrite = {
 const serviceName = "digentra-classroom-api";
 const securityPolicyFallback = "digentra-cloudflare-enterprise-security-2026-06-19";
 const operationalRecordPayloadIntegrityVersion = "canonical-json-sha256-v1";
-const aiJobSubmissionOperationKey = "enterprise.ai.jobs.submit";
-const aiJobSubmissionRoutePath = "/api/enterprise/ai/jobs";
 const lmsSyncRunStatuses = new Set<LmsSyncRunStatus>([
   "queued",
   "synced",
@@ -4449,50 +4437,6 @@ WHERE credentials.tenant_id = $1
   )
 ORDER BY credentials.updated_at DESC, credentials.id DESC
 LIMIT 1
-`;
-const apiIdempotencyInsertSql = `
-INSERT INTO enterprise_api_idempotency_keys (
-  tenant_id, actor_user_id, operation_key, idempotency_key,
-  request_hash, request_method, request_path, status, locked_until
-)
-VALUES ($1, $2, $3, $4, $5, 'POST', $6, 'processing', now() + make_interval(secs => $7::int))
-ON CONFLICT (tenant_id, operation_key, idempotency_key) DO NOTHING
-RETURNING id::text AS id
-`;
-const apiIdempotencySelectForUpdateSql = `
-SELECT id::text AS id, request_hash, response_body, response_status,
-  status, locked_until
-FROM enterprise_api_idempotency_keys
-WHERE tenant_id = $1
-  AND operation_key = $2
-  AND idempotency_key = $3
-FOR UPDATE
-`;
-const apiIdempotencyRestartSql = `
-UPDATE enterprise_api_idempotency_keys
-SET actor_user_id = $2,
-  request_hash = $3,
-  request_method = 'POST',
-  request_path = $4,
-  status = 'processing',
-  response_body = NULL,
-  response_status = NULL,
-  locked_until = now() + make_interval(secs => $5::int),
-  updated_at = now()
-WHERE id = $1
-  AND tenant_id = $6
-RETURNING id::text AS id
-`;
-const apiIdempotencyCompleteSql = `
-UPDATE enterprise_api_idempotency_keys
-SET status = 'completed',
-  response_body = $2::jsonb,
-  response_status = $3,
-  locked_until = now(),
-  updated_at = now()
-WHERE id = $1
-  AND tenant_id = $4
-RETURNING id::text AS id
 `;
 const aiJobSubmissionInsertSql = `
 INSERT INTO enterprise_ai_generation_jobs (
@@ -27103,8 +27047,6 @@ function aiProviderObservabilityWindowHours(params: URLSearchParams): number {
   return boundedIntegerQueryParam(params, "windowHours", 1, 720) ?? 24;
 }
 
-const workerIdempotencyKeyPattern = /^[A-Za-z0-9._:-]+$/;
-
 function aiJobSubmissionInputError(): WorkerAuthorizationError {
   return new WorkerAuthorizationError(400, "invalid_request_body");
 }
@@ -27113,36 +27055,6 @@ async function submitAiJobInputFromRequest(request: Request): Promise<SubmitEnte
   return submitAiJobInputFromRequestPrimitive(request, aiJobSubmissionInputError);
 }
 
-
-function workerIdempotencyKeyFromRequest(request: Request): string {
-  const key = request.headers.get("Idempotency-Key")?.trim();
-
-  if (!key) {
-    throw new WorkerAuthorizationError(400, "idempotency_key_required");
-  }
-
-  if (key.length < 8 || key.length > 160 || !workerIdempotencyKeyPattern.test(key)) {
-    throw new WorkerAuthorizationError(400, "invalid_idempotency_key");
-  }
-
-  return key;
-}
-
-async function workerEnterpriseRequestHash(input: {
-  body: unknown;
-  operationKey: string;
-  requestMethod: string;
-  requestPath: string;
-}): Promise<string> {
-  return sha256Hex(
-    canonicalOperationalRecordPayload({
-      body: input.body,
-      operationKey: input.operationKey,
-      requestMethod: input.requestMethod.toUpperCase(),
-      requestPath: input.requestPath
-    })
-  );
-}
 
 async function workerAiJobPromptHash(input: {
   input: SubmitEnterpriseAiJobInput;
@@ -27179,127 +27091,6 @@ function requiredAiJobCostPolicyNumber(
   }
 
   throw new WorkerAuthorizationError(409, errorCode);
-}
-
-function idempotencyLockedUntilExpired(value: unknown): boolean {
-  const timestamp = timestampMs(value);
-
-  return timestamp === undefined || timestamp <= Date.now();
-}
-
-function idempotencyResponseBody(value: unknown): Record<string, unknown> {
-  if (!isRecord(value)) {
-    throw new WorkerAuthorizationError(409, "idempotency_replay_invalid");
-  }
-
-  assertNoOutboxSecretFields(value, () => new WorkerAuthorizationError(409, "idempotency_replay_invalid"));
-  return value;
-}
-
-async function claimWorkerIdempotencyKey(input: {
-  actorUserUuid: string;
-  client: PostgresClientLike;
-  idempotencyKey: string;
-  operationKey?: string;
-  requestHash: string;
-  requestPath?: string;
-  tenantUuid: string;
-}): Promise<WorkerIdempotencyClaim> {
-  const lockTtlSeconds = 15 * 60;
-  const operationKey = input.operationKey ?? aiJobSubmissionOperationKey;
-  const requestPath = input.requestPath ?? aiJobSubmissionRoutePath;
-  const inserted = await input.client.query(apiIdempotencyInsertSql, [
-    input.tenantUuid,
-    input.actorUserUuid,
-    operationKey,
-    input.idempotencyKey,
-    input.requestHash,
-    requestPath,
-    lockTtlSeconds
-  ]);
-  const insertedId = nonEmptyString(inserted.rows[0]?.id);
-
-  if (insertedId) {
-    return {
-      recordId: insertedId,
-      status: "started"
-    };
-  }
-
-  const existing = await input.client.query(apiIdempotencySelectForUpdateSql, [
-    input.tenantUuid,
-    operationKey,
-    input.idempotencyKey
-  ]);
-  const row = existing.rows[0];
-
-  if (!row) {
-    throw new WorkerAuthorizationError(409, "idempotency_key_unavailable");
-  }
-
-  if (row.request_hash !== input.requestHash) {
-    throw new WorkerAuthorizationError(409, "idempotency_key_conflict");
-  }
-
-  if (row.status === "completed") {
-    const responseStatus = Number(row.response_status ?? 0);
-
-    if (responseStatus < 200 || responseStatus > 599) {
-      throw new WorkerAuthorizationError(409, "idempotency_replay_invalid");
-    }
-
-    return {
-      responseBody: idempotencyResponseBody(row.response_body),
-      responseStatus,
-      status: "replayed"
-    };
-  }
-
-  if (row.status === "processing" && !idempotencyLockedUntilExpired(row.locked_until)) {
-    throw new WorkerAuthorizationError(409, "idempotency_key_processing");
-  }
-
-  const restarted = await input.client.query(apiIdempotencyRestartSql, [
-    nonEmptyString(row.id) ?? "",
-    input.actorUserUuid,
-    input.requestHash,
-    requestPath,
-    lockTtlSeconds,
-    input.tenantUuid
-  ]);
-  const restartedId = nonEmptyString(restarted.rows[0]?.id);
-
-  if (!restartedId) {
-    throw new WorkerAuthorizationError(409, "idempotency_key_unavailable");
-  }
-
-  return {
-    recordId: restartedId,
-    status: "started"
-  };
-}
-
-async function completeWorkerIdempotencyKey(input: {
-  client: PostgresClientLike;
-  recordId: string;
-  responseBody: Record<string, unknown>;
-  responseStatus: number;
-  tenantUuid: string;
-}): Promise<void> {
-  assertNoOutboxSecretFields(
-    input.responseBody,
-    () => new WorkerAuthorizationError(409, "idempotency_response_invalid")
-  );
-  const result = await input.client.query(apiIdempotencyCompleteSql, [
-    input.recordId,
-    input.responseBody,
-    input.responseStatus,
-    input.tenantUuid
-  ]);
-
-  if (!result.rows[0]) {
-    throw new WorkerAuthorizationError(409, "idempotency_key_unavailable");
-  }
 }
 
 async function evaluateWorkerAiJobGovernance(input: {
@@ -27886,6 +27677,21 @@ const {
     return new WorkerAuthorizationError(status, code);
   },
   enforceAppRateLimit: enforceWorkerAppRateLimit,
+  timestampMs
+});
+
+const {
+  claimWorkerIdempotencyKey,
+  completeWorkerIdempotencyKey,
+  workerEnterpriseRequestHash,
+  workerIdempotencyKeyFromRequest
+} = createIdempotency({
+  createAuthorizationError(status, code) {
+    return new WorkerAuthorizationError(status, code);
+  },
+  nowMs() {
+    return Date.now();
+  },
   timestampMs
 });
 

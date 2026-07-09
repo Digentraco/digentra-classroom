@@ -14,8 +14,8 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Tightened at Wave 9 Slice S40 (2026-07-09): actual 31,728 lines.
-const apiWorkerMaxLines = 31800;
+// Tightened at Wave 9 Slice S41 (2026-07-09): actual 31,534 lines.
+const apiWorkerMaxLines = 31600;
 const enterpriseApiContractPath = path.join(
   rootDir,
   "src",
@@ -1314,6 +1314,18 @@ const apiWorkerSessionAuthorityTestPath = path.join(
   "api-worker",
   "sessionAuthority.test.ts"
 );
+const apiWorkerIdempotencyPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "idempotency.ts"
+);
+const apiWorkerIdempotencyTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "idempotency.test.ts"
+);
 const apiWorkerTestPath = path.join(rootDir, "cloudflare", "api-worker.test.ts");
 const apiWorkerQueueTestPath = path.join(
   rootDir,
@@ -1333,6 +1345,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "instructionalReadModel.test.ts"),
   path.join("cloudflare", "api-worker", "reportReadModel.test.ts"),
   path.join("cloudflare", "api-worker", "sessionAuthority.test.ts"),
+  path.join("cloudflare", "api-worker", "idempotency.test.ts"),
   path.join("cloudflare", "api-worker", "aiJobSubmissionWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "aiSafetyHardeningWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "aiJobsReadRoutes.test.ts"),
@@ -9551,6 +9564,120 @@ function checkApiWorkerSessionAuthorityBoundary(
   });
 }
 
+function checkApiWorkerIdempotencyBoundary(
+  apiWorkerSource,
+  idempotencySource,
+  idempotencyTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/idempotency",
+    "createIdempotency({",
+    "claimWorkerIdempotencyKey",
+    "completeWorkerIdempotencyKey",
+    "workerEnterpriseRequestHash",
+    "workerIdempotencyKeyFromRequest",
+    "claimIdempotencyKey: claimWorkerIdempotencyKey",
+    "completeIdempotencyKey: completeWorkerIdempotencyKey",
+    "hashRequestForIdempotency: workerEnterpriseRequestHash",
+    "idempotencyKeyFromRequest: workerIdempotencyKeyFromRequest",
+    "nowMs()",
+    "timestampMs"
+  ];
+  const requiredIdempotencyFragments = [
+    "export function createIdempotency",
+    "export type IdempotencyDependencies",
+    "export type WorkerIdempotencyClaim",
+    "export const apiIdempotencyInsertSql",
+    "export const apiIdempotencySelectForUpdateSql",
+    "export const apiIdempotencyRestartSql",
+    "export const apiIdempotencyCompleteSql",
+    "Idempotency-Key",
+    "key.length < 8",
+    "key.length > 160",
+    "canonicalOperationalRecordPayload({",
+    "requestMethod: input.requestMethod.toUpperCase()",
+    "ON CONFLICT (tenant_id, operation_key, idempotency_key) DO NOTHING",
+    "WHERE tenant_id = $1",
+    "AND operation_key = $2",
+    "AND idempotency_key = $3",
+    "FOR UPDATE",
+    "WHERE id = $1",
+    "AND tenant_id = $6",
+    "AND tenant_id = $4",
+    "workerIdempotencyLockTtlSeconds = 15 * 60",
+    "dependencies.nowMs()",
+    "assertNoOutboxSecretFields",
+    "idempotency_key_required",
+    "invalid_idempotency_key",
+    "idempotency_key_unavailable",
+    "idempotency_key_conflict",
+    "idempotency_key_processing",
+    "idempotency_replay_invalid",
+    "idempotency_response_invalid"
+  ];
+  const requiredTestFragments = [
+    "describe(\"idempotency\"",
+    "requires a bounded Idempotency-Key header",
+    "binds the canonical request hash to body, operation, method, and path",
+    "starts a new tenant-scoped claim with the bounded processing lease",
+    "replays a completed matching claim without restarting it",
+    "rejects a reused key when the canonical request hash differs",
+    "rejects an in-flight claim before its processing lease expires",
+    "restarts an expired matching claim for the same tenant and actor",
+    "fails closed for malformed replay bodies and statuses",
+    "completes only secret-free responses and requires a tenant-scoped update",
+    "idempotency_key_conflict",
+    "idempotency_key_processing",
+    "idempotency_replay_invalid",
+    "idempotency_response_invalid"
+  ];
+  const forbiddenWorkerFragments = [
+    "type WorkerIdempotencyClaim =",
+    "const workerIdempotencyKeyPattern =",
+    "const apiIdempotencyInsertSql =",
+    "const apiIdempotencySelectForUpdateSql =",
+    "const apiIdempotencyRestartSql =",
+    "const apiIdempotencyCompleteSql =",
+    "function workerIdempotencyKeyFromRequest(",
+    "async function workerEnterpriseRequestHash(",
+    "function idempotencyLockedUntilExpired(",
+    "function idempotencyResponseBody(",
+    "async function claimWorkerIdempotencyKey(",
+    "async function completeWorkerIdempotencyKey("
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingIdempotencyFragments = requiredIdempotencyFragments.filter(
+    (fragment) => !idempotencySource.includes(fragment)
+  );
+  const missingTestFragments = requiredTestFragments.filter(
+    (fragment) => !idempotencyTestSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    missingIdempotencyFragments.length ||
+    missingTestFragments.length ||
+    unsafeWorkerFragments.length
+  ) {
+    return failed("cloudflare-api-worker-idempotency-boundary", {
+      missingIdempotencyFragments,
+      missingTestFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-idempotency-boundary", {
+    boundary: path.relative(rootDir, apiWorkerIdempotencyPath),
+    tests: path.relative(rootDir, apiWorkerIdempotencyTestPath)
+  });
+}
+
 function findFunctionClosingBrace(source, openingBraceIndex) {
   let depth = 0;
   let quote = "";
@@ -10697,6 +10824,8 @@ async function main() {
     apiWorkerReportReadModelTestSource,
     apiWorkerSessionAuthoritySource,
     apiWorkerSessionAuthorityTestSource,
+    apiWorkerIdempotencySource,
+    apiWorkerIdempotencyTestSource,
     apiWorkerTestSource,
     apiWorkerQueueTestSource,
     packageJsonSource
@@ -10921,6 +11050,8 @@ async function main() {
       fs.readFile(apiWorkerReportReadModelTestPath, "utf8"),
       fs.readFile(apiWorkerSessionAuthorityPath, "utf8"),
       fs.readFile(apiWorkerSessionAuthorityTestPath, "utf8"),
+      fs.readFile(apiWorkerIdempotencyPath, "utf8"),
+      fs.readFile(apiWorkerIdempotencyTestPath, "utf8"),
       fs.readFile(apiWorkerTestPath, "utf8"),
       fs.readFile(apiWorkerQueueTestPath, "utf8"),
       fs.readFile(packageJsonPath, "utf8")
@@ -11083,7 +11214,8 @@ async function main() {
     apiWorkerLaunchAnalyticsReadModelSource,
     apiWorkerInstructionalReadModelSource,
     apiWorkerReportReadModelSource,
-    apiWorkerSessionAuthoritySource
+    apiWorkerSessionAuthoritySource,
+    apiWorkerIdempotencySource
   ].join("\n");
   const checks = [
     checkProductionHostnameGuard(),
@@ -11390,6 +11522,11 @@ async function main() {
       apiWorkerSessionAuthoritySource,
       apiWorkerSessionAuthorityTestSource
     ),
+    checkApiWorkerIdempotencyBoundary(
+      apiWorkerSource,
+      apiWorkerIdempotencySource,
+      apiWorkerIdempotencyTestSource
+    ),
     checkApiWorkerRateLimitRouteBoundary(
       [
         apiWorkerSource,
@@ -11403,6 +11540,7 @@ async function main() {
         apiWorkerInstructionalReadModelSource,
         apiWorkerReportReadModelSource,
         apiWorkerSessionAuthoritySource,
+        apiWorkerIdempotencySource,
         apiWorkerDistrictLaunchUnitActionWriteModelSource,
         apiWorkerClerkWebhookWriteModelSource,
         apiWorkerAiOutboxWriteModelSource,
