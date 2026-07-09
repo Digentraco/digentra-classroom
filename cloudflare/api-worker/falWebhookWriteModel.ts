@@ -31,9 +31,7 @@ import {
   type WorkerMediaAssetRow as MediaAssetRow
 } from "./mediaAssetPrimitives";
 import {
-  aiOutboxEventFromRow,
   assertNoOutboxSecretFields,
-  type WorkerAiOutboxEventRow as AiOutboxEventRow,
   type WorkerEnterpriseOutboxEvent as EnterpriseOutboxEvent
 } from "./aiOutboxEventPrimitives";
 import {
@@ -185,16 +183,6 @@ RETURNING id::text AS id, $9::text AS tenant_external_key,
   storage_provider, storage_key, content_type, byte_size, checksum,
   status, metadata, created_at, deleted_at
 `;
-const falOutboxEventInsertSql = `
-INSERT INTO enterprise_outbox_events (
-  tenant_id, aggregate_type, aggregate_id, event_type, payload, status
-)
-VALUES ($1, $2, $3, $4, $5::jsonb, 'pending')
-RETURNING id::text AS id, $6::text AS tenant_external_key,
-  aggregate_type, aggregate_id, event_type, payload, status, attempts,
-  available_at, created_at, last_attempted_at, last_error, processed_at
-`;
-
 /**
  * `aiGenerationJobReadModelSql` is shared with the synchronous
  * `/api/generate-resource` path, the AI job submission write model, and
@@ -205,6 +193,15 @@ RETURNING id::text AS id, $6::text AS tenant_external_key,
  */
 export type FalWebhookWriteModelDependencies = {
   createAuthorizationError(status: 400 | 403 | 404 | 409, code: string): Error;
+  enqueueOutboxEvent(input: {
+    aggregateId?: string;
+    aggregateType: string;
+    client: PostgresClientLike;
+    eventType: string;
+    payload: Record<string, unknown>;
+    tenantExternalKey: string;
+    tenantUuid: string;
+  }): Promise<EnterpriseOutboxEvent>;
   jobReadModelSql: string;
   serviceName: string;
   tenantExternalKeyToUuid(
@@ -224,15 +221,6 @@ export type ProcessFalWebhookInput = {
 export function createFalWebhookPostgresWriteModel(
   dependencies: FalWebhookWriteModelDependencies
 ): {
-  enqueueFalAiOutboxEvent(input: {
-    aggregateId?: string;
-    aggregateType: string;
-    client: PostgresClientLike;
-    eventType: string;
-    payload: Record<string, unknown>;
-    tenantExternalKey: string;
-    tenantUuid: string;
-  }): Promise<EnterpriseOutboxEvent>;
   processFalAiWebhookInPostgres(
     input: ProcessFalWebhookInput
   ): Promise<ProcessEnterpriseAiWebhookResult>;
@@ -368,33 +356,6 @@ export function createFalWebhookPostgresWriteModel(
     }
 
     return aiJobFromRow(row as AiJobRow, input.tenantExternalKey);
-  }
-
-  async function enqueueFalAiOutboxEvent(input: {
-    aggregateId?: string;
-    aggregateType: string;
-    client: PostgresClientLike;
-    eventType: string;
-    payload: Record<string, unknown>;
-    tenantExternalKey: string;
-    tenantUuid: string;
-  }): Promise<EnterpriseOutboxEvent> {
-    assertNoOutboxSecretFields(input.payload);
-    const result = await input.client.query(falOutboxEventInsertSql, [
-      input.tenantUuid,
-      input.aggregateType,
-      input.aggregateId ?? null,
-      input.eventType,
-      input.payload,
-      input.tenantExternalKey
-    ]);
-    const row = result.rows[0];
-
-    if (!row) {
-      throw dependencies.createAuthorizationError(409, "fal_webhook_outbox_insert_failed");
-    }
-
-    return aiOutboxEventFromRow(row as AiOutboxEventRow, input.tenantExternalKey);
   }
 
   async function upsertFalWebhookMediaAssets(input: {
@@ -594,7 +555,7 @@ export function createFalWebhookPostgresWriteModel(
             })
           : [];
         const outboxEvents: EnterpriseOutboxEvent[] = [
-          await enqueueFalAiOutboxEvent({
+          await dependencies.enqueueOutboxEvent({
             aggregateId: job.id,
             aggregateType: "ai_generation_job",
             client,
@@ -612,7 +573,7 @@ export function createFalWebhookPostgresWriteModel(
         ];
 
         for (const asset of mediaAssets) {
-          outboxEvents.push(await enqueueFalAiOutboxEvent({
+          outboxEvents.push(await dependencies.enqueueOutboxEvent({
             aggregateId: asset.id,
             aggregateType: "media_asset",
             client,
@@ -646,5 +607,5 @@ export function createFalWebhookPostgresWriteModel(
     });
   }
 
-  return { enqueueFalAiOutboxEvent, processFalAiWebhookInPostgres };
+  return { processFalAiWebhookInPostgres };
 }

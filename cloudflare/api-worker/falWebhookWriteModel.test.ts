@@ -4,6 +4,7 @@ import {
   type FalWebhookWriteModelDependencies,
   type ProcessFalWebhookInput
 } from "./falWebhookWriteModel";
+import { createOutboxEnqueue } from "./outboxEnqueue";
 import type { PostgresClientLike, PostgresQueryResult } from "./postgresTransaction";
 
 type QueryCall = {
@@ -305,10 +306,16 @@ function baseProcessInput(overrides: Partial<ProcessFalWebhookInput> = {}): Proc
 }
 
 function createHarness(overrides: Partial<FalWebhookWriteModelDependencies> = {}) {
+  const createAuthorizationError = (
+    status: 400 | 403 | 404 | 409,
+    code: string
+  ) => new TestAuthorizationError(status, code);
+  const { enqueueFalAiOutboxEvent } = createOutboxEnqueue({
+    createAuthorizationError
+  });
   const dependencies: FalWebhookWriteModelDependencies = {
-    createAuthorizationError(status, code) {
-      return new TestAuthorizationError(status, code);
-    },
+    createAuthorizationError,
+    enqueueOutboxEvent: enqueueFalAiOutboxEvent,
     jobReadModelSql,
     serviceName: "digentra-classroom-api-test",
     tenantExternalKeyToUuid: vi.fn(async () => tenantUuid),
@@ -317,6 +324,7 @@ function createHarness(overrides: Partial<FalWebhookWriteModelDependencies> = {}
 
   return {
     dependencies,
+    enqueueFalAiOutboxEvent: dependencies.enqueueOutboxEvent,
     ...createFalWebhookPostgresWriteModel(dependencies)
   };
 }
@@ -751,6 +759,7 @@ describe("Fal webhook Postgres write model", () => {
   it("builds the write model purely from injected dependencies with no external module state", () => {
     const dependencies: FalWebhookWriteModelDependencies = {
       createAuthorizationError: (status, code) => new TestAuthorizationError(status, code),
+      enqueueOutboxEvent: vi.fn(),
       jobReadModelSql,
       serviceName: "isolated-test-service",
       tenantExternalKeyToUuid: vi.fn()

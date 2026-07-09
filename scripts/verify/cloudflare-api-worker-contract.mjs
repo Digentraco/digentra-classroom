@@ -14,7 +14,7 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Tightened at Wave 9 Slice S41 (2026-07-09): actual 31,557 lines after 423 hardening.
+// Held at Wave 9 Slice S42 (2026-07-09): actual 31,565 lines; 31,600 remains the floor.
 const apiWorkerMaxLines = 31600;
 const enterpriseApiContractPath = path.join(
   rootDir,
@@ -1326,6 +1326,18 @@ const apiWorkerIdempotencyTestPath = path.join(
   "api-worker",
   "idempotency.test.ts"
 );
+const apiWorkerOutboxEnqueuePath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "outboxEnqueue.ts"
+);
+const apiWorkerOutboxEnqueueTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "outboxEnqueue.test.ts"
+);
 const apiWorkerTestPath = path.join(rootDir, "cloudflare", "api-worker.test.ts");
 const apiWorkerQueueTestPath = path.join(
   rootDir,
@@ -1346,6 +1358,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "reportReadModel.test.ts"),
   path.join("cloudflare", "api-worker", "sessionAuthority.test.ts"),
   path.join("cloudflare", "api-worker", "idempotency.test.ts"),
+  path.join("cloudflare", "api-worker", "outboxEnqueue.test.ts"),
   path.join("cloudflare", "api-worker", "aiJobSubmissionWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "aiSafetyHardeningWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "aiJobsReadRoutes.test.ts"),
@@ -3927,14 +3940,14 @@ function checkApiWorkerFalWebhookWriteModelBoundary(
     "falAiBudgetCommitSql",
     "falAiBudgetReleaseSql",
     "falMediaAssetUpsertSql",
-    "falOutboxEventInsertSql",
+    "enqueueOutboxEvent(input:",
+    "dependencies.enqueueOutboxEvent({",
     "jobReadModelSql",
     "fal_webhook_replay_unavailable",
     "fal_webhook_replay_cross_tenant",
     "fal_webhook_replay_reset_failed",
     "fal_webhook_event_not_found",
     "fal_webhook_job_not_found",
-    "fal_webhook_outbox_insert_failed",
     "fal_webhook_media_asset_upsert_failed",
     "fal_webhook_request_id_required"
   ];
@@ -9699,6 +9712,85 @@ function checkApiWorkerIdempotencyBoundary(
   });
 }
 
+function checkApiWorkerOutboxEnqueueBoundary(
+  apiWorkerSource,
+  falWebhookWriteModelSource,
+  outboxEnqueueSource,
+  outboxEnqueueTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/outboxEnqueue",
+    "createOutboxEnqueue({",
+    "const { enqueueFalAiOutboxEvent }",
+    "enqueueOutboxEvent: enqueueFalAiOutboxEvent",
+    "tenantExternalKeyToUuid: workerLegacyIdToUuid"
+  ];
+  const requiredModuleFragments = [
+    "export function createOutboxEnqueue",
+    "export type OutboxEnqueueDependencies",
+    "export type OutboxEnqueueInput",
+    "export const outboxEventInsertSql",
+    "INSERT INTO enterprise_outbox_events",
+    "VALUES ($1, $2, $3, $4, $5::jsonb, 'pending')",
+    "$6::text AS tenant_external_key",
+    "assertNoOutboxSecretFields(input.payload)",
+    "input.aggregateId ?? null",
+    "fal_webhook_outbox_insert_failed",
+    "aiOutboxEventFromRow("
+  ];
+  const requiredTestFragments = [
+    "describe(\"outboxEnqueue\"",
+    "inserts and projects a tenant-scoped pending outbox event",
+    "stores a null aggregate id for tenant-level outbox events",
+    "rejects secret-shaped payloads before any outbox SQL",
+    "fails closed when the tenant-scoped insert returns no row",
+    "fails closed when the inserted row cannot be projected safely",
+    "fal_webhook_outbox_insert_failed",
+    "apiKey",
+    "webhookSecret"
+  ];
+  const forbiddenFalFragments = [
+    "const falOutboxEventInsertSql =",
+    "async function enqueueFalAiOutboxEvent("
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingModuleFragments = requiredModuleFragments.filter(
+    (fragment) => !outboxEnqueueSource.includes(fragment)
+  );
+  const missingTestFragments = requiredTestFragments.filter(
+    (fragment) => !outboxEnqueueTestSource.includes(fragment)
+  );
+  const unsafeFalFragments = forbiddenFalFragments.filter((fragment) =>
+    falWebhookWriteModelSource.includes(fragment)
+  );
+  const sharedEnqueueAdapterCount = apiWorkerSource.split(
+    "enqueueOutboxEvent: enqueueFalAiOutboxEvent"
+  ).length - 1;
+
+  if (
+    missingWorkerFragments.length ||
+    missingModuleFragments.length ||
+    missingTestFragments.length ||
+    unsafeFalFragments.length ||
+    sharedEnqueueAdapterCount !== 2
+  ) {
+    return failed("cloudflare-api-worker-outbox-enqueue-boundary", {
+      missingModuleFragments,
+      missingTestFragments,
+      missingWorkerFragments,
+      sharedEnqueueAdapterCount,
+      unsafeFalFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-outbox-enqueue-boundary", {
+    boundary: path.relative(rootDir, apiWorkerOutboxEnqueuePath),
+    tests: path.relative(rootDir, apiWorkerOutboxEnqueueTestPath)
+  });
+}
+
 function findFunctionClosingBrace(source, openingBraceIndex) {
   let depth = 0;
   let quote = "";
@@ -10847,6 +10939,8 @@ async function main() {
     apiWorkerSessionAuthorityTestSource,
     apiWorkerIdempotencySource,
     apiWorkerIdempotencyTestSource,
+    apiWorkerOutboxEnqueueSource,
+    apiWorkerOutboxEnqueueTestSource,
     apiWorkerTestSource,
     apiWorkerQueueTestSource,
     packageJsonSource
@@ -11073,6 +11167,8 @@ async function main() {
       fs.readFile(apiWorkerSessionAuthorityTestPath, "utf8"),
       fs.readFile(apiWorkerIdempotencyPath, "utf8"),
       fs.readFile(apiWorkerIdempotencyTestPath, "utf8"),
+      fs.readFile(apiWorkerOutboxEnqueuePath, "utf8"),
+      fs.readFile(apiWorkerOutboxEnqueueTestPath, "utf8"),
       fs.readFile(apiWorkerTestPath, "utf8"),
       fs.readFile(apiWorkerQueueTestPath, "utf8"),
       fs.readFile(packageJsonPath, "utf8")
@@ -11236,7 +11332,8 @@ async function main() {
     apiWorkerInstructionalReadModelSource,
     apiWorkerReportReadModelSource,
     apiWorkerSessionAuthoritySource,
-    apiWorkerIdempotencySource
+    apiWorkerIdempotencySource,
+    apiWorkerOutboxEnqueueSource
   ].join("\n");
   const checks = [
     checkProductionHostnameGuard(),
@@ -11549,6 +11646,12 @@ async function main() {
       apiWorkerIdempotencyTestSource,
       apiWorkerTestSource
     ),
+    checkApiWorkerOutboxEnqueueBoundary(
+      apiWorkerSource,
+      apiWorkerFalWebhookWriteModelSource,
+      apiWorkerOutboxEnqueueSource,
+      apiWorkerOutboxEnqueueTestSource
+    ),
     checkApiWorkerRateLimitRouteBoundary(
       [
         apiWorkerSource,
@@ -11563,6 +11666,7 @@ async function main() {
         apiWorkerReportReadModelSource,
         apiWorkerSessionAuthoritySource,
         apiWorkerIdempotencySource,
+        apiWorkerOutboxEnqueueSource,
         apiWorkerDistrictLaunchUnitActionWriteModelSource,
         apiWorkerClerkWebhookWriteModelSource,
         apiWorkerAiOutboxWriteModelSource,

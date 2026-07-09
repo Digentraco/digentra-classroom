@@ -142,6 +142,7 @@ import {
   type WorkerSessionAuthority
 } from "./api-worker/sessionAuthority";
 import { createIdempotency } from "./api-worker/idempotency";
+import { createOutboxEnqueue } from "./api-worker/outboxEnqueue";
 import { generateResourceInputFromRequest } from "./api-worker/generateResourcePrimitives";
 import { registerWorkerCompliancePolicyWriteRoutes } from "./api-worker/compliancePolicyWriteRoutes";
 import { registerWorkerCurriculumStandardWriteRoutes } from "./api-worker/curriculumStandardWriteRoutes";
@@ -28298,10 +28299,17 @@ const {
   workerImplementationChecklistRecordWrite
 });
 
-const { enqueueFalAiOutboxEvent, processFalAiWebhookInPostgres } = createFalWebhookPostgresWriteModel({
+const { enqueueFalAiOutboxEvent } = createOutboxEnqueue({
+  createAuthorizationError(status, code) {
+    return new WorkerAuthorizationError(status, code);
+  }
+});
+
+const { processFalAiWebhookInPostgres } = createFalWebhookPostgresWriteModel({
   createAuthorizationError(status, code) {
     return new WorkerAuthorizationError(status, code);
   },
+  enqueueOutboxEvent: enqueueFalAiOutboxEvent,
   jobReadModelSql: aiGenerationJobReadModelSql,
   serviceName,
   tenantExternalKeyToUuid: workerLegacyIdToUuid
