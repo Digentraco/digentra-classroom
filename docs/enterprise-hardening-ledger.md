@@ -32,10 +32,60 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `a6a4a0f` completed Slice S34
+  (`docs/enterprise-worker-monolith-split-plan.md` Wave 8), moving the queue
+  read-model boundary into `cloudflare/api-worker/queueReadModel.ts` (365
+  lines).
+
+  The Worker shell now wires `readLmsSyncQueueFromPostgres`,
+  `readLaunchWorkOrderQueueFromPostgres`,
+  `readEnterpriseIncidentQueueFromPostgres`, and
+  `readReviewTaskQueueFromPostgres` through `createQueueReadModel`. The module
+  owns the S34 LMS sync queue, launch work-order queue, incident queue, and
+  review-task queue SQL. Those SQL constants remain exported back to the Worker
+  shell because LMS readiness, launch readiness, incident writes, and adjacent
+  read/write factories still consume them outside S34.
+
+  `queueReadModel.test.ts` adds 5 focused tests proving tenant RLS is set with
+  `set_config('app.tenant_id', ...)` before authorization and read SQL,
+  `assignment.lms_sync` is required for LMS queue reads,
+  `implementation.manage` is required for launch work-order and incident queue
+  reads, `approval.review` is required for review-task queue reads, tenant
+  external keys resolve to server-side tenant UUIDs before query execution,
+  shared launch/incident/review/LMS projections are preserved, and transaction
+  failures roll back without leaking connection strings.
+
+  The Cloudflare contract verifier now includes
+  `cloudflare-api-worker-queue-read-model-boundary`, registers the new behavior
+  test, and scans the queue read-model source in rate-limit boundaries.
+  `apiWorkerMaxLines` stays at 34,100 because section 11 lowers the ratchet at
+  wave-closing slices and Wave 8 continues through S39.
+
+  Verification passed locally: focused S34 route+model tests 22/22,
+  `npm run typecheck -- --pretty false`,
+  `npm run verify:cloudflare-api-worker` 66/66 with 173 behavior files /
+  2,951 tests, full `npm test` 604 files / 5,617 tests,
+  `npm audit --audit-level=high`, and `git diff --check`. Evidence digests:
+  `work/cloudflare-api-worker-contract-report.json` sha256
+  `67d07103299e6392d939317b83479a08867f744b9738802b0cc56a305931d983`,
+  and `work/cloudflare-api-worker-vitest-report.json` sha256
+  `243da6725d0fd3e3fd59238787f81c7a7d4953852d333700056bc933aa558ef2`,
+  `work/enterprise-security-baseline-contract-report.json` sha256
+  `62e1e011c0e60ffb624c56342664e693dcb79673436d3effbf3118ac461de2d7`,
+  and `work/enterprise-continuity-ledger-report.json` sha256
+  `122c684a82b5b0b0daf525b6b2f875081d81c25f95b4cadb6044d6237392572d`.
+  Monolith line-budget report: 34,048 -> 33,861 lines with 239 lines of
+  headroom under the 34,100 ratchet; inline `read*FromPostgres` models dropped
+  29 -> 25 and inline SQL constants dropped 122 -> 120. No Cloudflare publish,
+  protected environment change, Clerk/KMS credential mutation, managed
+  PostgreSQL smoke, or other remote production state mutation was performed.
+  This is local regression and static-boundary evidence only; live production
+  readiness remains governed by the protected release gates.
+
 - 2026-07-09: Commit `e7643a3` recorded Slice S33 continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the
-  `76feef3` trust/readiness read-model extraction, Wave 8 ratchet closure,
+  `76feef3` trust/readiness read-model extraction, S33 ratchet checkpoint,
   local verification evidence, and no-remote-state boundary survive context
   compaction and satisfy the continuity-ledger gate.
 
@@ -66,7 +116,8 @@ context compaction.
   The Cloudflare contract verifier now includes
   `cloudflare-api-worker-trust-readiness-read-model-boundary`, registers the
   new behavior test, scans the read-model source in rate-limit boundaries, and
-  tightens `apiWorkerMaxLines` from 49,400 to 34,100 at the Wave 8 close.
+  tightens `apiWorkerMaxLines` from 49,400 to 34,100 at the S33 ratchet
+  checkpoint while Wave 8 continues through S39.
 
   Verification passed locally: focused S33 route+model tests 20/20,
   `npm run typecheck -- --pretty false`,
