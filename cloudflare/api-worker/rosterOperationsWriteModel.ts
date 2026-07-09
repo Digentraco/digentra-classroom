@@ -4,6 +4,15 @@ import { sha256Hex } from "./cryptoPrimitives";
 import { assertNoOutboxSecretFields } from "./aiOutboxEventPrimitives";
 import type { PostgresClientLike } from "./postgresTransaction";
 import { withWorkerPostgresTransaction } from "./postgresTransaction";
+import type {
+  WorkerRosterImportIssueStatus,
+  WorkerRosterImportIssueStatusInput
+} from "./rosterImportIssuePrimitives";
+
+export type {
+  WorkerRosterImportIssueStatus,
+  WorkerRosterImportIssueStatusInput
+} from "./rosterImportIssuePrimitives";
 
 /**
  * Slice S22 (`rosterOperationsWriteModel.ts`), the first slice of Wave 5,
@@ -317,7 +326,6 @@ export type ImplementationChecklistOperationalRow = OperationalRecordDigestRow &
 
 export type WorkerRosterImportIssueRowType = "teacher" | "classroom" | "student";
 export type WorkerRosterImportIssueLevel = "warning" | "error";
-export type WorkerRosterImportIssueStatus = "open" | "resolved" | "ignored";
 
 export type WorkerRosterImportIssue = {
   field?: string;
@@ -338,11 +346,6 @@ export type WorkerRosterImportIssueQueueItem = {
   status: WorkerRosterImportIssueStatus;
   tenantId: string;
   updatedAt?: string;
-};
-
-export type WorkerRosterImportIssueStatusInput = {
-  resolutionNote?: string;
-  status: Exclude<WorkerRosterImportIssueStatus, "open">;
 };
 
 export type WorkerRosterImportSource = "sis" | "csv" | "manual";

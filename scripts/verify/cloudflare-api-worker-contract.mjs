@@ -14,8 +14,8 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Tightened at Slice S44h (2026-07-10): actual 29,862 lines.
-const apiWorkerMaxLines = 29900;
+// Tightened at Slice S44i (2026-07-10): actual 29,789 lines.
+const apiWorkerMaxLines = 29800;
 const enterpriseApiContractPath = path.join(
   rootDir,
   "src",
@@ -275,6 +275,18 @@ const apiWorkerRosterOperationsWriteModelPath = path.join(
   "cloudflare",
   "api-worker",
   "rosterOperationsWriteModel.ts"
+);
+const apiWorkerRosterImportIssuePrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "rosterImportIssuePrimitives.ts"
+);
+const apiWorkerRosterImportIssuePrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "rosterImportIssuePrimitives.test.ts"
 );
 const apiWorkerIdpDirectoryWriteModelPath = path.join(
   rootDir,
@@ -1495,6 +1507,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "adminNotificationWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "rosterImportWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "rosterImportIssueWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "rosterImportIssuePrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "rosterSyncJobRunWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "rosterSyncJobWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "policyViolationStatusWriteRoutes.test.ts"),
@@ -5891,6 +5904,99 @@ function checkApiWorkerRosterOperationsWriteModelBoundary(
 
   return passed("cloudflare-api-worker-roster-operations-write-model-boundary", {
     boundary: path.relative(rootDir, apiWorkerRosterOperationsWriteModelPath)
+  });
+}
+
+function checkApiWorkerRosterImportIssuePrimitivesBoundary(
+  apiWorkerSource,
+  rosterOperationsWriteModelSource,
+  rosterImportIssuePrimitivesSource,
+  rosterImportIssuePrimitivesTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/rosterImportIssuePrimitives",
+    "statusInputFromRequest: rosterImportIssueStatusInputFromRequest"
+  ];
+  const forbiddenWorkerFragments = [
+    "type WorkerRosterImportIssueStatus =",
+    "type WorkerRosterImportIssueStatusInput =",
+    "const rosterImportIssueWritableStatuses =",
+    "async function rosterImportIssueStatusInputFromRequest("
+  ];
+  const requiredWriteModelFragments = [
+    "from \"./rosterImportIssuePrimitives\"",
+    "export type {",
+    "WorkerRosterImportIssueStatus,",
+    "WorkerRosterImportIssueStatusInput"
+  ];
+  const forbiddenWriteModelFragments = [
+    "export type WorkerRosterImportIssueStatus =",
+    "export type WorkerRosterImportIssueStatusInput ="
+  ];
+  const requiredPrimitivesFragments = [
+    "./requestPrimitives",
+    "./workerErrors",
+    "export type WorkerRosterImportIssueStatus =",
+    "export type WorkerRosterImportIssueStatusInput =",
+    "const rosterImportIssueWritableStatuses =",
+    "\"resolved\"",
+    "\"ignored\"",
+    "export async function rosterImportIssueStatusInputFromRequest(",
+    "Number(contentLength) > 4096",
+    "contentType.includes(\"application/json\")",
+    "rawBody.length > 4096",
+    "key !== \"status\" && key !== \"resolutionNote\"",
+    "resolutionNote.trim().length > 500",
+    "new WorkerAuthorizationError(400, \"invalid_request_body\")"
+  ];
+  const requiredTestFragments = [
+    "Worker roster import issue primitives",
+    "accepts writable statuses and normalizes resolution notes",
+    "rejects open, missing, and unsupported statuses",
+    "rejects invalid resolution notes",
+    "rejects malformed structures and unknown keys",
+    "enforces JSON content type and request body bounds"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingWriteModelFragments = requiredWriteModelFragments.filter(
+    (fragment) => !rosterOperationsWriteModelSource.includes(fragment)
+  );
+  const unsafeWriteModelFragments = forbiddenWriteModelFragments.filter((fragment) =>
+    rosterOperationsWriteModelSource.includes(fragment)
+  );
+  const missingPrimitivesFragments = requiredPrimitivesFragments.filter(
+    (fragment) => !rosterImportIssuePrimitivesSource.includes(fragment)
+  );
+  const missingTestFragments = requiredTestFragments.filter(
+    (fragment) => !rosterImportIssuePrimitivesTestSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingWriteModelFragments.length ||
+    unsafeWriteModelFragments.length ||
+    missingPrimitivesFragments.length ||
+    missingTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-roster-import-issue-primitives-boundary", {
+      missingPrimitivesFragments,
+      missingTestFragments,
+      missingWorkerFragments,
+      missingWriteModelFragments,
+      unsafeWorkerFragments,
+      unsafeWriteModelFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-roster-import-issue-primitives-boundary", {
+    module: path.relative(rootDir, apiWorkerRosterImportIssuePrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerRosterImportIssuePrimitivesTestPath)
   });
 }
 
@@ -11595,6 +11701,8 @@ async function main() {
     apiWorkerApprovalsWriteModelSource,
     apiWorkerCurriculumWriteModelSource,
     apiWorkerRosterOperationsWriteModelSource,
+    apiWorkerRosterImportIssuePrimitivesSource,
+    apiWorkerRosterImportIssuePrimitivesTestSource,
     apiWorkerIdpDirectoryWriteModelSource,
     apiWorkerDataGovernanceWriteModelSource,
     apiWorkerTenantSettingsWriteModelSource,
@@ -11839,6 +11947,8 @@ async function main() {
       fs.readFile(apiWorkerApprovalsWriteModelPath, "utf8"),
       fs.readFile(apiWorkerCurriculumWriteModelPath, "utf8"),
       fs.readFile(apiWorkerRosterOperationsWriteModelPath, "utf8"),
+      fs.readFile(apiWorkerRosterImportIssuePrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerRosterImportIssuePrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerIdpDirectoryWriteModelPath, "utf8"),
       fs.readFile(apiWorkerDataGovernanceWriteModelPath, "utf8"),
       fs.readFile(apiWorkerTenantSettingsWriteModelPath, "utf8"),
@@ -12083,6 +12193,7 @@ async function main() {
     apiWorkerApprovalsWriteModelSource,
     apiWorkerCurriculumWriteModelSource,
     apiWorkerRosterOperationsWriteModelSource,
+    apiWorkerRosterImportIssuePrimitivesSource,
     apiWorkerIdpDirectoryWriteModelSource,
     apiWorkerDataGovernanceWriteModelSource,
     apiWorkerTenantSettingsWriteModelSource,
@@ -12469,6 +12580,12 @@ async function main() {
     checkApiWorkerRosterOperationsWriteModelBoundary(
       apiWorkerSource,
       apiWorkerRosterOperationsWriteModelSource
+    ),
+    checkApiWorkerRosterImportIssuePrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerRosterOperationsWriteModelSource,
+      apiWorkerRosterImportIssuePrimitivesSource,
+      apiWorkerRosterImportIssuePrimitivesTestSource
     ),
     checkApiWorkerIdpDirectoryWriteModelBoundary(
       apiWorkerSource,

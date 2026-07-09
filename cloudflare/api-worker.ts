@@ -255,6 +255,7 @@ import {
   sessionPolicyExceptionStatusInputFromRequest
 } from "./api-worker/sessionPolicyExceptionPrimitives";
 import { createDemoSessionInputFromRequest } from "./api-worker/demoSessionPrimitives";
+import { rosterImportIssueStatusInputFromRequest } from "./api-worker/rosterImportIssuePrimitives";
 import {
   WorkerAuthorizationError,
   WorkerIdempotencyAuthorizationError
@@ -430,7 +431,6 @@ type ApiWorkerDependencies = {
 };
 
 type LmsSyncRunStatus = "queued" | "synced" | "failed" | "retrying";
-type WorkerRosterImportIssueStatus = "open" | "resolved" | "ignored";
 type EnterpriseRole =
   | "owner"
   | "school_admin"
@@ -2767,11 +2767,6 @@ type WorkerApprovalRequest = {
   title: string;
 };
 
-type WorkerRosterImportIssueStatusInput = {
-  resolutionNote?: string;
-  status: Exclude<WorkerRosterImportIssueStatus, "open">;
-};
-
 type WorkerRosterImportSource = "sis" | "csv" | "manual";
 type WorkerRosterImportMode = "dry_run" | "apply";
 type WorkerRosterImportRole = EnterpriseRole | "reviewer";
@@ -3111,11 +3106,6 @@ const rosterSyncImportRoles = new Set<WorkerRosterImportRole>([
   "student",
   "reviewer"
 ]);
-const rosterImportIssueWritableStatuses =
-  new Set<WorkerRosterImportIssueStatusInput["status"]>([
-    "resolved",
-    "ignored"
-  ]);
 const enterpriseRoles = new Set<EnterpriseRole>([
   "owner",
   "school_admin",
@@ -4924,69 +4914,6 @@ async function approvalStatusInputFromRequest(request: Request): Promise<Approva
 
   return {
     status: parsed.status as ApprovalStatus
-  };
-}
-
-async function rosterImportIssueStatusInputFromRequest(
-  request: Request
-): Promise<WorkerRosterImportIssueStatusInput> {
-  const contentLength = request.headers.get("Content-Length");
-
-  if (contentLength && Number(contentLength) > 4096) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
-
-  if (contentType && !contentType.includes("application/json")) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const rawBody = await request.text();
-
-  if (rawBody.length > 4096) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  let parsed: unknown;
-
-  try {
-    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
-  } catch {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (!isRecord(parsed)) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const keys = Object.keys(parsed);
-
-  if (keys.some((key) => key !== "status" && key !== "resolutionNote")) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (!rosterImportIssueWritableStatuses.has(parsed.status as WorkerRosterImportIssueStatusInput["status"])) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const resolutionNote = parsed.resolutionNote;
-
-  if (
-    resolutionNote !== undefined &&
-    (
-      typeof resolutionNote !== "string" ||
-      resolutionNote.trim().length > 500
-    )
-  ) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  return {
-    ...(typeof resolutionNote === "string" && resolutionNote.trim()
-      ? { resolutionNote: resolutionNote.trim() }
-      : {}),
-    status: parsed.status as WorkerRosterImportIssueStatusInput["status"]
   };
 }
 
