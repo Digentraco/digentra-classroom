@@ -32,6 +32,14 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `e53e00f` recorded Slice S44s continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `fb2d955` launch-approval work-order primitive, shared-helper consumer
+  ratchet, 29,400 line posture, local verification evidence, and
+  no-remote-state boundary survive context compaction and satisfy the
+  continuity-ledger gate.
+
 - 2026-07-10: Commit `fb2d955` completed Slice S44s by extracting
   `WorkerLaunchApprovalWorkOrdersInput` and its request parser into
   `cloudflare/api-worker/launchApprovalWorkOrdersPrimitives.ts`, importing the
