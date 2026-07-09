@@ -14,7 +14,7 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Revalidated at Slice S44j (2026-07-10): actual 29,746 lines.
+// Revalidated at Slice S44k (2026-07-10): actual 29,750 lines.
 const apiWorkerMaxLines = 29800;
 const enterpriseApiContractPath = path.join(
   rootDir,
@@ -6987,6 +6987,51 @@ function checkApiWorkerRequestPrimitivesBoundary(
   });
 }
 
+function checkApiWorkerEmptyJsonObjectBodyLimit(apiWorkerSource, apiWorkerTestSource) {
+  const parserStart = apiWorkerSource.indexOf(
+    "async function emptyJsonObjectInputFromRequest(request: Request): Promise<void> {"
+  );
+  const parserEnd = apiWorkerSource.indexOf("\nfunction workerPathParam(", parserStart);
+  const parserSource =
+    parserStart >= 0 && parserEnd > parserStart
+      ? apiWorkerSource.slice(parserStart, parserEnd)
+      : "";
+  const oversizedGuard = [
+    "if (rawBody.length > 1024) {",
+    "throw new WorkerAuthorizationError(400, \"invalid_request_body\");"
+  ];
+  const blankBodyGuard = "if (!rawBody.trim()) {";
+  const missingParserFragments = [
+    "Number(contentLength) > 1024",
+    "contentType.includes(\"application/json\")",
+    ...oversizedGuard,
+    blankBodyGuard,
+    "!isRecord(parsed) || Object.keys(parsed).length > 0"
+  ].filter((fragment) => !parserSource.includes(fragment));
+  const oversizedIndex = parserSource.indexOf(oversizedGuard[0]);
+  const blankBodyIndex = parserSource.indexOf(blankBodyGuard);
+  const unsafeGuardOrder =
+    oversizedIndex < 0 || blankBodyIndex < 0 || oversizedIndex >= blankBodyIndex;
+  const missingTestFragments = [
+    "rejects oversized Worker acknowledgement bodies when Content-Length is absent",
+    "JSON.stringify({}).padEnd(1025, \" \")",
+    "expect(createPostgresClient).not.toHaveBeenCalled()"
+  ].filter((fragment) => !apiWorkerTestSource.includes(fragment));
+
+  if (missingParserFragments.length || missingTestFragments.length || unsafeGuardOrder) {
+    return failed("cloudflare-api-worker-empty-json-object-body-limit", {
+      missingParserFragments,
+      missingTestFragments,
+      unsafeGuardOrder
+    });
+  }
+
+  return passed("cloudflare-api-worker-empty-json-object-body-limit", {
+    maxActualBodyCharacters: 1024,
+    oversizedBodyFailsBeforeBlankBodyReturn: true
+  });
+}
+
 function checkApiWorkerConfigPrimitivesBoundary(
   apiWorkerSource,
   workerConfigSource,
@@ -12447,6 +12492,7 @@ async function main() {
       apiWorkerRequestPrimitivesSource,
       apiWorkerRequestPrimitivesTestSource
     ),
+    checkApiWorkerEmptyJsonObjectBodyLimit(apiWorkerSource, apiWorkerTestSource),
     checkApiWorkerConfigPrimitivesBoundary(
       apiWorkerSource,
       apiWorkerWorkerConfigSource,

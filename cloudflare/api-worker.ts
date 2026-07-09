@@ -11803,7 +11803,11 @@ async function emptyJsonObjectInputFromRequest(request: Request): Promise<void> 
 
   const rawBody = await request.text();
 
-  if (rawBody.length > 1024 || !rawBody.trim()) {
+  if (rawBody.length > 1024) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!rawBody.trim()) {
     return;
   }
 

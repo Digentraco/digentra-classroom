@@ -48888,6 +48888,34 @@ describe("Cloudflare API Worker", () => {
     expect(createPostgresClient).not.toHaveBeenCalled();
   });
 
+  it("rejects oversized Worker acknowledgement bodies when Content-Length is absent", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/compliance/violations/policy_violation_resource_ela/acknowledge", {
+        body: JSON.stringify({}).padEnd(1025, " "),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      policyViolationStatusPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
   it("acknowledges Worker policy violations through Hyperdrive with sealed audit", async () => {
     const violationId = "policy_violation_resource_ela";
     const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
