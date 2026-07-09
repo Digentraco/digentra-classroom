@@ -32,6 +32,31 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `6416f58` completed Slice S44k, the dedicated security fix
+  for `emptyJsonObjectInputFromRequest`. An integrated policy-violation
+  acknowledgement regression proved that a 1,025-character actual body without
+  `Content-Length` previously passed body validation, reached the PostgreSQL
+  path, and returned 503. The parser now throws 400 `invalid_request_body`
+  before blank-body handling or client creation when the actual body exceeds
+  1,024 characters.
+
+  The new `cloudflare-api-worker-empty-json-object-body-limit` gate requires
+  the actual-body error guard to precede the blank-body return and requires the
+  integrated regression payload/no-client assertion. Local verification
+  passed: captured RED 503 vs expected 400, focused regression 1/1, `npx tsc
+  --noEmit --pretty false`, `npm run verify:cloudflare-api-worker` 86/86 with
+  191 behavior files / 3,057 tests, full `npm test` 622 files / 5,723 tests,
+  `npm audit --audit-level=high` with 0 vulnerabilities, zero dead shell
+  aliases, and diff checks. The entrypoint is 29,750 lines under the unchanged
+  29,800 ratchet.
+
+  This was intentionally a security-only slice: the parser remained inline;
+  SQL, tenant/RLS, transaction, authorization, route registration, and valid
+  blank/empty-object behavior did not move. No Cloudflare publish, protected
+  environment change, credential mutation, or managed PostgreSQL smoke was
+  performed. Independent exhaustive security review and live production
+  evidence remain pending.
+
 - 2026-07-10: Commit `a9817ca` recorded Slice S44j continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the

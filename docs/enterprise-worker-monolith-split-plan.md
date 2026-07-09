@@ -86,7 +86,7 @@ Out of scope (do not touch during this plan):
 The route layer is done. This plan is exclusively about the **command/query
 layer and the shell**.
 
-### 3a. Current status (2026-07-10, commit `129dd4a1` -- Slice S44j landed, Wave 10 continuing)
+### 3a. Current status (2026-07-10, commit `6416f583` -- Slice S44k security fix landed, Wave 10 continuing)
 
 Per section 2 rule 1, the verifier report is the source of truth; this table
 is a convenience snapshot refreshed at each wave close, not a replacement for
@@ -97,7 +97,7 @@ section 2 rule 2 regardless of this table.
 
 | Metric | Value | Source |
 | --- | --- | --- |
-| `cloudflare/api-worker.ts` lines | 29,746 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
+| `cloudflare/api-worker.ts` lines | 29,750 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
 | Total functions in entrypoint | 689 | `rg -c '^(async )?function '` |
 | Top-level type aliases | 317 total / 0 zero-consumer | TypeScript AST + identifier reference-count audit |
 | Top-level classes | 0 | TypeScript AST declaration audit after S44b |
@@ -106,13 +106,13 @@ section 2 rule 2 regardless of this table.
 | SQL constants `*Sql` still inline | 86 | `rg -c '^const \w+Sql = '` |
 | Route register calls (already modular) | 113 | `rg -c 'registerWorker\w+\(app'` |
 | Files under `cloudflare/api-worker/` | 382 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
-| Worker behavior tests (contract-scoped) | 191 files / 3,056 tests, all green | `work/cloudflare-api-worker-contract-report.json` |
-| Full repo test suite | 622 files / 5,722 tests, all green | `npm test` |
+| Worker behavior tests (contract-scoped) | 191 files / 3,057 tests, all green | `work/cloudflare-api-worker-contract-report.json` |
+| Full repo test suite | 622 files / 5,723 tests, all green | `npm test` |
 | Route migration status | 138 canonical, 138 moved, 0 missing writes | contract report (unchanged — route layer was already done) |
-| `verify:cloudflare-api-worker` checks | 85/85 passing | contract report |
-| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44j landed) | this plan + hardening ledger |
+| `verify:cloudflare-api-worker` checks | 86/86 passing | contract report |
+| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44k landed) | this plan + hardening ledger |
 
-Since baseline: entrypoint down 34,308 lines (-53.6%), 652 functions removed,
+Since baseline: entrypoint down 34,304 lines (-53.6%), 652 functions removed,
 97 `*InPostgres` commands and all 40 `read*FromPostgres` models extracted, 195 SQL
 constants moved with their owners before S40, then 3 session/RBAC SQL constants
 moved with the authority boundary and 4 API idempotency SQL constants moved in
@@ -524,6 +524,12 @@ rejects a declared `Content-Length > 1024` but currently returns success after
 reading an actual body longer than 1,024 characters. That behavior was not
 changed or extracted in S44j. It requires a separate test-first security fix
 before the empty-object parser becomes a refactor candidate.
+S44k (`6416f583`) closed that local code defect before extraction: an integrated
+policy-violation acknowledgement test proved the oversized body previously
+fell through to PostgreSQL and returned 503, then the parser was changed to
+return 400 before blank-body handling or client creation. The dedicated
+`cloudflare-api-worker-empty-json-object-body-limit` gate locks both the actual
+body limit and guard order. Parser extraction remains a separate later slice.
 
 ## 11. Line-count ratchet gate (added in Slice S1, tightened every wave)
 
@@ -594,6 +600,8 @@ against the same fixture/report before deleting any orchestration logic.
   29,789 lines and tightening the ratchet to 29,800 (`33a9a2cf`).
   S44j moved LMS sync retry parsing, reducing the entrypoint to 29,746 lines;
   the 29,800 ratchet remains unchanged (`129dd4a1`).
+  S44k added the fail-closed actual-body guard, bringing the entrypoint to
+  29,750 lines under the unchanged 29,800 ratchet (`6416f583`).
 - Expected trajectory (indicative, not contractual, re-baselined from the
   Wave 4 actual): W5–W6 ≈ 47k, W7 ≈ 40k, W8 ≈ 31k, W9 ≈ 27k, W10 = measured
   floor.
