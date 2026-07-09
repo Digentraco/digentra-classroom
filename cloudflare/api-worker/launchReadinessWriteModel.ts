@@ -1,6 +1,7 @@
 import type { QueryResultRow } from "pg";
 import type { PostgresClientLike } from "./postgresTransaction";
 import { withWorkerPostgresTransaction } from "./postgresTransaction";
+import type { WorkerImplementationStepStatus } from "./implementationChecklistPrimitives";
 
 /**
  * Slice S27 extracts the launch readiness / launch approval / adoption /
@@ -25,7 +26,6 @@ type ReviewTaskType =
   | "resource_approval"
   | "template_version_approval"
   | "session_policy_exception_approval";
-type WorkerImplementationStepStatus = "not_started" | "in_progress" | "blocked" | "completed";
 type WorkerImplementationStepCategory =
   | "tenant_setup"
   | "identity_security"

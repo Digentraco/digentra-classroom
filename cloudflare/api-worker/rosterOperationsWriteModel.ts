@@ -8,11 +8,19 @@ import type {
   WorkerRosterImportIssueStatus,
   WorkerRosterImportIssueStatusInput
 } from "./rosterImportIssuePrimitives";
+import type {
+  WorkerImplementationChecklistStatusInput,
+  WorkerImplementationStepStatus
+} from "./implementationChecklistPrimitives";
 
 export type {
   WorkerRosterImportIssueStatus,
   WorkerRosterImportIssueStatusInput
 } from "./rosterImportIssuePrimitives";
+export type {
+  WorkerImplementationChecklistStatusInput,
+  WorkerImplementationStepStatus
+} from "./implementationChecklistPrimitives";
 
 /**
  * Slice S22 (`rosterOperationsWriteModel.ts`), the first slice of Wave 5,
@@ -489,7 +497,6 @@ export type WorkerAdminNotificationStatusInput = {
   status: Exclude<WorkerAdminNotificationStatus, "unread">;
 };
 
-export type WorkerImplementationStepStatus = "not_started" | "in_progress" | "blocked" | "completed";
 export type WorkerImplementationStepCategory =
   | "tenant_setup"
   | "identity_security"
@@ -513,11 +520,6 @@ export type WorkerImplementationChecklistItem = {
   tenantId: string;
   title: string;
   updatedAt?: string;
-};
-
-export type WorkerImplementationChecklistStatusInput = {
-  blockerNote?: string;
-  status: WorkerImplementationStepStatus;
 };
 
 export type WorkerOperationalRecordWrite = {

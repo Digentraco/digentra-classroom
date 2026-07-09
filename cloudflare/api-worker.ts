@@ -259,6 +259,12 @@ import { rosterImportIssueStatusInputFromRequest } from "./api-worker/rosterImpo
 import { lmsSyncRetryInputFromRequest } from "./api-worker/lmsSyncRetryPrimitives";
 import { emptyJsonObjectInputFromRequest } from "./api-worker/emptyJsonObjectPrimitives";
 import {
+  implementationChecklistStatusInputFromRequest,
+  implementationStepStatuses,
+  type WorkerImplementationChecklistStatusInput,
+  type WorkerImplementationStepStatus
+} from "./api-worker/implementationChecklistPrimitives";
+import {
   WorkerAuthorizationError,
   WorkerIdempotencyAuthorizationError
 } from "./api-worker/workerErrors";
@@ -2850,8 +2856,6 @@ type WorkerAdminNotificationStatusInput = {
   status: Exclude<WorkerAdminNotificationStatus, "unread">;
 };
 
-type WorkerImplementationStepStatus = "not_started" | "in_progress" | "blocked" | "completed";
-
 type WorkerImplementationStepCategory =
   | "tenant_setup"
   | "identity_security"
@@ -2875,11 +2879,6 @@ type WorkerImplementationChecklistItem = {
   tenantId: string;
   title: string;
   updatedAt?: string;
-};
-
-type WorkerImplementationChecklistStatusInput = {
-  blockerNote?: string;
-  status: WorkerImplementationStepStatus;
 };
 
 type WorkerDataSubjectRequestCreateInput = {
@@ -3226,12 +3225,6 @@ const adminNotificationCategories = new Set<WorkerAdminNotificationCategory>([
   "security",
   "policy",
   "billing"
-]);
-const implementationStepStatuses = new Set<WorkerImplementationStepStatus>([
-  "not_started",
-  "in_progress",
-  "blocked",
-  "completed"
 ]);
 const implementationStepCategories = new Set<WorkerImplementationStepCategory>([
   "tenant_setup",
@@ -5456,69 +5449,6 @@ async function riskRemediationPlanInputFromRequest(
   }
 
   return input;
-}
-
-async function implementationChecklistStatusInputFromRequest(
-  request: Request
-): Promise<WorkerImplementationChecklistStatusInput> {
-  const contentLength = request.headers.get("Content-Length");
-
-  if (contentLength && Number(contentLength) > 4096) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
-
-  if (contentType && !contentType.includes("application/json")) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const rawBody = await request.text();
-
-  if (rawBody.length > 4096) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  let parsed: unknown;
-
-  try {
-    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
-  } catch {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (!isRecord(parsed)) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const keys = Object.keys(parsed);
-
-  if (keys.some((key) => key !== "status" && key !== "blockerNote")) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (!implementationStepStatuses.has(parsed.status as WorkerImplementationStepStatus)) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const blockerNote = parsed.blockerNote;
-
-  if (
-    blockerNote !== undefined &&
-    (
-      typeof blockerNote !== "string" ||
-      blockerNote.trim().length > 500
-    )
-  ) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  return {
-    ...(typeof blockerNote === "string" && blockerNote.trim()
-      ? { blockerNote: blockerNote.trim() }
-      : {}),
-    status: parsed.status as WorkerImplementationStepStatus
-  };
 }
 
 function dataSubjectRequestCreateInputText(value: unknown, maxLength: number): string {

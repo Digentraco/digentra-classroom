@@ -14,8 +14,8 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Revalidated at Slice S44l (2026-07-10): actual 29,715 lines.
-const apiWorkerMaxLines = 29800;
+// Revalidated at Slice S44m (2026-07-10): actual 29,645 lines.
+const apiWorkerMaxLines = 29700;
 const enterpriseApiContractPath = path.join(
   rootDir,
   "src",
@@ -299,6 +299,18 @@ const apiWorkerRosterImportIssuePrimitivesTestPath = path.join(
   "cloudflare",
   "api-worker",
   "rosterImportIssuePrimitives.test.ts"
+);
+const apiWorkerImplementationChecklistPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "implementationChecklistPrimitives.ts"
+);
+const apiWorkerImplementationChecklistPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "implementationChecklistPrimitives.test.ts"
 );
 const apiWorkerIdpDirectoryWriteModelPath = path.join(
   rootDir,
@@ -1564,6 +1576,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "auditReadRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "healthRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "implementationChecklistWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "implementationChecklistPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "implementationReadRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "incidentReviewReadRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "incidentCreateWriteRoutes.test.ts"),
@@ -6108,6 +6121,117 @@ function checkApiWorkerRosterImportIssuePrimitivesBoundary(
   return passed("cloudflare-api-worker-roster-import-issue-primitives-boundary", {
     module: path.relative(rootDir, apiWorkerRosterImportIssuePrimitivesPath),
     tests: path.relative(rootDir, apiWorkerRosterImportIssuePrimitivesTestPath)
+  });
+}
+
+function checkApiWorkerImplementationChecklistPrimitivesBoundary(
+  apiWorkerSource,
+  rosterOperationsWriteModelSource,
+  launchReadinessWriteModelSource,
+  implementationChecklistPrimitivesSource,
+  implementationChecklistPrimitivesTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/implementationChecklistPrimitives",
+    "implementationStepStatuses,",
+    "statusInputFromRequest: implementationChecklistStatusInputFromRequest"
+  ];
+  const forbiddenWorkerFragments = [
+    "type WorkerImplementationStepStatus =",
+    "type WorkerImplementationChecklistStatusInput =",
+    "const implementationStepStatuses =",
+    "async function implementationChecklistStatusInputFromRequest("
+  ];
+  const requiredRosterWriteModelFragments = [
+    "import type {\n  WorkerImplementationChecklistStatusInput,\n  WorkerImplementationStepStatus\n} from \"./implementationChecklistPrimitives\";",
+    "export type {\n  WorkerImplementationChecklistStatusInput,\n  WorkerImplementationStepStatus\n} from \"./implementationChecklistPrimitives\";"
+  ];
+  const forbiddenRosterWriteModelFragments = [
+    "export type WorkerImplementationStepStatus =",
+    "export type WorkerImplementationChecklistStatusInput ="
+  ];
+  const requiredLaunchWriteModelFragments = [
+    "import type { WorkerImplementationStepStatus } from \"./implementationChecklistPrimitives\";"
+  ];
+  const forbiddenLaunchWriteModelFragments = [
+    "type WorkerImplementationStepStatus ="
+  ];
+  const requiredPrimitivesFragments = [
+    "./requestPrimitives",
+    "./workerErrors",
+    "export type WorkerImplementationStepStatus =",
+    "export type WorkerImplementationChecklistStatusInput =",
+    "export const implementationStepStatuses: ReadonlySet<WorkerImplementationStepStatus>",
+    "export async function implementationChecklistStatusInputFromRequest(",
+    "Number(contentLength) > 4096",
+    "contentType.includes(\"application/json\")",
+    "rawBody.length > 4096",
+    "key !== \"status\" && key !== \"blockerNote\"",
+    "blockerNote.trim().length > 500",
+    "new WorkerAuthorizationError(400, \"invalid_request_body\")"
+  ];
+  const requiredTestFragments = [
+    "Worker implementation checklist primitives",
+    "owns the complete implementation step status vocabulary",
+    "accepts the %s status",
+    "normalizes blocker notes and omits blank notes",
+    "accepts blocker notes at the 500-character boundary",
+    "rejects missing and unsupported statuses",
+    "rejects invalid blocker notes",
+    "rejects malformed structures and unknown keys",
+    "enforces JSON content type and declared request bounds",
+    "accepts exactly 4096 body characters and rejects larger bodies"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingRosterWriteModelFragments = requiredRosterWriteModelFragments.filter(
+    (fragment) => !rosterOperationsWriteModelSource.includes(fragment)
+  );
+  const unsafeRosterWriteModelFragments = forbiddenRosterWriteModelFragments.filter((fragment) =>
+    rosterOperationsWriteModelSource.includes(fragment)
+  );
+  const missingLaunchWriteModelFragments = requiredLaunchWriteModelFragments.filter(
+    (fragment) => !launchReadinessWriteModelSource.includes(fragment)
+  );
+  const unsafeLaunchWriteModelFragments = forbiddenLaunchWriteModelFragments.filter((fragment) =>
+    launchReadinessWriteModelSource.includes(fragment)
+  );
+  const missingPrimitivesFragments = requiredPrimitivesFragments.filter(
+    (fragment) => !implementationChecklistPrimitivesSource.includes(fragment)
+  );
+  const missingTestFragments = requiredTestFragments.filter(
+    (fragment) => !implementationChecklistPrimitivesTestSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingRosterWriteModelFragments.length ||
+    unsafeRosterWriteModelFragments.length ||
+    missingLaunchWriteModelFragments.length ||
+    unsafeLaunchWriteModelFragments.length ||
+    missingPrimitivesFragments.length ||
+    missingTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-implementation-checklist-primitives-boundary", {
+      missingLaunchWriteModelFragments,
+      missingPrimitivesFragments,
+      missingRosterWriteModelFragments,
+      missingTestFragments,
+      missingWorkerFragments,
+      unsafeLaunchWriteModelFragments,
+      unsafeRosterWriteModelFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-implementation-checklist-primitives-boundary", {
+    module: path.relative(rootDir, apiWorkerImplementationChecklistPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerImplementationChecklistPrimitivesTestPath)
   });
 }
 
@@ -11927,6 +12051,8 @@ async function main() {
     apiWorkerRosterOperationsWriteModelSource,
     apiWorkerRosterImportIssuePrimitivesSource,
     apiWorkerRosterImportIssuePrimitivesTestSource,
+    apiWorkerImplementationChecklistPrimitivesSource,
+    apiWorkerImplementationChecklistPrimitivesTestSource,
     apiWorkerIdpDirectoryWriteModelSource,
     apiWorkerDataGovernanceWriteModelSource,
     apiWorkerTenantSettingsWriteModelSource,
@@ -12177,6 +12303,8 @@ async function main() {
       fs.readFile(apiWorkerRosterOperationsWriteModelPath, "utf8"),
       fs.readFile(apiWorkerRosterImportIssuePrimitivesPath, "utf8"),
       fs.readFile(apiWorkerRosterImportIssuePrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerImplementationChecklistPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerImplementationChecklistPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerIdpDirectoryWriteModelPath, "utf8"),
       fs.readFile(apiWorkerDataGovernanceWriteModelPath, "utf8"),
       fs.readFile(apiWorkerTenantSettingsWriteModelPath, "utf8"),
@@ -12425,6 +12553,7 @@ async function main() {
     apiWorkerCurriculumWriteModelSource,
     apiWorkerRosterOperationsWriteModelSource,
     apiWorkerRosterImportIssuePrimitivesSource,
+    apiWorkerImplementationChecklistPrimitivesSource,
     apiWorkerIdpDirectoryWriteModelSource,
     apiWorkerDataGovernanceWriteModelSource,
     apiWorkerTenantSettingsWriteModelSource,
@@ -12833,6 +12962,13 @@ async function main() {
       apiWorkerRosterOperationsWriteModelSource,
       apiWorkerRosterImportIssuePrimitivesSource,
       apiWorkerRosterImportIssuePrimitivesTestSource
+    ),
+    checkApiWorkerImplementationChecklistPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerRosterOperationsWriteModelSource,
+      apiWorkerLaunchReadinessWriteModelSource,
+      apiWorkerImplementationChecklistPrimitivesSource,
+      apiWorkerImplementationChecklistPrimitivesTestSource
     ),
     checkApiWorkerIdpDirectoryWriteModelBoundary(
       apiWorkerSource,
