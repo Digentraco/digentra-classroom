@@ -86,7 +86,7 @@ Out of scope (do not touch during this plan):
 The route layer is done. This plan is exclusively about the **command/query
 layer and the shell**.
 
-### 3a. Current status (2026-07-10, commit `33a9a2cf` -- Slice S44i landed, Wave 10 continuing)
+### 3a. Current status (2026-07-10, commit `129dd4a1` -- Slice S44j landed, Wave 10 continuing)
 
 Per section 2 rule 1, the verifier report is the source of truth; this table
 is a convenience snapshot refreshed at each wave close, not a replacement for
@@ -97,22 +97,22 @@ section 2 rule 2 regardless of this table.
 
 | Metric | Value | Source |
 | --- | --- | --- |
-| `cloudflare/api-worker.ts` lines | 29,789 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
-| Total functions in entrypoint | 690 | `rg -c '^(async )?function '` |
-| Top-level type aliases | 318 total / 0 zero-consumer | TypeScript AST + identifier reference-count audit |
+| `cloudflare/api-worker.ts` lines | 29,746 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
+| Total functions in entrypoint | 689 | `rg -c '^(async )?function '` |
+| Top-level type aliases | 317 total / 0 zero-consumer | TypeScript AST + identifier reference-count audit |
 | Top-level classes | 0 | TypeScript AST declaration audit after S44b |
 | Write commands `*InPostgres` still inline | 0 | `rg -c '^async function \w+InPostgres\('` |
 | Read models `read*FromPostgres` still inline | 0 | `rg -c '^async function read\w+FromPostgres\('` |
 | SQL constants `*Sql` still inline | 86 | `rg -c '^const \w+Sql = '` |
 | Route register calls (already modular) | 113 | `rg -c 'registerWorker\w+\(app'` |
-| Files under `cloudflare/api-worker/` | 380 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
-| Worker behavior tests (contract-scoped) | 190 files / 3,051 tests, all green | `work/cloudflare-api-worker-contract-report.json` |
-| Full repo test suite | 621 files / 5,717 tests, all green | `npm test` |
+| Files under `cloudflare/api-worker/` | 382 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
+| Worker behavior tests (contract-scoped) | 191 files / 3,056 tests, all green | `work/cloudflare-api-worker-contract-report.json` |
+| Full repo test suite | 622 files / 5,722 tests, all green | `npm test` |
 | Route migration status | 138 canonical, 138 moved, 0 missing writes | contract report (unchanged — route layer was already done) |
-| `verify:cloudflare-api-worker` checks | 84/84 passing | contract report |
-| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44i landed) | this plan + hardening ledger |
+| `verify:cloudflare-api-worker` checks | 85/85 passing | contract report |
+| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44j landed) | this plan + hardening ledger |
 
-Since baseline: entrypoint down 34,265 lines (-53.5%), 651 functions removed,
+Since baseline: entrypoint down 34,308 lines (-53.6%), 652 functions removed,
 97 `*InPostgres` commands and all 40 `read*FromPostgres` models extracted, 195 SQL
 constants moved with their owners before S40, then 3 session/RBAC SQL constants
 moved with the authority boundary and 4 API idempotency SQL constants moved in
@@ -148,6 +148,7 @@ cloudflare/api-worker/
   sessionPolicyExceptionPrimitives.ts ← LANDED S44g (`bbebbe26`): approval/status body parsers
   demoSessionPrimitives.ts          ← LANDED S44h (`f6a64c1e`): closed demo-session body parser
   rosterImportIssuePrimitives.ts    ← LANDED S44i (`33a9a2cf`): issue status body parser/types
+  lmsSyncRetryPrimitives.ts         ← LANDED S44j (`129dd4a1`): retry integration parser/type
 ```
 
 Write-model module contract (mirrors `districtLaunchUnitActionWriteModel.ts`):
@@ -513,6 +514,16 @@ status/input types into `rosterImportIssuePrimitives.ts`. The roster operations
 write model now consumes and re-exports those types through a type-only
 boundary, removing duplicate ownership without moving SQL, transactions, RLS,
 or route authorization.
+S44j (`129dd4a1`) moved optional LMS retry integration selection and its input
+type into `lmsSyncRetryPrimitives.ts`; `lmsSyncWriteModel.ts` now consumes and
+re-exports the canonical input type. The existing 29,800 ratchet remains valid
+because the 29,746-line shell stayed in the same hundred-line band.
+
+Candidate review for S44j also found that `emptyJsonObjectInputFromRequest`
+rejects a declared `Content-Length > 1024` but currently returns success after
+reading an actual body longer than 1,024 characters. That behavior was not
+changed or extracted in S44j. It requires a separate test-first security fix
+before the empty-object parser becomes a refactor candidate.
 
 ## 11. Line-count ratchet gate (added in Slice S1, tightened every wave)
 
@@ -581,6 +592,8 @@ against the same fixture/report before deleting any orchestration logic.
   29,862 lines and tightening the ratchet to 29,900 (`f6a64c1e`).
   S44i moved roster-import issue status parsing, reducing the entrypoint to
   29,789 lines and tightening the ratchet to 29,800 (`33a9a2cf`).
+  S44j moved LMS sync retry parsing, reducing the entrypoint to 29,746 lines;
+  the 29,800 ratchet remains unchanged (`129dd4a1`).
 - Expected trajectory (indicative, not contractual, re-baselined from the
   Wave 4 actual): W5–W6 ≈ 47k, W7 ≈ 40k, W8 ≈ 31k, W9 ≈ 27k, W10 = measured
   floor.

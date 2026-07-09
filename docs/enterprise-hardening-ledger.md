@@ -32,6 +32,37 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `129dd4a` completed Slice S44j by extracting optional LMS
+  retry integration selection and `WorkerLmsSyncRetryInput` into
+  `cloudflare/api-worker/lmsSyncRetryPrimitives.ts` (52 lines).
+  `lmsSyncWriteModel.ts` now consumes and re-exports the canonical type through
+  a type-only boundary. SQL, tenant/RLS, transaction, authorization, route
+  registration, and response behavior did not move.
+
+  `lmsSyncRetryPrimitives.test.ts` captured RED on the missing module, then
+  added 5 focused tests for omitted/normalized integration selection,
+  explicit invalid identifiers, JSON/object shape, unknown keys, and the
+  4,096-byte envelope. The new
+  `cloudflare-api-worker-lms-sync-retry-primitives-boundary` registers the test
+  and prevents parser/type return to the shell or duplicate type ownership in
+  the write model.
+
+  Local verification passed: focused primitives/write-model/routes tests
+  85/85, `npx tsc --noEmit --pretty false`, `npm run
+  verify:cloudflare-api-worker` 85/85 with 191 behavior files / 3,056 tests,
+  full `npm test` 622 files / 5,722 tests, `npm audit --audit-level=high` with 0
+  vulnerabilities, zero dead shell aliases, and diff/security-pattern checks.
+  The entrypoint reached 29,746 lines under the unchanged 29,800 ratchet. No
+  Cloudflare publish, protected environment change, credential mutation, or
+  managed PostgreSQL smoke was performed.
+
+  Candidate review also found that `emptyJsonObjectInputFromRequest` rejects a
+  declared `Content-Length > 1024` but accepts an actual body over 1,024
+  characters. S44j deliberately left that behavior unchanged and unextracted;
+  it remains pending a dedicated test-first security fix. S44 parser extraction
+  continues; independent exhaustive security review and live production
+  evidence remain pending.
+
 - 2026-07-10: Commit `c1694e6` recorded Slice S44i continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the
