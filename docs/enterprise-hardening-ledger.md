@@ -32,6 +32,13 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `6d234dc` recorded Slice S44u continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `dc1246c` data-governance hardening primitive, secret-field guard, 29,300
+  ratchet posture, local verification evidence, and no-remote-state boundary
+  survive context compaction and satisfy the continuity-ledger gate.
+
 - 2026-07-10: Commit `dc1246c` completed Slice S44u by extracting
   `WorkerDataGovernanceHardeningInput` and its request parser into
   `cloudflare/api-worker/dataGovernanceHardeningPrimitives.ts`. The module
