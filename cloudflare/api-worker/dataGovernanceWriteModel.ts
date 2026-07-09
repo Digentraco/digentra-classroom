@@ -7,11 +7,13 @@ import {
   type DataSubjectRequestStatus,
   type WorkerDataSubjectRequestStatusInput
 } from "./dataSubjectRequestPrimitives";
+import type { WorkerDataGovernanceHardeningInput } from "./dataGovernanceHardeningPrimitives";
 
 export type {
   DataSubjectRequestStatus,
   WorkerDataSubjectRequestStatusInput
 } from "./dataSubjectRequestPrimitives";
+export type { WorkerDataGovernanceHardeningInput } from "./dataGovernanceHardeningPrimitives";
 
 /**
  * Slice S24 (`dataGovernanceWriteModel.ts`) extracts the data-governance
@@ -121,10 +123,6 @@ export type WorkerDataSubjectRequestStudent = {
   organizationUnitId?: string;
   status: "active";
   tenantId: string;
-};
-
-export type WorkerDataGovernanceHardeningInput = {
-  subjectRequestStatus: Extract<DataSubjectRequestStatus, "fulfilled" | "rejected">;
 };
 
 export type WorkerDataExportCreateInput = {

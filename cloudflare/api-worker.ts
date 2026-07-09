@@ -271,9 +271,9 @@ import {
 } from "./api-worker/adminNotificationPrimitives";
 import {
   dataSubjectRequestStatuses,
-  dataSubjectRequestStatusInputFromRequest,
-  type DataSubjectRequestStatus
+  dataSubjectRequestStatusInputFromRequest
 } from "./api-worker/dataSubjectRequestPrimitives";
+import { dataGovernanceHardeningInputFromRequest } from "./api-worker/dataGovernanceHardeningPrimitives";
 import { retryIdpDirectoryEventInputFromEventIdParam } from "./api-worker/idpDirectoryEventPrimitives";
 import {
   optionalWorkerWorkspaceModeFromValue,
@@ -2881,10 +2881,6 @@ type WorkerDataSubjectRequestCreateInput = {
   requestType: DataSubjectRequestType;
   requesterName: string;
   studentId: string;
-};
-
-type WorkerDataGovernanceHardeningInput = {
-  subjectRequestStatus: Extract<DataSubjectRequestStatus, "fulfilled" | "rejected">;
 };
 
 type WorkerDataExportCreateInput = {
@@ -5695,53 +5691,6 @@ async function dataRetentionRunInputFromRequest(
 
   return {
     mode: parsed.mode as DataRetentionMode
-  };
-}
-
-async function dataGovernanceHardeningInputFromRequest(
-  request: Request
-): Promise<WorkerDataGovernanceHardeningInput> {
-  const contentLength = request.headers.get("Content-Length");
-
-  if (contentLength && Number(contentLength) > 2048) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
-
-  if (contentType && !contentType.includes("application/json")) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const rawBody = await request.text();
-
-  if (rawBody.length > 2048) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  let parsed: unknown;
-
-  try {
-    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
-  } catch {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (!isRecord(parsed) || Object.keys(parsed).some((key) => key !== "subjectRequestStatus")) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  assertNoOutboxSecretFields(
-    parsed,
-    () => new WorkerAuthorizationError(400, "invalid_request_body")
-  );
-
-  if (parsed.subjectRequestStatus !== "fulfilled" && parsed.subjectRequestStatus !== "rejected") {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  return {
-    subjectRequestStatus: parsed.subjectRequestStatus
   };
 }
 
