@@ -32,6 +32,13 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `fbb5a44` recorded Slice S30 continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `57a09c0` risk remediation write-model extraction, local verification
+  evidence, line-budget movement, and no-remote-state boundary survive context
+  compaction and satisfy the continuity-ledger gate.
+
 - 2026-07-09: Commit `57a09c0` completed Slice S30
   (`docs/enterprise-worker-monolith-split-plan.md` Wave 7), moving the risk
   remediation mutation boundary -- `createRiskRemediationPlanInPostgres` --
