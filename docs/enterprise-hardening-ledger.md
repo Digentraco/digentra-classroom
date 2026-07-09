@@ -32,6 +32,13 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `55346f9` recorded Slice S38 continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `a07c2ac` instructional read-model extraction, S38 verifier evidence,
+  shared-SQL ownership boundary, ratchet posture, and no-remote-state boundary
+  survive context compaction and satisfy the continuity-ledger gate.
+
 - 2026-07-09: Commit `a07c2ac` completed Slice S38
   (`docs/enterprise-worker-monolith-split-plan.md` Wave 8), moving curriculum
   coverage, risk register, progress analytics, student assignment access, and
