@@ -32,6 +32,44 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `b55f656` landed Slice S26
+  (`docs/enterprise-worker-monolith-split-plan.md` Wave 7), extracting three
+  launch work-order mutation functions -- `updateLaunchWorkOrderInPostgres`,
+  `reviewLaunchWorkOrderSlaInPostgres`, and `runLaunchSlaMonitorInPostgres` --
+  from `cloudflare/api-worker.ts` into the new
+  `cloudflare/api-worker/launchWorkOrderWriteModel.ts` (1,581 lines), with 7
+  focused tests in `launchWorkOrderWriteModel.test.ts`.
+
+  This slice deliberately kept shared launch work-order SQL/read/update helpers
+  (`launchWorkOrderForUpdateSql`, `launchWorkOrderSlaReviewForUpdateSql`,
+  `launchWorkOrderOrganizationUnitsSql`, `launchOperationsPolicyReadModelSql`,
+  `launchWorkOrderTargetOwnerForUpdateSql`, `policyViolationForStatusForUpdateSql`,
+  launch work-order row mappers, `launchOperationsPolicyFromRow`,
+  `buildLaunchWorkOrderQueueSummary`, `applyWorkerLaunchWorkOrderUpdate`,
+  visibility and manage-all predicates, audit metadata, and operational-record
+  writers) injected from the entrypoint because launch readiness, risk, queue/read
+  models, and adjacent domains still keep non-S26 callers. The new module owns
+  the S26-exclusive SLA review state machine, SLA notification and monitor
+  digest helpers, target-owner resolver, escalation notification helper, and the
+  three extracted mutation transactions.
+
+  `scripts/verify/cloudflare-api-worker-contract.mjs` now enforces the
+  `cloudflare-api-worker-launch-work-order-write-model-boundary`, includes
+  `launchWorkOrderWriteModel.ts` in the route/rate-limit combined source, and
+  registers `launchWorkOrderWriteModel.test.ts` in the behavior suite.
+  Verification passed locally: focused S26 module tests 7/7, focused S26
+  route+model suite 29/29, `npm run typecheck -- --pretty false`,
+  `npm run verify:cloudflare-api-worker` 58/58 with 165 behavior files / 2,904
+  tests, full `npm test` 596 files / 5,570 tests,
+  `npm run verify:enterprise-continuity-ledger`, and `git diff --check`.
+  The Worker line-budget report now counts `cloudflare/api-worker.ts` at 40,072
+  lines with 9,328 lines of headroom under the 49,400 ratchet.
+
+  No Cloudflare publish, protected GitHub environment mutation, Clerk/KMS
+  credential mutation, managed PostgreSQL smoke, live IdP/provider call, or
+  other remote production state change was performed. This is local regression
+  and static-boundary evidence only; live production evidence gates remain open.
+
 - 2026-07-09: Commits `a7ac746` (refactor) and `54aa098` (plan status)
   landed Slice S25
   (`docs/enterprise-worker-monolith-split-plan.md` Wave 7), extracting eight
