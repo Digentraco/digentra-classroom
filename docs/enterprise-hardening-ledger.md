@@ -32,6 +32,13 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `b1e988f` recorded Slice S44k continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `6416f58` fail-closed actual-body fix, integrated RED regression, static guard
+  ordering gate, local verification evidence, and no-remote-state boundary
+  survive context compaction and satisfy the continuity-ledger gate.
+
 - 2026-07-10: Commit `6416f58` completed Slice S44k, the dedicated security fix
   for `emptyJsonObjectInputFromRequest`. An integrated policy-violation
   acknowledgement regression proved that a 1,025-character actual body without
