@@ -86,7 +86,7 @@ Out of scope (do not touch during this plan):
 The route layer is done. This plan is exclusively about the **command/query
 layer and the shell**.
 
-### 3a. Current status (2026-07-10, commit `dc1246ca` -- Slice S44u landed, Wave 10 continuing)
+### 3a. Current status (2026-07-10, commit `0ad5b285` -- Slice S44v landed, Wave 10 continuing)
 
 Per section 2 rule 1, the verifier report is the source of truth; this table
 is a convenience snapshot refreshed at each wave close, not a replacement for
@@ -97,22 +97,22 @@ section 2 rule 2 regardless of this table.
 
 | Metric | Value | Source |
 | --- | --- | --- |
-| `cloudflare/api-worker.ts` lines | 29,241 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
-| Total functions in entrypoint | 676 | TypeScript AST declaration audit |
-| Top-level type aliases | 304 total / 0 zero-consumer | TypeScript AST + identifier reference-count audit |
+| `cloudflare/api-worker.ts` lines | 29,186 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
+| Total functions in entrypoint | 675 | TypeScript AST declaration audit |
+| Top-level type aliases | 302 total / 0 zero-consumer | TypeScript AST + identifier reference-count audit |
 | Top-level classes | 0 | TypeScript AST declaration audit after S44b |
 | Write commands `*InPostgres` still inline | 0 | `rg -c '^async function \w+InPostgres\('` |
 | Read models `read*FromPostgres` still inline | 0 | `rg -c '^async function read\w+FromPostgres\('` |
 | SQL constants `*Sql` still inline | 86 | `rg -c '^const \w+Sql = '` |
 | Route register calls (already modular) | 113 | `rg -c 'registerWorker\w+\(app'` |
-| Files under `cloudflare/api-worker/` | 402 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
-| Worker behavior tests (contract-scoped) | 201 files / 3,128 tests, all green | `work/cloudflare-api-worker-vitest-report.json` |
-| Full repo test suite | 632 files / 5,794 tests, all green | `npm test` |
+| Files under `cloudflare/api-worker/` | 404 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
+| Worker behavior tests (contract-scoped) | 202 files / 3,134 tests, all green | `work/cloudflare-api-worker-vitest-report.json` |
+| Full repo test suite | 633 files / 5,800 tests, all green | `npm test` |
 | Route migration status | 138 canonical, 138 moved, 0 missing writes | contract report (unchanged — route layer was already done) |
-| `verify:cloudflare-api-worker` checks | 96/96 passing | contract report |
-| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44u landed) | this plan + hardening ledger |
+| `verify:cloudflare-api-worker` checks | 97/97 passing | contract report |
+| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44v landed) | this plan + hardening ledger |
 
-Since baseline: entrypoint down 34,813 lines (-54.3%), 665 functions removed,
+Since baseline: entrypoint down 34,868 lines (-54.4%), 666 functions removed,
 97 `*InPostgres` commands and all 40 `read*FromPostgres` models extracted, 195 SQL
 constants moved with their owners before S40, then 3 session/RBAC SQL constants
 moved with the authority boundary and 4 API idempotency SQL constants moved in
@@ -159,6 +159,7 @@ cloudflare/api-worker/
   launchApprovalWorkOrdersPrimitives.ts ← LANDED S44s (`fb2d955f`): work-order parser/type
   tenantLaunchActivationPrimitives.ts ← LANDED S44t (`17d92955`): activation parser/type
   dataGovernanceHardeningPrimitives.ts ← LANDED S44u (`dc1246ca`): hardening parser/type
+  dataRetentionPrimitives.ts         ← LANDED S44v (`0ad5b285`): mode parser/type/vocabulary
 ```
 
 Write-model module contract (mirrors `districtLaunchUnitActionWriteModel.ts`):
@@ -613,6 +614,13 @@ canonical data-subject-request status union and keeps the existing
 public type export through a type-only import/re-export. Authorization,
 transaction/RLS, operational-record sealing, audit, snapshot hydration, and
 response behavior did not move.
+S44v (`0ad5b285`) moved data-retention mode vocabulary, request parsing,
+`DataRetentionMode`, and `WorkerDataRetentionRunInput` into
+`dataRetentionPrimitives.ts`. `dataGovernanceWriteModel.ts` preserves both
+public types through type-only imports/re-exports, while the parser keeps the
+existing `assertNoOutboxSecretFields` guard. Authorization, legal-hold policy,
+cleanup SQL, transaction/RLS, audit, operational records, and response behavior
+did not move.
 
 ## 11. Line-count ratchet gate (added in Slice S1, tightened every wave)
 
@@ -620,7 +628,7 @@ response behavior did not move.
 `api-worker-entrypoint-line-budget`:
 
 ```js
-const apiWorkerMaxLines = 29300; // ratchet: lower after each wave, never raise
+const apiWorkerMaxLines = 29200; // ratchet: lower after each wave, never raise
 ```
 
 - Fails when `apiWorkerSource.split("\n").length > apiWorkerMaxLines`.
@@ -709,6 +717,9 @@ against the same fixture/report before deleting any orchestration logic.
   entrypoint to 29,292 lines and tightening the ratchet to 29,300 (`17d92955`).
   S44u extracted data-governance hardening request parsing, reducing the
   entrypoint to 29,241 lines under the unchanged 29,300 ratchet (`dc1246ca`).
+  S44v extracted data-retention request parsing and mode vocabulary, reducing
+  the entrypoint to 29,186 lines and tightening the ratchet to 29,200
+  (`0ad5b285`).
 - Expected trajectory (indicative, not contractual, re-baselined from the
   Wave 4 actual): W5–W6 ≈ 47k, W7 ≈ 40k, W8 ≈ 31k, W9 ≈ 27k, W10 = measured
   floor.

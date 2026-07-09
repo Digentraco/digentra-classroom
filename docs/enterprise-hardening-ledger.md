@@ -32,6 +32,33 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `0ad5b28` completed Slice S44v by extracting
+  `DataRetentionMode`, its read-only vocabulary,
+  `WorkerDataRetentionRunInput`, and the request parser into
+  `cloudflare/api-worker/dataRetentionPrimitives.ts`. The parser retains the
+  existing `assertNoOutboxSecretFields` guard.
+
+  `dataGovernanceWriteModel.ts` now type-imports and re-exports both canonical
+  types so its public test/module contract is unchanged.
+  `dataRetentionPrimitives.test.ts` captured RED on the missing module and added
+  6 direct tests for vocabulary ownership, both valid modes, invalid mode and
+  structure rejection, secret-bearing payload rejection, JSON content type,
+  and exact/oversized 2,048-character bodies. AST comparison proved exact
+  parser-body, type-shape, and vocabulary-value parity.
+
+  Local verification passed: focused primitive/route/write-model tests 25/25,
+  `npm run typecheck`, `npm run verify:cloudflare-api-worker` 97/97 with 202
+  behavior files / 3,134 tests, full `npm test` 633 files / 5,800 tests, lint
+  with 0 errors (23 pre-existing warnings), `npm audit --audit-level=moderate`
+  with 0 vulnerabilities, 675 shell functions / 302 top-level aliases / 0 dead
+  aliases / 0 classes, and staged diff checks. The entrypoint reached 29,186
+  lines and the ratchet tightened from 29,300 to 29,200. No SQL, tenant/RLS,
+  legal-hold policy, transaction, authorization or quota order, route
+  registration, operational-record or audit behavior, response behavior,
+  Cloudflare state, credentials, production deployment, or managed PostgreSQL
+  smoke changed. Independent exhaustive security review and live production
+  evidence remain pending.
+
 - 2026-07-10: Commit `6d234dc` recorded Slice S44u continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the
