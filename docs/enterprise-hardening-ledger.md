@@ -32,6 +32,51 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `a07c2ac` completed Slice S38
+  (`docs/enterprise-worker-monolith-split-plan.md` Wave 8), moving curriculum
+  coverage, risk register, progress analytics, student assignment access, and
+  template lineage reads into
+  `cloudflare/api-worker/instructionalReadModel.ts` (910 lines).
+
+  The Worker shell now wires `readCurriculumCoverageFromPostgres`,
+  `readRiskRegisterFromPostgres`, `readProgressAnalyticsFromPostgres`,
+  `readStudentAssignmentsFromPostgres`, and
+  `readTemplateLineageFromPostgres` through
+  `createInstructionalReadModel`. S38-owned student, progress, curriculum, and
+  template SQL moved with the module. The progress-assignment query is exported
+  back to the shell for the S37 launch-analytics consumer; risk-register tenant
+  and operational SQL plus launch-policy SQL remain injected because S37 and
+  adjacent write/readiness workflows still share them.
+
+  `instructionalReadModel.test.ts` adds 11 focused tests proving tenant RLS is
+  set with `set_config('app.tenant_id', ...)` before authorization and read SQL,
+  `analytics.read` protects curriculum/risk/progress reads, `enterprise.read`
+  protects template lineage, student assignment access requires either
+  `student.access` or `assignment.review`, object scope is enforced before the
+  assignment query, and successful reads append `student.assignments.read`
+  audit evidence. Missing, inactive, and classroom-invalid students and
+  missing/private templates fail closed; transaction failures roll back without
+  leaking the Hyperdrive connection string.
+
+  The Cloudflare contract verifier now includes
+  `cloudflare-api-worker-instructional-read-model-boundary`, registers the new
+  behavior test, scans the S38 source in route/rate-limit boundaries, forbids
+  the moved functions and SQL from returning to the Worker shell, and tightens
+  `apiWorkerMaxLines` from 32,800 to 32,200 after the entrypoint dropped from
+  32,702 to 32,125 lines.
+
+  Verification passed locally: RED module-not-found test, focused S38
+  route/model/shared-consumer tests 28/28, `npx tsc --noEmit --pretty false`,
+  `npm run verify:cloudflare-api-worker` 70/70 with 177 behavior files / 2,983
+  tests, full `npm test` 608 files / 5,649 tests, `npm audit
+  --audit-level=high`, and `git diff --check`. Inline
+  `read*FromPostgres` models dropped 7 -> 2 and inline SQL constants dropped
+  107 -> 95. No Cloudflare remote resource, Clerk resource, KMS resource,
+  credential, protected environment, or managed PostgreSQL smoke was touched by
+  this local-safe refactor. Order 5 remains open for S39 report read model,
+  final shared helper consolidation, and live Hyperdrive/session parity
+  evidence.
+
 - 2026-07-09: Commit `9f48e7b` recorded Slice S37 continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the
