@@ -32,6 +32,14 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `3f15110` recorded Slice S44q continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `5f628a3` workspace-mode primitive cluster, canonical type/vocabulary
+  ownership, tightened 29,500 ratchet, local verification evidence, and
+  no-remote-state boundary survive context compaction and satisfy the
+  continuity-ledger gate.
+
 - 2026-07-10: Commit `5f628a3` completed Slice S44q by extracting
   workspace-mode types, the read-only vocabulary, required/optional value
   normalizers, and the request parser into
