@@ -14,8 +14,8 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Revalidated at Slice S44u (2026-07-10): actual 29,241 lines.
-const apiWorkerMaxLines = 29300;
+// Revalidated at Slice S44v (2026-07-10): actual 29,186 lines.
+const apiWorkerMaxLines = 29200;
 const enterpriseApiContractPath = path.join(
   rootDir,
   "src",
@@ -347,6 +347,18 @@ const apiWorkerDataGovernanceHardeningPrimitivesTestPath = path.join(
   "cloudflare",
   "api-worker",
   "dataGovernanceHardeningPrimitives.test.ts"
+);
+const apiWorkerDataRetentionPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "dataRetentionPrimitives.ts"
+);
+const apiWorkerDataRetentionPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "dataRetentionPrimitives.test.ts"
 );
 const apiWorkerIdpDirectoryEventPrimitivesPath = path.join(
   rootDir,
@@ -1654,6 +1666,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "dataGovernanceHardeningWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "dataGovernanceHardeningPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "dataRetentionRunWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "dataRetentionPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "dataSubjectRequestCreateWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "dataSubjectRequestStatusWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "dataSubjectRequestPrimitives.test.ts"),
@@ -6649,6 +6662,99 @@ function checkApiWorkerDataGovernanceHardeningPrimitivesBoundary(
   return passed("cloudflare-api-worker-data-governance-hardening-primitives-boundary", {
     module: path.relative(rootDir, apiWorkerDataGovernanceHardeningPrimitivesPath),
     tests: path.relative(rootDir, apiWorkerDataGovernanceHardeningPrimitivesTestPath)
+  });
+}
+
+function checkApiWorkerDataRetentionPrimitivesBoundary(
+  apiWorkerSource,
+  dataGovernanceWriteModelSource,
+  dataRetentionPrimitivesSource,
+  dataRetentionPrimitivesTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/dataRetentionPrimitives",
+    "inputFromRequest: dataRetentionRunInputFromRequest"
+  ];
+  const forbiddenWorkerFragments = [
+    "type DataRetentionMode =",
+    "type WorkerDataRetentionRunInput =",
+    "const dataRetentionModes =",
+    "async function dataRetentionRunInputFromRequest("
+  ];
+  const requiredWriteModelFragments = [
+    "import type {\n  DataRetentionMode,\n  WorkerDataRetentionRunInput\n} from \"./dataRetentionPrimitives\";",
+    "export type {\n  DataRetentionMode,\n  WorkerDataRetentionRunInput\n} from \"./dataRetentionPrimitives\";"
+  ];
+  const forbiddenWriteModelFragments = [
+    "export type DataRetentionMode =",
+    "export type WorkerDataRetentionRunInput ="
+  ];
+  const requiredPrimitivesFragments = [
+    "./aiOutboxEventPrimitives",
+    "./requestPrimitives",
+    "./workerErrors",
+    "export type DataRetentionMode = \"dry_run\" | \"apply\";",
+    "export type WorkerDataRetentionRunInput =",
+    "export const dataRetentionModes: ReadonlySet<DataRetentionMode>",
+    "export async function dataRetentionRunInputFromRequest(",
+    "Number(contentLength) > 2048",
+    "contentType.includes(\"application/json\")",
+    "rawBody.length > 2048",
+    "key !== \"mode\"",
+    "assertNoOutboxSecretFields(",
+    "dataRetentionModes.has(parsed.mode as DataRetentionMode)",
+    "new WorkerAuthorizationError(400, \"invalid_request_body\")"
+  ];
+  const requiredTestFragments = [
+    "Worker data retention primitives",
+    "owns the complete data retention mode vocabulary",
+    "accepts dry-run and apply modes",
+    "rejects missing, null, and unsupported modes",
+    "rejects malformed structures, unknown keys, and secret-bearing payloads",
+    "webhookSecret: \"raw-secret\"",
+    "enforces JSON content type and declared request bounds",
+    "accepts exactly 2048 body characters and rejects larger bodies"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingWriteModelFragments = requiredWriteModelFragments.filter(
+    (fragment) => !dataGovernanceWriteModelSource.includes(fragment)
+  );
+  const unsafeWriteModelFragments = forbiddenWriteModelFragments.filter((fragment) =>
+    dataGovernanceWriteModelSource.includes(fragment)
+  );
+  const missingPrimitivesFragments = requiredPrimitivesFragments.filter(
+    (fragment) => !dataRetentionPrimitivesSource.includes(fragment)
+  );
+  const missingTestFragments = requiredTestFragments.filter(
+    (fragment) => !dataRetentionPrimitivesTestSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingWriteModelFragments.length ||
+    unsafeWriteModelFragments.length ||
+    missingPrimitivesFragments.length ||
+    missingTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-data-retention-primitives-boundary", {
+      missingPrimitivesFragments,
+      missingTestFragments,
+      missingWorkerFragments,
+      missingWriteModelFragments,
+      unsafeWorkerFragments,
+      unsafeWriteModelFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-data-retention-primitives-boundary", {
+    module: path.relative(rootDir, apiWorkerDataRetentionPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerDataRetentionPrimitivesTestPath)
   });
 }
 
@@ -12917,6 +13023,8 @@ async function main() {
     apiWorkerDataSubjectRequestPrimitivesTestSource,
     apiWorkerDataGovernanceHardeningPrimitivesSource,
     apiWorkerDataGovernanceHardeningPrimitivesTestSource,
+    apiWorkerDataRetentionPrimitivesSource,
+    apiWorkerDataRetentionPrimitivesTestSource,
     apiWorkerIdpDirectoryEventPrimitivesSource,
     apiWorkerIdpDirectoryEventPrimitivesTestSource,
     apiWorkerWorkspaceModePrimitivesSource,
@@ -13185,6 +13293,8 @@ async function main() {
       fs.readFile(apiWorkerDataSubjectRequestPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerDataGovernanceHardeningPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerDataGovernanceHardeningPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerDataRetentionPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerDataRetentionPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerIdpDirectoryEventPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerIdpDirectoryEventPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerWorkspaceModePrimitivesPath, "utf8"),
@@ -13447,6 +13557,7 @@ async function main() {
     apiWorkerAdminNotificationPrimitivesSource,
     apiWorkerDataSubjectRequestPrimitivesSource,
     apiWorkerDataGovernanceHardeningPrimitivesSource,
+    apiWorkerDataRetentionPrimitivesSource,
     apiWorkerIdpDirectoryEventPrimitivesSource,
     apiWorkerWorkspaceModePrimitivesSource,
     apiWorkerLaunchInputPrimitivesSource,
@@ -13889,6 +14000,12 @@ async function main() {
       apiWorkerDataGovernanceWriteModelSource,
       apiWorkerDataGovernanceHardeningPrimitivesSource,
       apiWorkerDataGovernanceHardeningPrimitivesTestSource
+    ),
+    checkApiWorkerDataRetentionPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerDataGovernanceWriteModelSource,
+      apiWorkerDataRetentionPrimitivesSource,
+      apiWorkerDataRetentionPrimitivesTestSource
     ),
     checkApiWorkerIdpDirectoryEventPrimitivesBoundary(
       apiWorkerSource,

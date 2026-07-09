@@ -274,6 +274,7 @@ import {
   dataSubjectRequestStatusInputFromRequest
 } from "./api-worker/dataSubjectRequestPrimitives";
 import { dataGovernanceHardeningInputFromRequest } from "./api-worker/dataGovernanceHardeningPrimitives";
+import { dataRetentionRunInputFromRequest } from "./api-worker/dataRetentionPrimitives";
 import { retryIdpDirectoryEventInputFromEventIdParam } from "./api-worker/idpDirectoryEventPrimitives";
 import {
   optionalWorkerWorkspaceModeFromValue,
@@ -842,7 +843,6 @@ type WorkerPlanLimitEventStatus = "warning" | "blocked" | "resolved";
 type DataSubjectRequestType = "access" | "export" | "correction" | "deletion";
 type DataExportScope = "tenant" | "resources" | "students" | "audit";
 type DataExportFormat = "json" | "csv";
-type DataRetentionMode = "dry_run" | "apply";
 type EnterpriseReportType =
   | "usage_summary"
   | "audit_activity"
@@ -2923,10 +2923,6 @@ type WorkerReportExport = {
   tenantId: string;
 };
 
-type WorkerDataRetentionRunInput = {
-  mode: DataRetentionMode;
-};
-
 type WorkerTemplateGovernanceInput = {
   governanceNote?: string;
   governanceStatus?: TemplateGovernanceStatus;
@@ -3474,7 +3470,6 @@ const dataExportScopes = new Set<DataExportScope>([
   "audit"
 ]);
 const dataExportFormats = new Set<DataExportFormat>(["json", "csv"]);
-const dataRetentionModes = new Set<DataRetentionMode>(["dry_run", "apply"]);
 const enterpriseReportTypes = new Set<EnterpriseReportType>([
   "usage_summary",
   "audit_activity",
@@ -5641,56 +5636,6 @@ async function reportExportCreateInputFromRequest(
     ...(periodEnd ? { periodEnd } : {}),
     ...(periodStart ? { periodStart } : {}),
     reportType: parsed.reportType as EnterpriseReportType
-  };
-}
-
-async function dataRetentionRunInputFromRequest(
-  request: Request
-): Promise<WorkerDataRetentionRunInput> {
-  const contentLength = request.headers.get("Content-Length");
-
-  if (contentLength && Number(contentLength) > 2048) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
-
-  if (contentType && !contentType.includes("application/json")) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const rawBody = await request.text();
-
-  if (rawBody.length > 2048) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  let parsed: unknown;
-
-  try {
-    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
-  } catch {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (
-    !isRecord(parsed) ||
-    Object.keys(parsed).some((key) => key !== "mode")
-  ) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  assertNoOutboxSecretFields(
-    parsed,
-    () => new WorkerAuthorizationError(400, "invalid_request_body")
-  );
-
-  if (!dataRetentionModes.has(parsed.mode as DataRetentionMode)) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  return {
-    mode: parsed.mode as DataRetentionMode
   };
 }
 

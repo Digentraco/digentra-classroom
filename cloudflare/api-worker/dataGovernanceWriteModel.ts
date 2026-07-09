@@ -8,12 +8,20 @@ import {
   type WorkerDataSubjectRequestStatusInput
 } from "./dataSubjectRequestPrimitives";
 import type { WorkerDataGovernanceHardeningInput } from "./dataGovernanceHardeningPrimitives";
+import type {
+  DataRetentionMode,
+  WorkerDataRetentionRunInput
+} from "./dataRetentionPrimitives";
 
 export type {
   DataSubjectRequestStatus,
   WorkerDataSubjectRequestStatusInput
 } from "./dataSubjectRequestPrimitives";
 export type { WorkerDataGovernanceHardeningInput } from "./dataGovernanceHardeningPrimitives";
+export type {
+  DataRetentionMode,
+  WorkerDataRetentionRunInput
+} from "./dataRetentionPrimitives";
 
 /**
  * Slice S24 (`dataGovernanceWriteModel.ts`) extracts the data-governance
@@ -33,7 +41,6 @@ export type DataSubjectRequestType = "access" | "export" | "correction" | "delet
 export type DataExportScope = "tenant" | "resources" | "students" | "audit";
 export type DataExportFormat = "json" | "csv";
 export type DataExportStatus = "queued" | "completed" | "failed";
-export type DataRetentionMode = "dry_run" | "apply";
 export type EnterpriseReportType =
   | "usage_summary"
   | "audit_activity"
@@ -187,10 +194,6 @@ export type WorkerDataRetentionSummary = {
   expiredSessions: number;
   policyDecisions: number;
   policyViolations: number;
-};
-
-export type WorkerDataRetentionRunInput = {
-  mode: DataRetentionMode;
 };
 
 export type WorkerDataRetentionRun = {
