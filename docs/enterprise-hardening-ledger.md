@@ -32,6 +32,13 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `9cc653d` recorded Slice S44g continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `bbebbe2` session-policy exception parser extraction, type-ownership gate,
+  30,000 line ratchet, local verification evidence, and no-remote-state
+  boundary survive context compaction and satisfy the continuity-ledger gate.
+
 - 2026-07-09: Commit `bbebbe2` completed Slice S44g by extracting the two
   session-policy exception approval/status request parsers into
   `cloudflare/api-worker/sessionPolicyExceptionPrimitives.ts` (142 lines).
