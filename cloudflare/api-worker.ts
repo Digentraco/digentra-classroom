@@ -281,6 +281,10 @@ import {
   workspaceModeInputFromRequest
 } from "./api-worker/workspaceModePrimitives";
 import {
+  launchInputSafeText,
+  policyReadinessHardeningInputFromRequest
+} from "./api-worker/launchInputPrimitives";
+import {
   WorkerAuthorizationError,
   WorkerIdempotencyAuthorizationError
 } from "./api-worker/workerErrors";
@@ -1624,10 +1628,6 @@ type WorkerPolicyViolationWorkOrdersInput = {
   note?: string;
   violationIds?: string[];
 };
-type WorkerPolicyReadinessHardeningInput = {
-  note?: string;
-};
-
 type WorkerLaunchReadinessHardeningInput = {
   activateBilling?: boolean;
   note?: string;
@@ -7159,50 +7159,12 @@ async function policyViolationWorkOrdersInputFromRequest(
         return trimmed;
       }))]
     : undefined;
-  const note = launchWorkOrderUpdateSafeText(parsed.note, 500);
+  const note = launchInputSafeText(parsed.note, 500);
 
   return {
     ...(note ? { note } : {}),
     ...(violationIds?.length ? { violationIds } : {})
   };
-}
-
-async function policyReadinessHardeningInputFromRequest(
-  request: Request
-): Promise<WorkerPolicyReadinessHardeningInput> {
-  const contentLength = request.headers.get("Content-Length");
-
-  if (contentLength && Number(contentLength) > 4096) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
-
-  if (contentType && !contentType.includes("application/json")) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const rawBody = await request.text();
-
-  if (rawBody.length > 4096) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  let parsed: unknown;
-
-  try {
-    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
-  } catch {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (!isRecord(parsed) || Object.keys(parsed).some((key) => key !== "note")) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const note = launchWorkOrderUpdateSafeText(parsed.note, 500);
-
-  return note ? { note } : {};
 }
 
 async function launchReadinessHardeningInputFromRequest(
@@ -7253,7 +7215,7 @@ async function launchReadinessHardeningInputFromRequest(
     throw new WorkerAuthorizationError(400, "invalid_request_body");
   }
 
-  const note = launchWorkOrderUpdateSafeText(parsed.note, 800);
+  const note = launchInputSafeText(parsed.note, 800);
 
   return {
     ...(parsed.activateBilling === undefined
@@ -7315,7 +7277,7 @@ async function launchApprovalHardeningInputFromRequest(
     }
   }
 
-  const note = launchWorkOrderUpdateSafeText(parsed.note, 800);
+  const note = launchInputSafeText(parsed.note, 800);
 
   return {
     ...(typeof parsed.activateBilling === "boolean"
@@ -7403,7 +7365,7 @@ async function adoptionReadinessHardeningInputFromRequest(
     throw new WorkerAuthorizationError(400, "invalid_request_body");
   }
 
-  const note = launchWorkOrderUpdateSafeText(parsed.note, 800);
+  const note = launchInputSafeText(parsed.note, 800);
 
   return {
     ...(typeof parsed.activateBilling === "boolean"
@@ -7512,7 +7474,7 @@ async function renewalReadinessHardeningInputFromRequest(
     throw new WorkerAuthorizationError(400, "invalid_request_body");
   }
 
-  const note = launchWorkOrderUpdateSafeText(parsed.note, 800);
+  const note = launchInputSafeText(parsed.note, 800);
 
   return {
     ...(typeof parsed.activateBilling === "boolean"
@@ -7575,7 +7537,7 @@ async function launchApprovalWorkOrdersInputFromRequest(
     throw new WorkerAuthorizationError(400, "invalid_request_body");
   }
 
-  const note = launchWorkOrderUpdateSafeText(parsed.note, 500);
+  const note = launchInputSafeText(parsed.note, 500);
 
   return {
     ...(note ? { note } : {})
@@ -7682,7 +7644,7 @@ async function tenantLaunchSignOffInputFromRequest(
     throw new WorkerAuthorizationError(400, "invalid_request_body");
   }
 
-  const note = launchWorkOrderUpdateSafeText(parsed.note, 800);
+  const note = launchInputSafeText(parsed.note, 800);
 
   return {
     ...(typeof parsed.acknowledgeCriticalRisks === "boolean"
@@ -7748,34 +7710,13 @@ async function districtLaunchUnitActionInputFromRequest(
     throw new WorkerAuthorizationError(400, "invalid_request_body");
   }
 
-  const note = launchWorkOrderUpdateSafeText(parsed.note, 500);
+  const note = launchInputSafeText(parsed.note, 500);
 
   return {
     action: parsed.action as WorkerDistrictLaunchUnitAction,
     ...(note ? { note } : {}),
     organizationUnitId
   };
-}
-
-function launchWorkOrderUpdateSafeText(
-  value: unknown,
-  maxLength: number
-): string | undefined {
-  if (value === undefined || value === null) {
-    return undefined;
-  }
-
-  if (typeof value !== "string") {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const trimmed = value.trim();
-
-  if (trimmed.length > maxLength || /[\u0000-\u001F\u007F]/.test(trimmed)) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  return trimmed || undefined;
 }
 
 async function launchWorkOrderUpdateInputFromRequest(
@@ -7849,12 +7790,12 @@ async function launchWorkOrderUpdateInputFromRequest(
     throw new WorkerAuthorizationError(400, "invalid_request_body");
   }
 
-  const ownerUserId = launchWorkOrderUpdateSafeText(parsed.ownerUserId, 160);
-  const ownerName = launchWorkOrderUpdateSafeText(parsed.ownerName, 160);
+  const ownerUserId = launchInputSafeText(parsed.ownerUserId, 160);
+  const ownerName = launchInputSafeText(parsed.ownerName, 160);
   const dueAt = parsed.dueAt === undefined
     ? undefined
     : optionalLaunchWorkOrderTimestamp(parsed.dueAt);
-  const note = launchWorkOrderUpdateSafeText(parsed.note, 600);
+  const note = launchInputSafeText(parsed.note, 600);
 
   if (
     (parsed.ownerUserId !== undefined &&
@@ -8184,7 +8125,7 @@ async function launchWorkOrderSlaReviewInputFromRequest(
 
   const dueSoonHours = parsed.dueSoonHours;
   const escalateOverdueHours = parsed.escalateOverdueHours;
-  const note = launchWorkOrderUpdateSafeText(parsed.note, 500);
+  const note = launchInputSafeText(parsed.note, 500);
 
   if (
     (dueSoonHours !== undefined &&
@@ -8249,7 +8190,7 @@ async function launchSlaMonitorInputFromRequest(
   }
 
   const trigger = parsed.trigger;
-  const note = launchWorkOrderUpdateSafeText(parsed.note, 500);
+  const note = launchInputSafeText(parsed.note, 500);
 
   if (
     (trigger !== undefined && trigger !== "manual" && trigger !== "scheduled") ||
