@@ -32,6 +32,74 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `feafe69` closed a pre-existing Worker idempotency
+  contract defect discovered during S41 review. Active in-flight API
+  idempotency claims were returning 409 even though
+  `docs/enterprise-api-contract.md`, `docs/enterprise-deployment.md`, the
+  Express repository implementation, and the project enterprise constraint
+  require 423 until the processing lease expires.
+
+  The idempotency module now creates 423 for `idempotency_key_processing`.
+  Rather than widening the shared Worker authorization-error union across
+  unrelated routes, the Worker owns a dedicated
+  `WorkerIdempotencyAuthorizationError` and exactly two adapters: AI job
+  submission and synchronous generate-resource. The generate-resource route
+  authorization type now admits 423; all unrelated route error contracts stay
+  unchanged.
+
+  Test-first evidence captured both the unit helper and a real Worker AI-job
+  request failing RED with received 409 vs expected 423. The green tests prove
+  an active matching claim returns 423 before AI job or outbox writes, rolls
+  back its transaction, preserves the response request-id header, and that the
+  generate-resource route also preserves an injected 423. The S41 verifier
+  requires the exact 423 factory call, Worker integration test, no-side-effect
+  assertions, dedicated error class, and exactly two route adapters.
+
+  Focused 423 tests, `npx tsc --noEmit --pretty false`, `npm run
+  verify:cloudflare-api-worker` 73/73 with 180 behavior files / 3,006 tests,
+  full `npm test` 611 files / 5,672 tests, `npm audit --audit-level=high`, and
+  `git diff --check` passed. No remote state was touched.
+
+- 2026-07-09: Commit `95c9937` completed Slice S41
+  (`docs/enterprise-worker-monolith-split-plan.md` Wave 9), moving the shared
+  API idempotency boundary into `cloudflare/api-worker/idempotency.ts` (240
+  lines).
+
+  The module owns bounded `Idempotency-Key` parsing, canonical request hashing
+  bound to body + operation + uppercased method + path, tenant/operation/key
+  claim insertion, `FOR UPDATE` replay/conflict/lease handling, tenant-scoped
+  restart and completion, replay status/body validation, and secret-field
+  refusal. It owns `apiIdempotencyInsertSql`,
+  `apiIdempotencySelectForUpdateSql`, `apiIdempotencyRestartSql`, and
+  `apiIdempotencyCompleteSql`. AI job submission and synchronous
+  generate-resource continue receiving the helpers through their established
+  DI contracts until S43; no transaction/RLS ownership moved and each caller
+  still sets `app.tenant_id` before authorization and idempotency work.
+
+  `idempotency.test.ts` adds 11 focused tests covering header bounds, canonical
+  hash equivalence/sensitivity, AI-job operation/path defaults, the 900-second
+  processing lease, completed replay, different-hash conflict, active lock,
+  expired restart, missing/restart-unavailable claims, malformed/status-invalid
+  and secret-bearing replay payloads, secret-free completion, and missing
+  tenant-scoped completion rows.
+
+  The Cloudflare verifier now includes
+  `cloudflare-api-worker-idempotency-boundary`, registers the behavior test,
+  includes the module in route/rate-limit scans, forbids moved functions, type,
+  helpers, and SQL from returning to the shell, and tightens
+  `apiWorkerMaxLines` from 31,800 to 31,600. After the separate 423 hardening,
+  the verifier measures 31,557 lines with 43 lines of headroom.
+
+  Verification passed locally: RED module-not-found test, focused S41
+  helper/AI-job/generate-resource/session-authority tests 79/79, `npx tsc
+  --noEmit --pretty false`, `npm run verify:cloudflare-api-worker` 73/73,
+  full `npm test` before hardening 611 files / 5,670 tests, audit, diff checks,
+  and focused changed-file security scanning. Four inline SQL constants moved,
+  taking the Worker shell from 91 to 87. No Cloudflare remote resource, Clerk
+  resource, KMS resource, credential, protected environment, or managed
+  PostgreSQL smoke was touched. S42 outbox enqueue is next; independent
+  exhaustive security review and live Hyperdrive evidence remain pending.
+
 - 2026-07-09: Commit `fa09cbb` recorded Slice S40 continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the

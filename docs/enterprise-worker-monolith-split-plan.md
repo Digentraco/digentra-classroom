@@ -86,7 +86,7 @@ Out of scope (do not touch during this plan):
 The route layer is done. This plan is exclusively about the **command/query
 layer and the shell**.
 
-### 3a. Current status (2026-07-09, commit `286721c3` -- Slice S40 landed, Wave 9 active)
+### 3a. Current status (2026-07-09, commits `95c9937d` / `feafe69d` -- Slice S41 landed and hardened, Wave 9 active)
 
 Per section 2 rule 1, the verifier report is the source of truth; this table
 is a convenience snapshot refreshed at each wave close, not a replacement for
@@ -97,30 +97,31 @@ section 2 rule 2 regardless of this table.
 
 | Metric | Value | Source |
 | --- | --- | --- |
-| `cloudflare/api-worker.ts` lines | 31,728 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
-| Total functions in entrypoint | 716 | `rg -c '^(async )?function '` |
+| `cloudflare/api-worker.ts` lines | 31,557 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
+| Total functions in entrypoint | 710 | `rg -c '^(async )?function '` |
 | Write commands `*InPostgres` still inline | 0 | `rg -c '^async function \w+InPostgres\('` |
 | Read models `read*FromPostgres` still inline | 0 | `rg -c '^async function read\w+FromPostgres\('` |
-| SQL constants `*Sql` still inline | 91 | `rg -c '^const \w+Sql = '` |
+| SQL constants `*Sql` still inline | 87 | `rg -c '^const \w+Sql = '` |
 | Route register calls (already modular) | 113 | `rg -c 'registerWorker\w+\(app'` |
-| Files under `cloudflare/api-worker/` | 358 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
-| Worker behavior tests (contract-scoped) | 179 files / 2,993 tests, all green | `work/cloudflare-api-worker-contract-report.json` |
-| Full repo test suite | 610 files / 5,659 tests, all green | `npm test` |
+| Files under `cloudflare/api-worker/` | 360 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
+| Worker behavior tests (contract-scoped) | 180 files / 3,006 tests, all green | `work/cloudflare-api-worker-contract-report.json` |
+| Full repo test suite | 611 files / 5,672 tests, all green | `npm test` |
 | Route migration status | 138 canonical, 138 moved, 0 missing writes | contract report (unchanged — route layer was already done) |
-| `verify:cloudflare-api-worker` checks | 72/72 passing | contract report |
-| Waves closed | 1–8; Wave 9 S40 session authority complete, S41 idempotency next | this plan + hardening ledger |
+| `verify:cloudflare-api-worker` checks | 73/73 passing | contract report |
+| Waves closed | 1–8; Wave 9 S40-S41 complete, S42 outbox enqueue next | this plan + hardening ledger |
 
-Since baseline: entrypoint down 32,326 lines (-50.5%), 625 functions removed,
+Since baseline: entrypoint down 32,497 lines (-50.7%), 631 functions removed,
 97 `*InPostgres` commands and all 40 `read*FromPostgres` models extracted, 195 SQL
 constants moved with their owners before S40, then 3 session/RBAC SQL constants
-moved with the authority boundary. The split now has 35 write-model modules, 9 read-model
+moved with the authority boundary and 4 API idempotency SQL constants moved in
+S41. The split now has 35 write-model modules, 9 read-model
 modules created (`clerkWebhookWriteModel.ts` through
 `riskRemediationWriteModel.ts`, plus `operationalSummaryReadModel.ts`,
 `auditReadModel.ts`, `trustReadinessReadModel.ts`, and
 `queueReadModel.ts`, `aiGovernanceReadModel.ts`,
 `aiJobsMediaReadModel.ts`, `launchAnalyticsReadModel.ts`,
 `instructionalReadModel.ts`, and `reportReadModel.ts`) plus the shared
-`sessionAuthority.ts` module.
+`sessionAuthority.ts` and `idempotency.ts` modules.
 
 ## 4. Target architecture
 
@@ -134,7 +135,7 @@ cloudflare/api-worker/
                                       write model needs a projection that is still inline)
   postgresTransaction.ts            ← shared BEGIN/COMMIT/ROLLBACK (done)
   sessionAuthority.ts               ← LANDED S40 (`286721c3`): session proof, DB authority, RBAC
-  idempotency.ts                    ← NEW (Wave 9): claim/complete idempotency key
+  idempotency.ts                    ← LANDED S41 (`95c9937d`): claim/replay/restart/complete
   outboxEnqueue.ts                  ← NEW (Wave 9): enqueueFalAiOutboxEvent
 ```
 
@@ -423,7 +424,7 @@ proven):
 | Slice | Module | Contents |
 | --- | --- | --- |
 | S40 (landed `286721c`) | `sessionAuthority.ts` | `requiredWorkerSessionProof`, `authorizeWorkerSessionForRoute`, `authorizeWorkerSessionForAnyRoute` + their SQL |
-| S41 | `idempotency.ts` | `claimWorkerIdempotencyKey`, `completeWorkerIdempotencyKey`, `workerEnterpriseRequestHash`, `workerIdempotencyKeyFromRequest` |
+| S41 (landed `95c9937`, hardened `feafe69`) | `idempotency.ts` | `claimWorkerIdempotencyKey`, `completeWorkerIdempotencyKey`, `workerEnterpriseRequestHash`, `workerIdempotencyKeyFromRequest` |
 | S42 | `outboxEnqueue.ts` | `enqueueFalAiOutboxEvent`, `assertNoOutboxSecretFields` wiring, `workerLegacyIdToUuid` |
 
 After Wave 9, write models may switch from DI of these helpers to direct
@@ -448,7 +449,7 @@ accordingly — still behavior-preserving.
 `api-worker-entrypoint-line-budget`:
 
 ```js
-const apiWorkerMaxLines = 31800; // ratchet: lower after each wave, never raise
+const apiWorkerMaxLines = 31600; // ratchet: lower after each wave, never raise
 ```
 
 - Fails when `apiWorkerSource.split("\n").length > apiWorkerMaxLines`.
@@ -486,7 +487,8 @@ against the same fixture/report before deleting any orchestration logic.
   32,702 lines, commit `3363dbf`), then to `32200` at S38 (actual: 32,125
   lines, commit `a07c2acc`), then to `32100` at the S39/Wave 8 close (actual:
   32,001 lines, commit `e7366251`), then to `31800` at S40 (actual: 31,728
-  lines, commit `286721c3`).
+  lines, commit `286721c3`), then to `31600` at S41 (actual: 31,557 lines
+  after in-flight idempotency 423 hardening, commits `95c9937d` / `feafe69d`).
 - Expected trajectory (indicative, not contractual, re-baselined from the
   Wave 4 actual): W5–W6 ≈ 47k, W7 ≈ 40k, W8 ≈ 31k, W9 ≈ 27k, W10 = measured
   floor.
