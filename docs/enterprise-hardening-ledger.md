@@ -32,7 +32,7 @@ context compaction.
 
 ## Latest Material Update
 
-- 2026-07-09: Commit `50cd16e` completed Slice S27b
+- 2026-07-09: Commits `50cd16e` and `2edcc5d` completed Slice S27b
   (`docs/enterprise-worker-monolith-split-plan.md` Wave 7), moving the remaining
   launch readiness mutation chain -- `hardenRenewalReadinessInPostgres`,
   `hardenPolicyReadinessInPostgres`,
