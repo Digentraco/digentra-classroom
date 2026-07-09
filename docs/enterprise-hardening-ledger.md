@@ -32,6 +32,33 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `dc1246c` completed Slice S44u by extracting
+  `WorkerDataGovernanceHardeningInput` and its request parser into
+  `cloudflare/api-worker/dataGovernanceHardeningPrimitives.ts`. The module
+  type-imports the canonical data-subject-request status union and preserves
+  the existing `assertNoOutboxSecretFields` guard.
+
+  `dataGovernanceWriteModel.ts` now type-imports and re-exports the canonical
+  input shape so its public test/module contract is unchanged.
+  `dataGovernanceHardeningPrimitives.test.ts` captured RED on the missing module
+  and added 5 direct tests for accepted terminal statuses, invalid status and
+  structure rejection, secret-bearing payload rejection, JSON content type,
+  and exact/oversized 2,048-character bodies. AST comparison proved the moved
+  parser body and type shape are exact matches for their pre-extraction
+  definitions.
+
+  Local verification passed: focused primitive/route/write-model tests 24/24,
+  `npm run typecheck`, `npm run verify:cloudflare-api-worker` 96/96 with 201
+  behavior files / 3,128 tests, full `npm test` 632 files / 5,794 tests, lint
+  with 0 errors (23 pre-existing warnings), `npm audit --audit-level=moderate`
+  with 0 vulnerabilities, 676 shell functions / 304 top-level aliases / 0 dead
+  aliases / 0 classes, and staged diff checks. The entrypoint reached 29,241
+  lines under the unchanged 29,300 ratchet. No SQL, tenant/RLS, transaction,
+  authorization or quota order, route registration, operational-record or
+  audit behavior, response behavior, Cloudflare state, credentials, production
+  deployment, or managed PostgreSQL smoke changed. Independent exhaustive
+  security review and live production evidence remain pending.
+
 - 2026-07-10: Commit `e89901e` recorded Slice S44t continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the
