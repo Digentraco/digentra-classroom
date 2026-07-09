@@ -1242,6 +1242,18 @@ const apiWorkerQueueReadModelTestPath = path.join(
   "api-worker",
   "queueReadModel.test.ts"
 );
+const apiWorkerAiGovernanceReadModelPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiGovernanceReadModel.ts"
+);
+const apiWorkerAiGovernanceReadModelTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiGovernanceReadModel.test.ts"
+);
 const apiWorkerTestPath = path.join(rootDir, "cloudflare", "api-worker.test.ts");
 const apiWorkerQueueTestPath = path.join(
   rootDir,
@@ -1255,6 +1267,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "aiConfigReadRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "aiConfigWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "aiGovernanceReadRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "aiGovernanceReadModel.test.ts"),
   path.join("cloudflare", "api-worker", "aiJobSubmissionWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "aiSafetyHardeningWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "aiJobsReadRoutes.test.ts"),
@@ -7300,13 +7313,18 @@ function checkApiWorkerInvitationAcceptPrimitivesBoundary(
 function checkApiWorkerAiProviderCredentialPrimitivesBoundary(
   apiWorkerSource,
   aiProviderConfigWriteModelSource,
+  aiGovernanceReadModelSource,
   aiProviderCredentialPrimitivesSource,
   aiProviderCredentialPrimitivesTestSource
 ) {
+  const workerPrimitiveUsageSource = [
+    apiWorkerSource,
+    aiGovernanceReadModelSource
+  ].join("\n");
   const requiredWorkerFragments = [
     "./api-worker/aiProviderCredentialPrimitives",
     "aiProviderCredentialFromRow(",
-    "row as WorkerAiProviderCredentialRow"
+    "row as ProviderCredentialRow"
   ];
   const requiredWriteModelFragments = [
     "previousResult.rows[0] as WorkerAiProviderCredentialRow"
@@ -7349,13 +7367,13 @@ function checkApiWorkerAiProviderCredentialPrimitivesBoundary(
     "AWS-KMS://alias/digentra-ai"
   ];
   const missingWorkerFragments = requiredWorkerFragments.filter(
-    (fragment) => !apiWorkerSource.includes(fragment)
+    (fragment) => !workerPrimitiveUsageSource.includes(fragment)
   );
   const missingWriteModelFragments = requiredWriteModelFragments.filter(
     (fragment) => !aiProviderConfigWriteModelSource.includes(fragment)
   );
   const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
-    apiWorkerSource.includes(fragment)
+    workerPrimitiveUsageSource.includes(fragment)
   );
   const missingAiProviderCredentialPrimitivesFragments = requiredAiProviderCredentialPrimitivesFragments.filter(
     (fragment) => !aiProviderCredentialPrimitivesSource.includes(fragment)
@@ -7666,16 +7684,21 @@ function checkApiWorkerAiJobPrimitivesBoundary(
 
 function checkApiWorkerAiOperationsEvidencePrimitivesBoundary(
   apiWorkerSource,
+  aiGovernanceReadModelSource,
   aiOperationsEvidencePrimitivesSource,
   aiOperationsEvidencePrimitivesTestSource
 ) {
+  const workerPrimitiveUsageSource = [
+    apiWorkerSource,
+    aiGovernanceReadModelSource
+  ].join("\n");
   const requiredWorkerFragments = [
     "./api-worker/aiOperationsEvidencePrimitives",
     "aiOperationsEvidenceRowFromQueryRow(row)",
     "aiOperationsEvidenceFromRow(",
     "buildAiOperationsEvidenceExport({",
     "aiOperationsEvidenceRecordTypeByCategory[input.filters.category]",
-    "...aiOperationsEvidenceRecordTypes"
+    "...dependencies.aiOperationsEvidenceRecordTypes"
   ];
   const forbiddenWorkerFragments = [
     "function aiOperationsEvidenceCategory(",
@@ -7724,10 +7747,10 @@ function checkApiWorkerAiOperationsEvidencePrimitivesBoundary(
     "procurement"
   ];
   const missingWorkerFragments = requiredWorkerFragments.filter(
-    (fragment) => !apiWorkerSource.includes(fragment)
+    (fragment) => !workerPrimitiveUsageSource.includes(fragment)
   );
   const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
-    apiWorkerSource.includes(fragment)
+    workerPrimitiveUsageSource.includes(fragment)
   );
   const missingAiOperationsEvidencePrimitivesFragments =
     requiredAiOperationsEvidencePrimitivesFragments.filter(
@@ -7760,9 +7783,14 @@ function checkApiWorkerAiOperationsEvidencePrimitivesBoundary(
 
 function checkApiWorkerAiProviderObservabilityPrimitivesBoundary(
   apiWorkerSource,
+  aiGovernanceReadModelSource,
   aiProviderObservabilityPrimitivesSource,
   aiProviderObservabilityPrimitivesTestSource
 ) {
+  const workerPrimitiveUsageSource = [
+    apiWorkerSource,
+    aiGovernanceReadModelSource
+  ].join("\n");
   const requiredWorkerFragments = [
     "./api-worker/aiProviderObservabilityPrimitives",
     "buildAiProviderObservabilityReport({",
@@ -7815,10 +7843,10 @@ function checkApiWorkerAiProviderObservabilityPrimitivesBoundary(
     "job_google_warning"
   ];
   const missingWorkerFragments = requiredWorkerFragments.filter(
-    (fragment) => !apiWorkerSource.includes(fragment)
+    (fragment) => !workerPrimitiveUsageSource.includes(fragment)
   );
   const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
-    apiWorkerSource.includes(fragment)
+    workerPrimitiveUsageSource.includes(fragment)
   );
   const missingAiProviderObservabilityPrimitivesFragments =
     requiredAiProviderObservabilityPrimitivesFragments.filter(
@@ -8757,6 +8785,119 @@ function checkApiWorkerQueueReadModelBoundary(
   return passed("cloudflare-api-worker-queue-read-model-boundary", {
     boundary: path.relative(rootDir, apiWorkerQueueReadModelPath),
     tests: path.relative(rootDir, apiWorkerQueueReadModelTestPath)
+  });
+}
+
+function checkApiWorkerAiGovernanceReadModelBoundary(
+  apiWorkerSource,
+  aiGovernanceReadModelSource,
+  aiGovernanceReadModelTestSource
+) {
+  const aiGovernanceReadFunctions = [
+    "readAiSafetyEvaluationSummaryFromPostgres",
+    "readAiEvaluationRegressionReportFromPostgres",
+    "readAiPolicyDecisionsFromPostgres",
+    "readAiProviderCredentialsFromPostgres",
+    "readAiOperationsEvidenceFromPostgres",
+    "readAiProviderObservabilityFromPostgres"
+  ];
+  const requiredWorkerFragments = [
+    "./api-worker/aiGovernanceReadModel",
+    "createAiGovernanceReadModel({",
+    "requiredSessionProof: requiredWorkerSessionProof",
+    "tenantExternalKeyToUuid: workerLegacyIdToUuid",
+    "aiModelConfigsReadModelSql",
+    ...aiGovernanceReadFunctions
+  ];
+  const requiredReadModelFragments = [
+    "export function createAiGovernanceReadModel",
+    "export const aiSafetyEvaluationsReadModelSql",
+    "export const aiPolicyDecisionsReadModelSql",
+    "export const aiProviderCredentialsReadModelSql",
+    "export const aiProviderObservabilityJobsSql",
+    "export const aiOperationsEvidenceReadModelSql",
+    "SELECT set_config('app.tenant_id', $1, true)",
+    "permission: \"approval.review\"",
+    "permission: \"security.manage\"",
+    "withWorkerPostgresTransaction({",
+    "dependencies.requiredSessionProof(input.request)",
+    "dependencies.tenantExternalKeyToUuid(",
+    "ai_safety_evaluations_read_model_rollback_failed",
+    "ai_evaluation_regressions_read_model_rollback_failed",
+    "ai_policy_decisions_read_model_rollback_failed",
+    "ai_provider_credentials_read_model_rollback_failed",
+    "ai_operations_evidence_read_model_rollback_failed",
+    "ai_provider_observability_read_model_rollback_failed",
+    "ai_safety_evaluations_read_model_client_end_failed",
+    "ai_evaluation_regressions_read_model_client_end_failed",
+    "ai_policy_decisions_read_model_client_end_failed",
+    "ai_provider_credentials_read_model_client_end_failed",
+    "ai_operations_evidence_read_model_client_end_failed",
+    "ai_provider_observability_read_model_client_end_failed",
+    "buildAiSafetyEvaluationSummary",
+    "buildAiEvaluationRegressionReport",
+    "policyDecisionFromQueryRow",
+    "aiProviderCredentialFromRow",
+    "buildAiOperationsEvidenceExport",
+    "buildAiProviderObservabilityReport"
+  ];
+  const requiredTestFragments = [
+    "describe(\"aiGovernanceReadModel\"",
+    "reads AI safety evaluation summary with tenant RLS before approval.review authorization",
+    "reads AI regression report with security.manage and shared safety evaluation projection",
+    "reads AI policy decisions with security.manage and bounded limit",
+    "reads AI provider credentials with security.manage and redacted credential projection",
+    "reads AI operations evidence with bounded filters and export profile",
+    "reads AI provider observability with jobs/config projections and deterministic window",
+    "rolls back database failures without logging the connection string",
+    "authorize:approval.review",
+    "authorize:security.manage",
+    "ai_operations_evidence_read_model_rollback_failed"
+  ];
+  const forbiddenWorkerFragments = [
+    "const aiSafetyEvaluationsReadModelSql =",
+    "const aiPolicyDecisionsReadModelSql =",
+    "const aiProviderCredentialsReadModelSql =",
+    "const aiProviderObservabilityJobsSql =",
+    "const aiOperationsEvidenceReadModelSql =",
+    "function aiOperationsEvidenceLimit(",
+    "async function readAiSafetyEvaluationSummaryFromPostgres(input:",
+    "async function readAiEvaluationRegressionReportFromPostgres(input:",
+    "async function readAiPolicyDecisionsFromPostgres(input:",
+    "async function readAiProviderCredentialsFromPostgres(input:",
+    "async function readAiOperationsEvidenceFromPostgres(input:",
+    "async function readAiProviderObservabilityFromPostgres(input:"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingReadModelFragments = requiredReadModelFragments.filter(
+    (fragment) => !aiGovernanceReadModelSource.includes(fragment)
+  );
+  const missingTestFragments = requiredTestFragments.filter(
+    (fragment) => !aiGovernanceReadModelTestSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    missingReadModelFragments.length ||
+    missingTestFragments.length ||
+    unsafeWorkerFragments.length
+  ) {
+    return failed("cloudflare-api-worker-ai-governance-read-model-boundary", {
+      missingReadModelFragments,
+      missingTestFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-ai-governance-read-model-boundary", {
+    boundary: path.relative(rootDir, apiWorkerAiGovernanceReadModelPath),
+    tests: path.relative(rootDir, apiWorkerAiGovernanceReadModelTestPath)
   });
 }
 
@@ -9894,6 +10035,8 @@ async function main() {
     apiWorkerTrustReadinessReadModelTestSource,
     apiWorkerQueueReadModelSource,
     apiWorkerQueueReadModelTestSource,
+    apiWorkerAiGovernanceReadModelSource,
+    apiWorkerAiGovernanceReadModelTestSource,
     apiWorkerTestSource,
     apiWorkerQueueTestSource,
     packageJsonSource
@@ -10106,6 +10249,8 @@ async function main() {
       fs.readFile(apiWorkerTrustReadinessReadModelTestPath, "utf8"),
       fs.readFile(apiWorkerQueueReadModelPath, "utf8"),
       fs.readFile(apiWorkerQueueReadModelTestPath, "utf8"),
+      fs.readFile(apiWorkerAiGovernanceReadModelPath, "utf8"),
+      fs.readFile(apiWorkerAiGovernanceReadModelTestPath, "utf8"),
       fs.readFile(apiWorkerTestPath, "utf8"),
       fs.readFile(apiWorkerQueueTestPath, "utf8"),
       fs.readFile(packageJsonPath, "utf8")
@@ -10262,7 +10407,8 @@ async function main() {
     apiWorkerSnapshotRoutesSource,
     apiWorkerOperationalSummaryReadModelSource,
     apiWorkerAuditReadModelSource,
-    apiWorkerQueueReadModelSource
+    apiWorkerQueueReadModelSource,
+    apiWorkerAiGovernanceReadModelSource
   ].join("\n");
   const checks = [
     checkProductionHostnameGuard(),
@@ -10356,6 +10502,7 @@ async function main() {
     checkApiWorkerAiProviderCredentialPrimitivesBoundary(
       apiWorkerSource,
       apiWorkerAiProviderConfigWriteModelSource,
+      apiWorkerAiGovernanceReadModelSource,
       apiWorkerAiProviderCredentialPrimitivesSource,
       apiWorkerAiProviderCredentialPrimitivesTestSource
     ),
@@ -10378,11 +10525,13 @@ async function main() {
     ),
     checkApiWorkerAiOperationsEvidencePrimitivesBoundary(
       apiWorkerSource,
+      apiWorkerAiGovernanceReadModelSource,
       apiWorkerAiOperationsEvidencePrimitivesSource,
       apiWorkerAiOperationsEvidencePrimitivesTestSource
     ),
     checkApiWorkerAiProviderObservabilityPrimitivesBoundary(
       apiWorkerSource,
+      apiWorkerAiGovernanceReadModelSource,
       apiWorkerAiProviderObservabilityPrimitivesSource,
       apiWorkerAiProviderObservabilityPrimitivesTestSource
     ),
@@ -10536,6 +10685,11 @@ async function main() {
       apiWorkerQueueReadModelSource,
       apiWorkerQueueReadModelTestSource
     ),
+    checkApiWorkerAiGovernanceReadModelBoundary(
+      apiWorkerSource,
+      apiWorkerAiGovernanceReadModelSource,
+      apiWorkerAiGovernanceReadModelTestSource
+    ),
     checkApiWorkerRateLimitRouteBoundary(
       [
         apiWorkerSource,
@@ -10543,6 +10697,7 @@ async function main() {
         apiWorkerAuditReadModelSource,
         apiWorkerTrustReadinessReadModelSource,
         apiWorkerQueueReadModelSource,
+        apiWorkerAiGovernanceReadModelSource,
         apiWorkerDistrictLaunchUnitActionWriteModelSource,
         apiWorkerClerkWebhookWriteModelSource,
         apiWorkerAiOutboxWriteModelSource,
