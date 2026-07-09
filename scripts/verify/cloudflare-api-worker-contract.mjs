@@ -14,8 +14,8 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Tightened at Wave 8 Slice S37 (2026-07-09): actual 32,701 lines.
-const apiWorkerMaxLines = 32800;
+// Tightened at Wave 8 Slice S38 (2026-07-09): actual 32,125 lines.
+const apiWorkerMaxLines = 32200;
 const enterpriseApiContractPath = path.join(
   rootDir,
   "src",
@@ -1278,6 +1278,18 @@ const apiWorkerLaunchAnalyticsReadModelTestPath = path.join(
   "api-worker",
   "launchAnalyticsReadModel.test.ts"
 );
+const apiWorkerInstructionalReadModelPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "instructionalReadModel.ts"
+);
+const apiWorkerInstructionalReadModelTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "instructionalReadModel.test.ts"
+);
 const apiWorkerTestPath = path.join(rootDir, "cloudflare", "api-worker.test.ts");
 const apiWorkerQueueTestPath = path.join(
   rootDir,
@@ -1294,6 +1306,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "aiGovernanceReadModel.test.ts"),
   path.join("cloudflare", "api-worker", "aiJobsMediaReadModel.test.ts"),
   path.join("cloudflare", "api-worker", "launchAnalyticsReadModel.test.ts"),
+  path.join("cloudflare", "api-worker", "instructionalReadModel.test.ts"),
   path.join("cloudflare", "api-worker", "aiJobSubmissionWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "aiSafetyHardeningWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "aiJobsReadRoutes.test.ts"),
@@ -9166,6 +9179,144 @@ function checkApiWorkerLaunchAnalyticsReadModelBoundary(
   });
 }
 
+function checkApiWorkerInstructionalReadModelBoundary(
+  apiWorkerSource,
+  instructionalReadModelSource,
+  instructionalReadModelTestSource
+) {
+  const instructionalReadFunctions = [
+    "readCurriculumCoverageFromPostgres",
+    "readRiskRegisterFromPostgres",
+    "readProgressAnalyticsFromPostgres",
+    "readStudentAssignmentsFromPostgres",
+    "readTemplateLineageFromPostgres"
+  ];
+  const requiredWorkerFragments = [
+    "./api-worker/instructionalReadModel",
+    "createInstructionalReadModel({",
+    "appendAuditLogEntry: appendWorkerAuditLogEntry",
+    "assertStudentAssignmentScope: assertWorkerStudentAssignmentScope",
+    "requiredSessionProof: requiredWorkerSessionProof",
+    "templateVisibleToAuthority: workerTemplateVisibleToAuthority",
+    "tenantExternalKeyToUuid: workerLegacyIdToUuid",
+    "progressAnalyticsAssignmentsReadModelSql",
+    "riskRegisterOperationalReadModelSql",
+    "riskRegisterTenantProfileSql",
+    ...instructionalReadFunctions
+  ];
+  const requiredReadModelFragments = [
+    "export function createInstructionalReadModel",
+    "export type InstructionalReadModelDependencies",
+    "export const studentAssignmentsStudentReadModelSql",
+    "export const studentAssignmentsReadModelSql",
+    "export const progressAnalyticsClassroomsReadModelSql",
+    "export const progressAnalyticsStudentsReadModelSql",
+    "export const progressAnalyticsAssignmentsReadModelSql",
+    "export const progressAnalyticsSubmissionsReadModelSql",
+    "export const progressAnalyticsCurriculumStandardsReadModelSql",
+    "export const curriculumCoverageAssignmentsReadModelSql",
+    "export const curriculumCoverageSubmissionRubricScoresReadModelSql",
+    "export const curriculumCoverageCurriculumStandardsReadModelSql",
+    "export const templateLineageTemplateReadModelSql",
+    "export const templateLineageAssignmentsReadModelSql",
+    "export const templateLineageAuditReadModelSql",
+    "SELECT set_config('app.tenant_id', $1, true)",
+    "permission: \"analytics.read\"",
+    "permission: \"enterprise.read\"",
+    "permissions: [\"student.access\", \"assignment.review\"]",
+    "withWorkerPostgresTransaction({",
+    "dependencies.requiredSessionProof(input.request)",
+    "dependencies.tenantExternalKeyToUuid(",
+    "dependencies.riskRegisterOperationalReadModelSql",
+    "dependencies.riskRegisterTenantProfileSql",
+    "dependencies.createAuthorizationError(404, \"student_not_found\")",
+    "dependencies.createAuthorizationError(403, \"student_account_inactive\")",
+    "dependencies.createAuthorizationError(503, \"student_classroom_reference_invalid\")",
+    "dependencies.createAuthorizationError(404, \"template_not_found\")",
+    "dependencies.createAuthorizationError(403, \"template_not_visible\")",
+    "student.assignments.read",
+    "curriculum_coverage_read_model_rollback_failed",
+    "risk_register_read_model_rollback_failed",
+    "progress_analytics_read_model_rollback_failed",
+    "student_assignments_read_model_rollback_failed",
+    "template_lineage_read_model_rollback_failed",
+    "curriculum_coverage_read_model_client_end_failed",
+    "risk_register_read_model_client_end_failed",
+    "progress_analytics_read_model_client_end_failed",
+    "student_assignments_read_model_client_end_failed",
+    "template_lineage_read_model_client_end_failed"
+  ];
+  const requiredTestFragments = [
+    "describe(\"instructionalReadModel\"",
+    "reads curriculum coverage with tenant RLS before analytics authorization",
+    "reads the risk register through the bounded operational record set",
+    "reads progress analytics with all tenant-scoped projections in order",
+    "enforces student object scope and appends the read audit entry",
+    "fails closed when the requested student does not exist",
+    "fails closed with $code",
+    "student_account_inactive",
+    "student_classroom_reference_invalid",
+    "fails closed when the requested template does not exist",
+    "reads visible template lineage after enterprise.read authorization",
+    "rolls back when template visibility is denied",
+    "redacts rollback failures while preserving the underlying read error",
+    "authorize-any:student.access,assignment.review",
+    "student.assignments.read",
+    "progress_analytics_read_model_rollback_failed"
+  ];
+  const forbiddenWorkerFragments = [
+    "async function readCurriculumCoverageFromPostgres(input:",
+    "async function readRiskRegisterFromPostgres(input:",
+    "async function readProgressAnalyticsFromPostgres(input:",
+    "async function readStudentAssignmentsFromPostgres(input:",
+    "async function readTemplateLineageFromPostgres(input:",
+    "const studentAssignmentsStudentReadModelSql =",
+    "const studentAssignmentsReadModelSql =",
+    "const progressAnalyticsClassroomsReadModelSql =",
+    "const progressAnalyticsStudentsReadModelSql =",
+    "const progressAnalyticsAssignmentsReadModelSql =",
+    "const progressAnalyticsSubmissionsReadModelSql =",
+    "const progressAnalyticsCurriculumStandardsReadModelSql =",
+    "const curriculumCoverageAssignmentsReadModelSql =",
+    "const curriculumCoverageSubmissionRubricScoresReadModelSql =",
+    "const curriculumCoverageCurriculumStandardsReadModelSql =",
+    "const templateLineageTemplateReadModelSql =",
+    "const templateLineageAssignmentsReadModelSql =",
+    "const templateLineageAuditReadModelSql ="
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingReadModelFragments = requiredReadModelFragments.filter(
+    (fragment) => !instructionalReadModelSource.includes(fragment)
+  );
+  const missingTestFragments = requiredTestFragments.filter(
+    (fragment) => !instructionalReadModelTestSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    missingReadModelFragments.length ||
+    missingTestFragments.length ||
+    unsafeWorkerFragments.length
+  ) {
+    return failed("cloudflare-api-worker-instructional-read-model-boundary", {
+      missingReadModelFragments,
+      missingTestFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-instructional-read-model-boundary", {
+    boundary: path.relative(rootDir, apiWorkerInstructionalReadModelPath),
+    tests: path.relative(rootDir, apiWorkerInstructionalReadModelTestPath)
+  });
+}
+
 function findFunctionClosingBrace(source, openingBraceIndex) {
   let depth = 0;
   let quote = "";
@@ -10306,6 +10457,8 @@ async function main() {
     apiWorkerAiJobsMediaReadModelTestSource,
     apiWorkerLaunchAnalyticsReadModelSource,
     apiWorkerLaunchAnalyticsReadModelTestSource,
+    apiWorkerInstructionalReadModelSource,
+    apiWorkerInstructionalReadModelTestSource,
     apiWorkerTestSource,
     apiWorkerQueueTestSource,
     packageJsonSource
@@ -10524,6 +10677,8 @@ async function main() {
       fs.readFile(apiWorkerAiJobsMediaReadModelTestPath, "utf8"),
       fs.readFile(apiWorkerLaunchAnalyticsReadModelPath, "utf8"),
       fs.readFile(apiWorkerLaunchAnalyticsReadModelTestPath, "utf8"),
+      fs.readFile(apiWorkerInstructionalReadModelPath, "utf8"),
+      fs.readFile(apiWorkerInstructionalReadModelTestPath, "utf8"),
       fs.readFile(apiWorkerTestPath, "utf8"),
       fs.readFile(apiWorkerQueueTestPath, "utf8"),
       fs.readFile(packageJsonPath, "utf8")
@@ -10683,7 +10838,8 @@ async function main() {
     apiWorkerAuditReadModelSource,
     apiWorkerQueueReadModelSource,
     apiWorkerAiGovernanceReadModelSource,
-    apiWorkerLaunchAnalyticsReadModelSource
+    apiWorkerLaunchAnalyticsReadModelSource,
+    apiWorkerInstructionalReadModelSource
   ].join("\n");
   const checks = [
     checkProductionHostnameGuard(),
@@ -10975,6 +11131,11 @@ async function main() {
       apiWorkerLaunchAnalyticsReadModelSource,
       apiWorkerLaunchAnalyticsReadModelTestSource
     ),
+    checkApiWorkerInstructionalReadModelBoundary(
+      apiWorkerSource,
+      apiWorkerInstructionalReadModelSource,
+      apiWorkerInstructionalReadModelTestSource
+    ),
     checkApiWorkerRateLimitRouteBoundary(
       [
         apiWorkerSource,
@@ -10985,6 +11146,7 @@ async function main() {
         apiWorkerAiGovernanceReadModelSource,
         apiWorkerAiJobsMediaReadModelSource,
         apiWorkerLaunchAnalyticsReadModelSource,
+        apiWorkerInstructionalReadModelSource,
         apiWorkerDistrictLaunchUnitActionWriteModelSource,
         apiWorkerClerkWebhookWriteModelSource,
         apiWorkerAiOutboxWriteModelSource,
