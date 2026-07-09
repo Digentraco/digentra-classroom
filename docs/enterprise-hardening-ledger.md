@@ -32,6 +32,30 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `d00b910` completed Slice S44l by extracting the
+  S44k-corrected `emptyJsonObjectInputFromRequest` into
+  `cloudflare/api-worker/emptyJsonObjectPrimitives.ts` (38 lines). All four
+  route adapters still use the same function; SQL, tenant/RLS, transaction,
+  authorization, route registration, and valid response behavior did not
+  move.
+
+  `emptyJsonObjectPrimitives.test.ts` captured RED on the missing module, then
+  added 5 direct tests for absent/blank/empty-object input, structural and JSON
+  rejection, and declared/actual 1,024-character limits. The S44k integrated
+  PostgreSQL-prevention regression remains active. Its body-limit gate now
+  follows module source, while the new ownership gate requires exactly four
+  adapters and prevents inline parser return.
+
+  Local verification passed: focused direct/integrated tests 6/6, `npx tsc
+  --noEmit --pretty false`, `npm run verify:cloudflare-api-worker` 87/87 with
+  192 behavior files / 3,062 tests, full `npm test` 623 files / 5,728 tests,
+  `npm audit --audit-level=high` with 0 vulnerabilities, zero dead shell
+  aliases, and diff/security-pattern checks. The entrypoint reached 29,715
+  lines under the unchanged 29,800 ratchet. No Cloudflare publish, protected
+  environment change, credential mutation, or managed PostgreSQL smoke was
+  performed. S44 parser extraction continues; independent exhaustive security
+  review and live production evidence remain pending.
+
 - 2026-07-10: Commit `b1e988f` recorded Slice S44k continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the
