@@ -49,7 +49,10 @@ Out of scope (do not touch during this plan):
 - Production feature-flag enablement, live Cloudflare/Hyperdrive/Clerk/IdP
   evidence, store promotion, or any remote resource mutation.
 - Express origin retirement decisions.
-- Refactoring the verifier script itself (it is large but stable).
+- Refactoring the verifier script itself inside a domain extraction commit.
+  `scripts/verify/cloudflare-api-worker-contract.mjs` is now a 9k-line safety
+  harness and should be split in a dedicated verifier-maintenance slice only
+  after the active write-model slice is green.
 - Any strengthening or weakening of security controls (see section 5).
 
 ## 2. Truth and freshness rules
@@ -83,7 +86,7 @@ Out of scope (do not touch during this plan):
 The route layer is done. This plan is exclusively about the **command/query
 layer and the shell**.
 
-### 3a. Current status (2026-07-09, commit `b55f656d` -- Slice S26 landed)
+### 3a. Current status (2026-07-09, commit `63dc541` -- Slice S27a landed)
 
 Per section 2 rule 1, the verifier report is the source of truth; this table
 is a convenience snapshot refreshed at each wave close, not a replacement for
@@ -94,23 +97,23 @@ section 2 rule 2 regardless of this table.
 
 | Metric | Value | Source |
 | --- | --- | --- |
-| `cloudflare/api-worker.ts` lines | 40,072 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
-| Total functions in entrypoint | 852 | `rg -c '^(async )?function '` |
-| Write commands `*InPostgres` still inline | 16 | `rg -c '^async function \w+InPostgres\('` |
+| `cloudflare/api-worker.ts` lines | 38,916 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
+| Total functions in entrypoint | 842 | `rg -c '^(async )?function '` |
+| Write commands `*InPostgres` still inline | 13 | `rg -c '^async function \w+InPostgres\('` |
 | Read models `read*FromPostgres` still inline | 40 | `rg -c` (Wave 8 not started) |
 | SQL constants `*Sql` still inline | 141 | `rg -c '^const \w+Sql = '` |
 | Route register calls (already modular) | 113 | `rg -c 'registerWorker\w+\(app'` |
-| Files under `cloudflare/api-worker/` | 330 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
-| Worker behavior tests (contract-scoped) | 165 files / 2,904 tests, all green | `work/cloudflare-api-worker-contract-report.json` |
-| Full repo test suite | 596 files / 5,570 tests, all green | `npm test` |
+| Files under `cloudflare/api-worker/` | 332 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
+| Worker behavior tests (contract-scoped) | 166 files / 2,905 tests, all green | `work/cloudflare-api-worker-contract-report.json` |
+| Full repo test suite | 597 files / 5,571 tests, all green | `npm test` |
 | Route migration status | 138 canonical, 138 moved, 0 missing writes | contract report (unchanged — route layer was already done) |
-| `verify:cloudflare-api-worker` checks | 58/58 passing | contract report |
-| Waves closed | 1–6 (Slices S1–S24); Wave 7 in progress (S25–S26 landed, S27 next) | this plan + hardening ledger |
+| `verify:cloudflare-api-worker` checks | 59/59 passing | contract report |
+| Waves closed | 1–6 (Slices S1–S24); Wave 7 in progress (S25–S26 landed, S27a landed, S27b next) | this plan + hardening ledger |
 
-Since baseline: entrypoint down 23,982 lines (-37.4%), 489 functions removed,
-81 `*InPostgres` commands extracted, 148 SQL constants moved with their
-owners, 31 new write-model modules created (`clerkWebhookWriteModel.ts`
-through `launchWorkOrderWriteModel.ts`).
+Since baseline: entrypoint down 25,138 lines (-39.2%), 499 functions removed,
+84 `*InPostgres` commands extracted, 148 SQL constants moved with their
+owners, 32 new write-model modules created (`clerkWebhookWriteModel.ts`
+through `launchReadinessWriteModel.ts`).
 
 ## 4. Target architecture
 
@@ -377,7 +380,8 @@ types move with them.
 | --- | --- | --- |
 | S25 | `tenantSettingsWriteModel.ts` | `updateTenantPlanInPostgres` (56854), `createOrganizationUnitInPostgres` (57021), `updateOrganizationUnitInPostgres` (57118), `updateTenantSecurityPolicyInPostgres` (57230), `updateSchoolBrandingInPostgres` (57382), `updateWorkspaceModeInPostgres` (57446), `updateTenantExportPolicyInPostgres` (57541), `updateLaunchOperationsPolicyInPostgres` (57609) |
 | S26 | `launchWorkOrderWriteModel.ts` | `updateLaunchWorkOrderInPostgres` (55691), `reviewLaunchWorkOrderSlaInPostgres` (57676), `runLaunchSlaMonitorInPostgres` (57829) |
-| S27 | `launchReadinessWriteModel.ts` | `hardenLaunchReadinessInPostgres` (46427), `hardenLaunchApprovalInPostgres` (47290), `hardenAdoptionReadinessInPostgres` (47469), `hardenRenewalReadinessInPostgres` (48117), `hardenPolicyReadinessInPostgres` (48293), `createLaunchApprovalWorkOrdersInPostgres` (48625), `activateTenantLaunchInPostgres` (48868), `signOffTenantLaunchInPostgres` (49071) |
+| S27a | `launchReadinessWriteModel.ts` | `hardenLaunchReadinessInPostgres` (46427), `hardenLaunchApprovalInPostgres` (47290), `hardenAdoptionReadinessInPostgres` (47469) |
+| S27b | `launchReadinessWriteModel.ts` | `hardenRenewalReadinessInPostgres` (48117), `hardenPolicyReadinessInPostgres` (48293), `createLaunchApprovalWorkOrdersInPostgres` (48625), `activateTenantLaunchInPostgres` (48868), `signOffTenantLaunchInPostgres` (49071) |
 | S28 | `customerComplianceWriteModel.ts` | `reviewTenantHealthInPostgres` (45490), `updateCustomerSuccessMilestoneInPostgres` (45592), `updateCompliancePolicyRuleInPostgres` (45761), `updatePolicyViolationStatusInPostgres` (45871), `createPolicyViolationWorkOrdersInPostgres` (45967) |
 | S29 | `incidentWriteModel.ts` | `createEnterpriseIncidentInPostgres` (58086), `updateEnterpriseIncidentInPostgres` (58245) |
 | S30 | `riskRemediationWriteModel.ts` | `createRiskRemediationPlanInPostgres` (51285) |
@@ -444,6 +448,26 @@ const apiWorkerMaxLines = 49400; // ratchet: lower after each wave, never raise
 - Every wave-closing slice lowers the constant to the then-current line count
   (rounded up to the next 100). Raising the constant is forbidden and must be
   treated as a broken gate, not a config tweak.
+
+### 11a. Verifier maintainability debt
+
+`scripts/verify/cloudflare-api-worker-contract.mjs` is intentionally protecting
+the split, but it has become its own large harness. Do not weaken or delete it
+to reduce line count. The next safe maintenance path is a dedicated verifier
+slice that preserves the same report shape and checks while moving path/source
+registration and check families into modules such as:
+
+- `scripts/verify/cloudflare-api-worker/manifest.mjs`
+- `scripts/verify/cloudflare-api-worker/source-loader.mjs`
+- `scripts/verify/cloudflare-api-worker/checks/line-budget.mjs`
+- `scripts/verify/cloudflare-api-worker/checks/route-inventory.mjs`
+- `scripts/verify/cloudflare-api-worker/checks/write-model-boundaries.mjs`
+- `scripts/verify/cloudflare-api-worker/checks/primitive-boundaries.mjs`
+- `scripts/verify/cloudflare-api-worker/checks/rate-limit.mjs`
+- `scripts/verify/cloudflare-api-worker/checks/behavior-tests.mjs`
+
+That split must be behavior-preserving and must run the old and new verifier
+against the same fixture/report before deleting any orchestration logic.
 - History: S1 set it to `64100`; it sat unchanged through Waves 2–3 at
   `60500` (never re-tightened at those wave closes, a process gap fixed
   here); lowered to `49400` at the Wave 4 close (actual: 49,346 lines,

@@ -32,6 +32,43 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `63dc541` landed Slice S27a
+  (`docs/enterprise-worker-monolith-split-plan.md` Wave 7), extracting the first
+  half of the launch readiness mutation chain --
+  `hardenLaunchReadinessInPostgres`, `hardenLaunchApprovalInPostgres`, and
+  `hardenAdoptionReadinessInPostgres` -- from `cloudflare/api-worker.ts` into
+  the new `cloudflare/api-worker/launchReadinessWriteModel.ts` (1,792 lines),
+  with a focused `launchReadinessWriteModel.test.ts` covering tenant RLS-first
+  transaction order, `implementation.manage` authorization, manage-all launch
+  scope denial, and rollback before downstream side effects.
+
+  This is a deliberate partial S27 slice, not full launch readiness closure.
+  Renewal readiness, policy readiness, launch approval work orders, tenant
+  activation, and launch sign-off remain inline for S27b because they still share
+  launch evidence, policy readiness, activation/sign-off, and customer-success
+  helper families. `readPolicyReadinessEvidencePacketsInTransaction` also stays
+  shared in the entrypoint because multiple non-S27 domains still consume it.
+
+  `scripts/verify/cloudflare-api-worker-contract.mjs` now enforces the
+  `cloudflare-api-worker-launch-readiness-write-model-boundary`, includes
+  `launchReadinessWriteModel.ts` in the route/rate-limit combined source, and
+  registers `launchReadinessWriteModel.test.ts` in the behavior suite.
+  Verification passed locally: focused S27a module tests 1/1,
+  `npm run typecheck -- --pretty false`,
+  `npm run verify:cloudflare-api-worker` 59/59 with 166 behavior files / 2,905
+  tests, full `npm test` 597 files / 5,571 tests,
+  `npm run verify:enterprise-security-baseline`, and `git diff --check`. The
+  continuity ledger verifier was expected to fail before this docs update
+  because the new material commit was not logged yet. The Worker line-budget
+  report now counts `cloudflare/api-worker.ts` at 38,916 lines with 10,484 lines
+  of headroom under the 49,400 ratchet; inline `*InPostgres` commands dropped
+  from 16 to 13.
+
+  No Cloudflare publish, protected GitHub environment mutation, Clerk/KMS
+  credential mutation, managed PostgreSQL smoke, live IdP/provider call, or
+  other remote production state change was performed. This is local regression
+  and static-boundary evidence only; live production evidence gates remain open.
+
 - 2026-07-09: Commit `b55f656` landed Slice S26
   (`docs/enterprise-worker-monolith-split-plan.md` Wave 7), extracting three
   launch work-order mutation functions -- `updateLaunchWorkOrderInPostgres`,
