@@ -1230,6 +1230,18 @@ const apiWorkerTrustReadinessReadModelTestPath = path.join(
   "api-worker",
   "trustReadinessReadModel.test.ts"
 );
+const apiWorkerQueueReadModelPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "queueReadModel.ts"
+);
+const apiWorkerQueueReadModelTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "queueReadModel.test.ts"
+);
 const apiWorkerTestPath = path.join(rootDir, "cloudflare", "api-worker.test.ts");
 const apiWorkerQueueTestPath = path.join(
   rootDir,
@@ -1346,6 +1358,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "operationalSummaryReadModel.test.ts"),
   path.join("cloudflare", "api-worker", "auditReadModel.test.ts"),
   path.join("cloudflare", "api-worker", "trustReadinessReadModel.test.ts"),
+  path.join("cloudflare", "api-worker", "queueReadModel.test.ts"),
   path.join("cloudflare", "api-worker", "organizationUnitCreateWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "organizationUnitUpdateWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "queueReadRoutes.test.ts"),
@@ -8648,6 +8661,105 @@ function checkApiWorkerTrustReadinessReadModelBoundary(
   });
 }
 
+function checkApiWorkerQueueReadModelBoundary(
+  apiWorkerSource,
+  queueReadModelSource,
+  queueReadModelTestSource
+) {
+  const queueReadFunctions = [
+    "readLmsSyncQueueFromPostgres",
+    "readLaunchWorkOrderQueueFromPostgres",
+    "readEnterpriseIncidentQueueFromPostgres",
+    "readReviewTaskQueueFromPostgres"
+  ];
+  const requiredWorkerFragments = [
+    "./api-worker/queueReadModel",
+    "createQueueReadModel({",
+    "requiredSessionProof: requiredWorkerSessionProof",
+    "tenantExternalKeyToUuid: workerLegacyIdToUuid",
+    ...queueReadFunctions
+  ];
+  const requiredReadModelFragments = [
+    "export function createQueueReadModel",
+    "export const lmsSyncQueueReadModelSql",
+    "export const launchWorkOrderQueueReadModelSql",
+    "export const incidentQueueReadModelSql",
+    "export const reviewTaskQueueReadModelSql",
+    "SELECT set_config('app.tenant_id', $1, true)",
+    "permission: \"assignment.lms_sync\"",
+    "permission: \"implementation.manage\"",
+    "permission: \"approval.review\"",
+    "withWorkerPostgresTransaction({",
+    "dependencies.requiredSessionProof(input.request)",
+    "dependencies.tenantExternalKeyToUuid(",
+    "lms_sync_queue_read_model_rollback_failed",
+    "launch_work_order_queue_read_model_rollback_failed",
+    "incident_queue_read_model_rollback_failed",
+    "review_task_queue_read_model_rollback_failed",
+    "lms_sync_queue_read_model_client_end_failed",
+    "launch_work_order_queue_read_model_client_end_failed",
+    "incident_queue_read_model_client_end_failed",
+    "review_task_queue_read_model_client_end_failed",
+    "buildLmsSyncQueueSummary",
+    "buildLaunchWorkOrderQueueSummary",
+    "buildEnterpriseIncidentQueueSummary",
+    "buildReviewTaskQueueSummary"
+  ];
+  const requiredTestFragments = [
+    "describe(\"queueReadModel\"",
+    "reads LMS sync queue with tenant RLS before assignment.lms_sync authorization",
+    "reads launch work-order queue with implementation.manage authority and launch projections",
+    "reads incident queue with implementation.manage and incident projections",
+    "reads review task queue with approval.review and review projections",
+    "rolls back database failures without logging the connection string",
+    "authorize:assignment.lms_sync",
+    "authorize:implementation.manage",
+    "authorize:approval.review",
+    "launch_work_order_queue_read_model_rollback_failed"
+  ];
+  const forbiddenWorkerFragments = [
+    "const lmsSyncQueueReadModelSql =",
+    "const launchWorkOrderQueueReadModelSql =",
+    "const incidentQueueReadModelSql =",
+    "const reviewTaskQueueReadModelSql =",
+    "async function readLmsSyncQueueFromPostgres(input:",
+    "async function readLaunchWorkOrderQueueFromPostgres(input:",
+    "async function readEnterpriseIncidentQueueFromPostgres(input:",
+    "async function readReviewTaskQueueFromPostgres(input:"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingReadModelFragments = requiredReadModelFragments.filter(
+    (fragment) => !queueReadModelSource.includes(fragment)
+  );
+  const missingTestFragments = requiredTestFragments.filter(
+    (fragment) => !queueReadModelTestSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    missingReadModelFragments.length ||
+    missingTestFragments.length ||
+    unsafeWorkerFragments.length
+  ) {
+    return failed("cloudflare-api-worker-queue-read-model-boundary", {
+      missingReadModelFragments,
+      missingTestFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-queue-read-model-boundary", {
+    boundary: path.relative(rootDir, apiWorkerQueueReadModelPath),
+    tests: path.relative(rootDir, apiWorkerQueueReadModelTestPath)
+  });
+}
+
 function findFunctionClosingBrace(source, openingBraceIndex) {
   let depth = 0;
   let quote = "";
@@ -9780,6 +9892,8 @@ async function main() {
     apiWorkerAuditReadModelTestSource,
     apiWorkerTrustReadinessReadModelSource,
     apiWorkerTrustReadinessReadModelTestSource,
+    apiWorkerQueueReadModelSource,
+    apiWorkerQueueReadModelTestSource,
     apiWorkerTestSource,
     apiWorkerQueueTestSource,
     packageJsonSource
@@ -9990,6 +10104,8 @@ async function main() {
       fs.readFile(apiWorkerAuditReadModelTestPath, "utf8"),
       fs.readFile(apiWorkerTrustReadinessReadModelPath, "utf8"),
       fs.readFile(apiWorkerTrustReadinessReadModelTestPath, "utf8"),
+      fs.readFile(apiWorkerQueueReadModelPath, "utf8"),
+      fs.readFile(apiWorkerQueueReadModelTestPath, "utf8"),
       fs.readFile(apiWorkerTestPath, "utf8"),
       fs.readFile(apiWorkerQueueTestPath, "utf8"),
       fs.readFile(packageJsonPath, "utf8")
@@ -10145,7 +10261,8 @@ async function main() {
     apiWorkerTenantSecurityPolicyWriteRoutesSource,
     apiWorkerSnapshotRoutesSource,
     apiWorkerOperationalSummaryReadModelSource,
-    apiWorkerAuditReadModelSource
+    apiWorkerAuditReadModelSource,
+    apiWorkerQueueReadModelSource
   ].join("\n");
   const checks = [
     checkProductionHostnameGuard(),
@@ -10414,12 +10531,18 @@ async function main() {
       apiWorkerTrustReadinessReadModelSource,
       apiWorkerTrustReadinessReadModelTestSource
     ),
+    checkApiWorkerQueueReadModelBoundary(
+      apiWorkerSource,
+      apiWorkerQueueReadModelSource,
+      apiWorkerQueueReadModelTestSource
+    ),
     checkApiWorkerRateLimitRouteBoundary(
       [
         apiWorkerSource,
         apiWorkerOperationalSummaryReadModelSource,
         apiWorkerAuditReadModelSource,
         apiWorkerTrustReadinessReadModelSource,
+        apiWorkerQueueReadModelSource,
         apiWorkerDistrictLaunchUnitActionWriteModelSource,
         apiWorkerClerkWebhookWriteModelSource,
         apiWorkerAiOutboxWriteModelSource,

@@ -111,6 +111,13 @@ import {
   ssoReadinessAuditSignalsSql,
   ssoReadinessClaimMappingsSql
 } from "./api-worker/trustReadinessReadModel";
+import {
+  createQueueReadModel,
+  incidentQueueReadModelSql,
+  launchWorkOrderQueueReadModelSql,
+  lmsSyncQueueReadModelSql,
+  reviewTaskQueueReadModelSql
+} from "./api-worker/queueReadModel";
 import { generateResourceInputFromRequest } from "./api-worker/generateResourcePrimitives";
 import { registerWorkerCompliancePolicyWriteRoutes } from "./api-worker/compliancePolicyWriteRoutes";
 import { registerWorkerCurriculumStandardWriteRoutes } from "./api-worker/curriculumStandardWriteRoutes";
@@ -4192,14 +4199,6 @@ const workerIdpDirectoryAdapters = new Set<WorkerIdpDirectoryAdapter>([
   "microsoft_entra",
   "okta_scim"
 ]);
-const lmsSyncQueueReadModelSql = `
-SELECT external_key, status, title, payload, updated_at
-FROM enterprise_operational_records
-WHERE tenant_id = $1
-  AND record_type = 'lms_sync_run'
-  AND deleted_at IS NULL
-ORDER BY order_index ASC, updated_at DESC, external_key ASC
-`;
 const lmsReadinessRetryableRunsForUpdateSql = `
 SELECT records.external_key, records.record_type, records.status, records.title,
   records.payload, records.payload_sha256, records.payload_integrity_version,
@@ -4214,19 +4213,6 @@ WHERE records.tenant_id = $1
   AND records.deleted_at IS NULL
 ORDER BY records.updated_at ASC, records.external_key ASC
 FOR UPDATE
-`;
-const launchWorkOrderQueueReadModelSql = `
-SELECT records.external_key, records.status, records.title, records.payload,
-  records.updated_at, org.external_key AS organization_unit_external_key,
-  org.name AS organization_unit_name
-FROM enterprise_operational_records records
-LEFT JOIN enterprise_organization_units org
-  ON org.id = records.organization_unit_id
-  AND org.tenant_id = records.tenant_id
-WHERE records.tenant_id = $1
-  AND records.record_type = 'launch_work_order'
-  AND records.deleted_at IS NULL
-ORDER BY records.order_index ASC, records.updated_at DESC, records.external_key ASC
 `;
 const launchWorkOrderForUpdateSql = `
 SELECT records.external_key, records.status, records.title, records.payload,
@@ -4423,14 +4409,6 @@ WHERE records.tenant_id = $1
 ORDER BY records.order_index ASC, records.updated_at DESC, records.external_key ASC
 FOR UPDATE OF records
 `;
-const incidentQueueReadModelSql = `
-SELECT external_key, status, title, payload, updated_at
-FROM enterprise_operational_records
-WHERE tenant_id = $1
-  AND record_type = 'enterprise_incident'
-  AND deleted_at IS NULL
-ORDER BY updated_at DESC, external_key ASC
-`;
 const incidentForUpdateSql = `
 SELECT external_key, record_type, status, title, payload, payload_sha256,
   payload_integrity_version, updated_at
@@ -4450,14 +4428,6 @@ WHERE tenant_id = $1
   AND external_key = $2
   AND deleted_at IS NULL
 FOR UPDATE
-`;
-const reviewTaskQueueReadModelSql = `
-SELECT external_key, status, title, payload, updated_at
-FROM enterprise_operational_records
-WHERE tenant_id = $1
-  AND record_type = 'review_task'
-  AND deleted_at IS NULL
-ORDER BY updated_at DESC, external_key ASC
 `;
 const aiSafetyEvaluationsReadModelSql = `
 SELECT jobs.id::text AS id, jobs.external_key,
@@ -28556,100 +28526,6 @@ function aiOperationsEvidenceLimit(limit: number | undefined): number {
     : 50;
 }
 
-async function readLmsSyncQueueFromPostgres(input: {
-  audience: string;
-  config: ApiWorkerConfig;
-  connectionString: string;
-  createPostgresClient(connectionString: string): PostgresClientLike;
-  now: Date;
-  request: Request;
-  tenantExternalKey: string;
-}) {
-  const sessionProof = requiredWorkerSessionProof(input.request);
-  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  return withWorkerPostgresTransaction({
-    serviceName,
-    clientEndError: "lms_sync_queue_read_model_client_end_failed",
-    connectionString: input.connectionString,
-    createPostgresClient: input.createPostgresClient,
-    rollbackError: "lms_sync_queue_read_model_rollback_failed",
-    run: async (client) => {
-      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-      await authorizeWorkerSessionForRoute({
-        audience: input.audience,
-        client,
-        config: input.config,
-        now: input.now,
-        permission: "assignment.lms_sync",
-        request: input.request,
-        sessionProof,
-        tenantExternalKey: input.tenantExternalKey,
-        tenantUuid
-      });
-
-      const result = await client.query(lmsSyncQueueReadModelSql, [tenantUuid]);
-
-      return buildLmsSyncQueueSummary(
-        result.rows.map((row) =>
-          lmsSyncRunFromRow(lmsSyncRunRowFromQueryRow(row), input.tenantExternalKey)
-        ),
-        input.tenantExternalKey
-      );
-    }
-  });
-}
-
-async function readLaunchWorkOrderQueueFromPostgres(input: {
-  audience: string;
-  config: ApiWorkerConfig;
-  connectionString: string;
-  createPostgresClient(connectionString: string): PostgresClientLike;
-  now: Date;
-  request: Request;
-  tenantExternalKey: string;
-}): Promise<LaunchWorkOrderQueueSummary> {
-  const sessionProof = requiredWorkerSessionProof(input.request);
-  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-
-  return withWorkerPostgresTransaction({
-    serviceName,
-    clientEndError: "launch_work_order_queue_read_model_client_end_failed",
-    connectionString: input.connectionString,
-    createPostgresClient: input.createPostgresClient,
-    rollbackError: "launch_work_order_queue_read_model_rollback_failed",
-    run: async (client) => {
-      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-      const authority = await authorizeWorkerSessionForRoute({
-        audience: input.audience,
-        client,
-        config: input.config,
-        now: input.now,
-        permission: "implementation.manage",
-        request: input.request,
-        sessionProof,
-        tenantExternalKey: input.tenantExternalKey,
-        tenantUuid
-      });
-
-      const organizationUnitResult = await client.query(launchWorkOrderOrganizationUnitsSql, [
-        tenantUuid
-      ]);
-      const policyResult = await client.query(launchOperationsPolicyReadModelSql, [tenantUuid]);
-      const workOrderResult = await client.query(launchWorkOrderQueueReadModelSql, [tenantUuid]);
-
-      return buildLaunchWorkOrderQueueSummary({
-        authority,
-        organizationUnits: organizationUnitResult.rows.map(workerOrganizationUnitFromRow),
-        policy: launchOperationsPolicyFromRow(policyResult.rows[0]),
-        tenantExternalKey: input.tenantExternalKey,
-        workOrders: workOrderResult.rows.map((row) =>
-          launchWorkOrderFromRow(launchWorkOrderRowFromQueryRow(row), input.tenantExternalKey)
-        )
-      });
-    }
-  });
-}
-
 function tenantSecurityPolicyUpdatedAuditMetadata(
   policy: TenantSecurityPolicy
 ): Record<string, string | number | boolean | null> {
@@ -28926,97 +28802,6 @@ function tenantPlanUpdatedAuditMetadata(
     studentLimit: plan.studentLimit
   };
 }
-async function readEnterpriseIncidentQueueFromPostgres(input: {
-  audience: string;
-  config: ApiWorkerConfig;
-  connectionString: string;
-  createPostgresClient(connectionString: string): PostgresClientLike;
-  now: Date;
-  request: Request;
-  tenantExternalKey: string;
-}) {
-  const sessionProof = requiredWorkerSessionProof(input.request);
-  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-
-  return withWorkerPostgresTransaction({
-    serviceName,
-    clientEndError: "incident_queue_read_model_client_end_failed",
-    connectionString: input.connectionString,
-    createPostgresClient: input.createPostgresClient,
-    rollbackError: "incident_queue_read_model_rollback_failed",
-    run: async (client) => {
-      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-      await authorizeWorkerSessionForRoute({
-        audience: input.audience,
-        client,
-        config: input.config,
-        now: input.now,
-        permission: "implementation.manage",
-        request: input.request,
-        sessionProof,
-        tenantExternalKey: input.tenantExternalKey,
-        tenantUuid
-      });
-
-      const result = await client.query(incidentQueueReadModelSql, [tenantUuid]);
-
-      return buildEnterpriseIncidentQueueSummary(
-        result.rows.map((row) =>
-          enterpriseIncidentFromRow(
-            enterpriseIncidentRowFromQueryRow(row),
-            input.tenantExternalKey
-          )
-        ),
-        input.tenantExternalKey
-      );
-    }
-  });
-}
-
-async function readReviewTaskQueueFromPostgres(input: {
-  audience: string;
-  config: ApiWorkerConfig;
-  connectionString: string;
-  createPostgresClient(connectionString: string): PostgresClientLike;
-  now: Date;
-  request: Request;
-  tenantExternalKey: string;
-}) {
-  const sessionProof = requiredWorkerSessionProof(input.request);
-  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-
-  return withWorkerPostgresTransaction({
-    serviceName,
-    clientEndError: "review_task_queue_read_model_client_end_failed",
-    connectionString: input.connectionString,
-    createPostgresClient: input.createPostgresClient,
-    rollbackError: "review_task_queue_read_model_rollback_failed",
-    run: async (client) => {
-      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-      await authorizeWorkerSessionForRoute({
-        audience: input.audience,
-        client,
-        config: input.config,
-        now: input.now,
-        permission: "approval.review",
-        request: input.request,
-        sessionProof,
-        tenantExternalKey: input.tenantExternalKey,
-        tenantUuid
-      });
-
-      const result = await client.query(reviewTaskQueueReadModelSql, [tenantUuid]);
-
-      return buildReviewTaskQueueSummary(
-        result.rows.map((row) =>
-          reviewTaskFromRow(reviewTaskRowFromQueryRow(row), input.tenantExternalKey)
-        ),
-        input.tenantExternalKey
-      );
-    }
-  });
-}
-
 async function readAiSafetyEvaluationSummaryFromPostgres(input: {
   audience: string;
   config: ApiWorkerConfig;
@@ -31380,6 +31165,34 @@ const {
   procurementOperationalCountsFromRows,
   procurementTenantProfileFromRow,
   requiredSessionProof: requiredWorkerSessionProof,
+  serviceName,
+  tenantExternalKeyToUuid: workerLegacyIdToUuid,
+  workerOrganizationUnitFromRow
+});
+
+const {
+  readEnterpriseIncidentQueueFromPostgres,
+  readLaunchWorkOrderQueueFromPostgres,
+  readLmsSyncQueueFromPostgres,
+  readReviewTaskQueueFromPostgres
+} = createQueueReadModel({
+  authorizeWorkerSessionForRoute,
+  buildEnterpriseIncidentQueueSummary,
+  buildLaunchWorkOrderQueueSummary,
+  buildLmsSyncQueueSummary,
+  buildReviewTaskQueueSummary,
+  enterpriseIncidentFromRow,
+  enterpriseIncidentRowFromQueryRow,
+  launchOperationsPolicyFromRow,
+  launchOperationsPolicyReadModelSql,
+  launchWorkOrderFromRow,
+  launchWorkOrderOrganizationUnitsSql,
+  launchWorkOrderRowFromQueryRow,
+  lmsSyncRunFromRow,
+  lmsSyncRunRowFromQueryRow,
+  requiredSessionProof: requiredWorkerSessionProof,
+  reviewTaskFromRow,
+  reviewTaskRowFromQueryRow,
   serviceName,
   tenantExternalKeyToUuid: workerLegacyIdToUuid,
   workerOrganizationUnitFromRow
