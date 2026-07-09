@@ -1,6 +1,6 @@
 # Digentra Enterprise Hardening Ledger
 
-Updated: 2026-07-09
+Updated: 2026-07-10
 
 This file is the durable work ledger for moving Digentra Classroom from pilot/demo
 state toward enterprise production readiness. Keep it current after every material
@@ -31,6 +31,35 @@ context compaction.
 - Current production status: not approved beyond pilot until C1-C4 are closed.
 
 ## Latest Material Update
+
+- 2026-07-10: Commit `a69e319` completed Slice S44m by extracting
+  implementation-checklist status parsing, `WorkerImplementationStepStatus`,
+  `WorkerImplementationChecklistStatusInput`, and the read-only status
+  vocabulary into `cloudflare/api-worker/implementationChecklistPrimitives.ts`.
+  The shell still consumes the same vocabulary for operational payload
+  projection. `rosterOperationsWriteModel.ts` preserves its public type exports
+  through type-only re-exports, and `launchReadinessWriteModel.ts` consumes the
+  canonical status union through a type-only import.
+
+  `implementationChecklistPrimitives.test.ts` captured RED on the missing
+  module, then added 12 direct tests for all four statuses, blocker-note
+  normalization and 500-character bounds, malformed/non-object/unknown-key
+  payloads, JSON content type, and exact/oversized 4,096-character bodies. The
+  new ownership gate follows the primitive, roster, launch, and shell sources,
+  forbids duplicate definitions, and registers the direct test in the worker
+  behavior suite.
+
+  Local verification passed: focused primitive/route/write-model tests 143/143,
+  `npm run typecheck`, `npm run verify:cloudflare-api-worker` 88/88 with 193
+  behavior files / 3,074 tests, full `npm test` 624 files / 5,740 tests, lint
+  with 0 errors (23 pre-existing warnings), `npm audit --audit-level=moderate`
+  with 0 vulnerabilities, 687 shell functions / 315 top-level aliases / 0 dead
+  aliases / 0 classes, and staged diff checks. The entrypoint reached 29,645
+  lines and the ratchet tightened from 29,800 to 29,700. No SQL, tenant/RLS,
+  transaction, authorization order, route registration, response behavior,
+  Cloudflare state, credentials, production deployment, or managed PostgreSQL
+  smoke changed. Independent exhaustive security review and live production
+  evidence remain pending.
 
 - 2026-07-10: Commit `1fba65e` recorded Slice S44l continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
