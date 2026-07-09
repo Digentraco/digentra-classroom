@@ -32,6 +32,47 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `3363dbf` completed Slice S37
+  (`docs/enterprise-worker-monolith-split-plan.md` Wave 8), moving the launch
+  analytics/readiness/evidence read boundary into
+  `cloudflare/api-worker/launchAnalyticsReadModel.ts` (864 lines).
+
+  The Worker shell now wires `readAnalyticsFromPostgres`,
+  `readImplementationReadinessFromPostgres`, `readLaunchEvidenceFromPostgres`,
+  `readDistrictLaunchConsoleFromPostgres`, and
+  `readRenewalEvidenceFromPostgres` through `createLaunchAnalyticsReadModel`.
+  Shared launch/readiness/usage SQL remains injected from the Worker shell
+  because launch readiness write models, queue/trust/risk workflows, and S39
+  report reads still consume those bounded queries outside S37.
+
+  `launchAnalyticsReadModel.test.ts` adds 6 focused tests proving tenant RLS is
+  set with `set_config('app.tenant_id', ...)` before authorization and read
+  SQL, `analytics.read` is required for analytics, `implementation.manage` is
+  required for implementation readiness, launch evidence, and district launch
+  console reads, `reports.export` is required for renewal evidence, missing
+  analytics snapshots fail closed, district assignments map through classroom
+  organization-unit ownership, renewal evidence uses period-bounded usage
+  queries, and transaction failures roll back without leaking connection
+  strings.
+
+  The Cloudflare contract verifier now includes
+  `cloudflare-api-worker-launch-analytics-read-model-boundary`, registers the
+  new behavior test, scans the S37 read-model source in rate-limit boundaries,
+  and tightens `apiWorkerMaxLines` from 34,100 to 32,800 after the entrypoint
+  dropped to 32,702 lines.
+
+  Verification passed locally: RED module-not-found test, focused S37
+  route+model tests 39/39, `npx tsc --noEmit --pretty false`, `npm run
+  verify:cloudflare-api-worker` 69/69 with 176 behavior files / 2,972 tests,
+  full `npm test` 607 files / 5,638 tests, `npm audit --audit-level=high`,
+  and `git diff --check`. Inline `read*FromPostgres` models dropped 12 -> 7
+  and inline SQL constants remained 107 by design because shared ownership was
+  preserved. No Cloudflare remote resource, Clerk resource, KMS resource,
+  credential, protected environment, or managed PostgreSQL smoke was touched by
+  this local-safe refactor. Order 5 remains open for S38 instructional read
+  model, S39 report read model, final shared helper consolidation, and live
+  Hyperdrive/session parity evidence.
+
 - 2026-07-09: Commit `8085444` recorded Slice S36 continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the
