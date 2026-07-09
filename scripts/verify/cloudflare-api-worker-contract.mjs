@@ -264,6 +264,12 @@ const apiWorkerDataGovernanceWriteModelPath = path.join(
   "api-worker",
   "dataGovernanceWriteModel.ts"
 );
+const apiWorkerTenantSettingsWriteModelPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "tenantSettingsWriteModel.ts"
+);
 const apiWorkerInvitationAcceptWriteRoutesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1304,7 +1310,8 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "curriculumWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "rosterOperationsWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "idpDirectoryWriteModel.test.ts"),
-  path.join("cloudflare", "api-worker", "dataGovernanceWriteModel.test.ts")
+  path.join("cloudflare", "api-worker", "dataGovernanceWriteModel.test.ts"),
+  path.join("cloudflare", "api-worker", "tenantSettingsWriteModel.test.ts")
 ];
 const packageJsonPath = path.join(rootDir, "package.json");
 const serverApiDir = path.join(rootDir, "server", "api");
@@ -5541,6 +5548,108 @@ function checkApiWorkerDataGovernanceWriteModelBoundary(
   });
 }
 
+function checkApiWorkerTenantSettingsWriteModelBoundary(
+  apiWorkerSource,
+  tenantSettingsWriteModelSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/tenantSettingsWriteModel",
+    "createTenantSettingsWriteModel",
+    "createOrganizationUnitInPostgres",
+    "updateLaunchOperationsPolicyInPostgres",
+    "updateOrganizationUnitInPostgres",
+    "updateSchoolBrandingInPostgres",
+    "updateTenantExportPolicyInPostgres",
+    "updateTenantPlanInPostgres",
+    "updateTenantSecurityPolicyInPostgres",
+    "updateWorkspaceModeInPostgres"
+  ];
+  const exclusiveModuleFragments = [
+    "const launchOperationsPolicyUpdateSql =",
+    "const schoolBrandingUpdateSql =",
+    "const workspaceModeUserForUpdateSql =",
+    "const workspaceModeUserUpdateSql =",
+    "const tenantExportPolicyUpdateSql =",
+    "const organizationUnitParentSql =",
+    "const organizationUnitDefaultParentSql =",
+    "const organizationUnitAdminUserCountSql =",
+    "const organizationUnitUsageSql =",
+    "const organizationUnitUpdateSql =",
+    "const organizationUnitDuplicateExternalKeySql =",
+    "const organizationUnitInsertSql =",
+    "function organizationUnitSettingsInteger(",
+    "function organizationUnitRowStringList(",
+    "function organizationUnitRowDomain(",
+    "function organizationUnitParentFromRow(",
+    "function organizationUnitUsageFromRow(",
+    "function assertOrganizationUnitCapacity(",
+    "function organizationUnitMutationFromRow(",
+    "function launchOperationsPolicyUpdatedAuditMetadata(",
+    "function schoolBrandingUpdatedAuditMetadata(",
+    "function tenantExportPolicyUpdatedAuditMetadata(",
+    "function tenantSecurityPolicyLegalHoldChanged(",
+    "function buildTenantSecurityPolicyForUpdate(",
+    "function workspaceModeUpdatedAuditMetadata(",
+    "function organizationUnitUpdatedAuditMetadata(",
+    "function organizationUnitCreatedAuditMetadata(",
+    "function workerOrganizationUnitExternalKey(",
+    "async function resolveOrganizationUnitParent(",
+    "async function assertOrganizationUnitAdminUsers(",
+    "async function updateTenantPlanInPostgres(",
+    "async function createOrganizationUnitInPostgres(",
+    "async function updateOrganizationUnitInPostgres(",
+    "async function updateTenantSecurityPolicyInPostgres(",
+    "async function updateSchoolBrandingInPostgres(",
+    "async function updateWorkspaceModeInPostgres(",
+    "async function updateTenantExportPolicyInPostgres(",
+    "async function updateLaunchOperationsPolicyInPostgres("
+  ];
+  const sharedDependencyFragments = [
+    "tenantPlanForUpdateSql",
+    "tenantPlanUsageSql",
+    "tenantPlanUpdateSql",
+    "tenantPlanFromRow",
+    "tenantPlanUsageFromRow",
+    "tenantPlanUpdatedAuditMetadata",
+    "tenantSecurityPolicyForUpdateSql",
+    "tenantSecurityPolicyUpdateSql",
+    "tenantSecurityPolicyFromRow",
+    "tenantSecurityPolicyUpdatedAuditMetadata",
+    "workerOrganizationUnitForUpdateSql",
+    "launchOperationsPolicyFromRow",
+    "schoolBrandingFromRow",
+    "tenantExportPolicyFromRow",
+    "workspaceModeFromValue",
+    "optionalWorkspaceModeFromValue"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingModuleFragments = [
+    ...exclusiveModuleFragments,
+    ...sharedDependencyFragments
+  ].filter((fragment) => !tenantSettingsWriteModelSource.includes(fragment));
+  const unsafeWorkerFragments = exclusiveModuleFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    missingModuleFragments.length ||
+    unsafeWorkerFragments.length
+  ) {
+    return failed("cloudflare-api-worker-tenant-settings-write-model-boundary", {
+      missingModuleFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-tenant-settings-write-model-boundary", {
+    boundary: path.relative(rootDir, apiWorkerTenantSettingsWriteModelPath)
+  });
+}
+
 function checkApiWorkerRequestPrimitivesBoundary(
   apiWorkerSource,
   requestPrimitivesSource,
@@ -8497,6 +8606,7 @@ async function main() {
     apiWorkerRosterOperationsWriteModelSource,
     apiWorkerIdpDirectoryWriteModelSource,
     apiWorkerDataGovernanceWriteModelSource,
+    apiWorkerTenantSettingsWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -8691,6 +8801,7 @@ async function main() {
       fs.readFile(apiWorkerRosterOperationsWriteModelPath, "utf8"),
       fs.readFile(apiWorkerIdpDirectoryWriteModelPath, "utf8"),
       fs.readFile(apiWorkerDataGovernanceWriteModelPath, "utf8"),
+      fs.readFile(apiWorkerTenantSettingsWriteModelPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteModelPath, "utf8"),
@@ -8886,6 +8997,7 @@ async function main() {
     apiWorkerRosterOperationsWriteModelSource,
     apiWorkerIdpDirectoryWriteModelSource,
     apiWorkerDataGovernanceWriteModelSource,
+    apiWorkerTenantSettingsWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -9211,6 +9323,10 @@ async function main() {
       apiWorkerSource,
       apiWorkerDataGovernanceWriteModelSource
     ),
+    checkApiWorkerTenantSettingsWriteModelBoundary(
+      apiWorkerSource,
+      apiWorkerTenantSettingsWriteModelSource
+    ),
     checkApiWorkerSnapshotBoundary(apiWorkerRouteSource, apiWorkerSnapshotReadModelSource),
     checkApiWorkerRateLimitRouteBoundary(
       [
@@ -9239,7 +9355,8 @@ async function main() {
         apiWorkerCurriculumWriteModelSource,
         apiWorkerRosterOperationsWriteModelSource,
         apiWorkerIdpDirectoryWriteModelSource,
-        apiWorkerDataGovernanceWriteModelSource
+        apiWorkerDataGovernanceWriteModelSource,
+        apiWorkerTenantSettingsWriteModelSource
       ].join("\n"),
       apiWorkerTestSource,
       apiWorkerPostgresTransactionSource,
