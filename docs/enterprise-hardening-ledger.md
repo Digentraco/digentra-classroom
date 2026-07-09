@@ -32,6 +32,13 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `fa09cbb` recorded Slice S40 continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `286721c` session-authority extraction, auth/RBAC/rate-limit order, S40
+  verifier evidence, Wave 9 ratchet posture, and no-remote-state boundary
+  survive context compaction and satisfy the continuity-ledger gate.
+
 - 2026-07-09: Commit `286721c` completed Slice S40
   (`docs/enterprise-worker-monolith-split-plan.md` Wave 9), moving request
   session-proof custody, PostgreSQL session authority validation,
