@@ -14,8 +14,8 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Held at Wave 9 Slice S42 (2026-07-09): actual 31,565 lines; 31,600 remains the floor.
-const apiWorkerMaxLines = 31600;
+// Tightened at bridge Slice S43 (2026-07-09): actual 31,345 lines.
+const apiWorkerMaxLines = 31400;
 const enterpriseApiContractPath = path.join(
   rootDir,
   "src",
@@ -9791,6 +9791,74 @@ function checkApiWorkerOutboxEnqueueBoundary(
   });
 }
 
+function checkApiWorkerShellDeadTypeBoundary(apiWorkerSource, canonicalTypeSource) {
+  const forbiddenWorkerFragments = [
+    "type EnterpriseAiProviderCredentialResponse =",
+    "type EnterpriseOutboxEvent =",
+    "type WorkerRenewalReadinessHardeningResult =",
+    "type AiOutboxEventRow =",
+    "type WorkerLaunchWorkOrderSlaState =",
+    "type WorkerWorkspaceModeMutationResult =",
+    "type WorkerOrganizationUnitMutationResult =",
+    "type WorkerOrganizationUnitParent =",
+    "type WorkerOrganizationUnitUsage =",
+    "type LaunchSlaMonitorDigest =",
+    "type DataSubjectRequestOperationalRow =",
+    "type WorkerDataSubjectRequest =",
+    "type WorkerDataSubjectRequestStudent =",
+    "type WorkerDataExport =",
+    "type WorkerDataRetentionRun =",
+    "type DataExportStatus =",
+    "type WorkerAdoptionReadinessHardeningResult =",
+    "type LaunchSlaMonitorStatus =",
+    "type WorkerLaunchWorkOrderSlaReviewEventType =",
+    "type WorkerDataRetentionSummary =",
+    "type WorkerLaunchApprovalHardeningResult =",
+    "type WorkerLaunchReadinessHardeningResult ="
+  ];
+  const requiredCanonicalFragments = [
+    "export type WorkerAiProviderCredentialResponse",
+    "export type WorkerEnterpriseOutboxEvent",
+    "export type WorkerAiOutboxEventRow",
+    "type WorkerRenewalReadinessHardeningResult =",
+    "export type WorkerLaunchWorkOrderSlaState",
+    "export type LaunchSlaMonitorDigest",
+    "export type WorkerWorkspaceModeMutationResult",
+    "export type WorkerOrganizationUnitMutationResult",
+    "export type WorkerOrganizationUnitParent",
+    "export type WorkerOrganizationUnitUsage",
+    "export type DataSubjectRequestOperationalRow",
+    "export type WorkerDataSubjectRequest",
+    "export type WorkerDataSubjectRequestStudent",
+    "export type WorkerDataExport",
+    "export type WorkerDataRetentionRun",
+    "export type DataExportStatus",
+    "type WorkerAdoptionReadinessHardeningResult<",
+    "export type LaunchSlaMonitorStatus",
+    "export type WorkerLaunchWorkOrderSlaReviewEventType",
+    "export type WorkerDataRetentionSummary",
+    "type WorkerLaunchApprovalHardeningResult<",
+    "type WorkerLaunchReadinessHardeningResult<"
+  ];
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingCanonicalFragments = requiredCanonicalFragments.filter(
+    (fragment) => !canonicalTypeSource.includes(fragment)
+  );
+
+  if (unsafeWorkerFragments.length || missingCanonicalFragments.length) {
+    return failed("cloudflare-api-worker-shell-dead-type-boundary", {
+      missingCanonicalFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-shell-dead-type-boundary", {
+    removedDuplicateTypes: forbiddenWorkerFragments.length
+  });
+}
+
 function findFunctionClosingBrace(source, openingBraceIndex) {
   let depth = 0;
   let quote = "";
@@ -11651,6 +11719,18 @@ async function main() {
       apiWorkerFalWebhookWriteModelSource,
       apiWorkerOutboxEnqueueSource,
       apiWorkerOutboxEnqueueTestSource
+    ),
+    checkApiWorkerShellDeadTypeBoundary(
+      apiWorkerSource,
+      [
+        apiWorkerAiProviderConfigWriteModelSource,
+        apiWorkerAiProviderCredentialPrimitivesSource,
+        apiWorkerAiOutboxEventPrimitivesSource,
+        apiWorkerLaunchReadinessWriteModelSource,
+        apiWorkerLaunchWorkOrderWriteModelSource,
+        apiWorkerTenantSettingsWriteModelSource,
+        apiWorkerDataGovernanceWriteModelSource
+      ].join("\n")
     ),
     checkApiWorkerRateLimitRouteBoundary(
       [

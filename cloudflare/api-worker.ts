@@ -969,26 +969,6 @@ type EnterpriseAiJobModality =
   | "embedding";
 type EnterpriseAiProviderCredentialStatus = "active" | "disabled" | "rotating";
 type EnterpriseAiProviderCredentialType = "env" | "encrypted_secret" | "external_vault";
-type EnterpriseAiProviderCredentialResponse = {
-  allowedModalities: EnterpriseAiJobModality[];
-  createdAt: string;
-  credentialType: EnterpriseAiProviderCredentialType;
-  disabledAt?: string;
-  displayName: string;
-  externalKey?: string;
-  id: string;
-  lastUsedAt?: string;
-  metadata: Record<string, unknown>;
-  providerKey: EnterpriseAiProviderKey;
-  rotatedAt?: string;
-  rotatedFromCredentialId?: string;
-  rotationDueAt?: string;
-  rotationReason?: string;
-  secretRef: string;
-  status: EnterpriseAiProviderCredentialStatus;
-  tenantId: string;
-  updatedAt: string;
-};
 type AiProviderCredentialWriteInput = {
   allowedModalities?: EnterpriseAiJobModality[];
   credentialType?: EnterpriseAiProviderCredentialType;
@@ -1184,7 +1164,6 @@ type DataSubjectRequestType = "access" | "export" | "correction" | "deletion";
 type DataSubjectRequestStatus = "open" | "in_review" | "fulfilled" | "rejected";
 type DataExportScope = "tenant" | "resources" | "students" | "audit";
 type DataExportFormat = "json" | "csv";
-type DataExportStatus = "queued" | "completed" | "failed";
 type DataRetentionMode = "dry_run" | "apply";
 type EnterpriseReportType =
   | "usage_summary"
@@ -1912,22 +1891,6 @@ type EnterpriseMediaAssetLifecycleInput = {
   reason?: string;
 };
 
-type EnterpriseOutboxEvent = {
-  aggregateId?: string;
-  aggregateType: string;
-  attempts: number;
-  availableAt: string;
-  createdAt: string;
-  eventType: string;
-  id: string;
-  lastAttemptedAt?: string;
-  lastError?: string;
-  payload: Record<string, unknown>;
-  processedAt?: string;
-  status: EnterpriseOutboxEventStatus;
-  tenantId: string;
-};
-
 type WorkerOrganizationPlanUsage = {
   organizationUnitId: string;
   organizationUnitName: string;
@@ -2007,21 +1970,6 @@ type WorkerLaunchApprovalHardeningInput = WorkerLaunchReadinessHardeningInput & 
   acknowledgeWarnings?: boolean;
 };
 
-type WorkerLaunchReadinessHardeningResult = {
-  approvedApprovalIds: string[];
-  billingActivated: boolean;
-  completedChecklistItemIds: string[];
-  completedReviewTaskIds: string[];
-  procurementReadiness: Awaited<ReturnType<typeof readPolicyReadinessEvidencePacketsInTransaction>>["procurementReadiness"];
-  trustEvidence: Awaited<ReturnType<typeof readPolicyReadinessEvidencePacketsInTransaction>>["trustEvidence"];
-};
-
-type WorkerLaunchApprovalHardeningResult = WorkerLaunchReadinessHardeningResult & {
-  launchEvidence: WorkerLaunchEvidencePacket;
-  ownerSignedOff: boolean;
-  tenantActivated: boolean;
-};
-
 type WorkerAdoptionReadinessHardeningInput = WorkerLaunchApprovalHardeningInput & {
   completeTeacherEnablement?: boolean;
   lmsIntegrationId?: string;
@@ -2029,30 +1977,9 @@ type WorkerAdoptionReadinessHardeningInput = WorkerLaunchApprovalHardeningInput 
   syncAssignmentsToLms?: boolean;
 };
 
-type WorkerAdoptionReadinessHardeningResult = {
-  completedMilestoneIds: string[];
-  launchApproval: WorkerLaunchApprovalHardeningResult;
-  launchEvidence: WorkerLaunchEvidencePacket;
-  lmsReadiness?: WorkerLmsReadinessHardeningResult;
-  procurementReadiness: WorkerLaunchApprovalHardeningResult["procurementReadiness"];
-  publishedAssignmentIds: string[];
-  skippedAssignmentIds: string[];
-  trustEvidence: WorkerLaunchApprovalHardeningResult["trustEvidence"];
-};
-
 type WorkerRenewalReadinessHardeningInput = WorkerAdoptionReadinessHardeningInput & {
   completeOpenWorkOrders?: boolean;
   exportFormat?: EnterpriseReportFormat;
-};
-
-type WorkerRenewalReadinessHardeningResult = {
-  adoptionReadiness: WorkerAdoptionReadinessHardeningResult;
-  completedMilestoneIds: string[];
-  completedWorkOrderIds: string[];
-  procurementReadiness: WorkerLaunchApprovalHardeningResult["procurementReadiness"];
-  renewalEvidence: WorkerRenewalEvidencePacket;
-  reportExportIds: string[];
-  trustEvidence: WorkerLaunchApprovalHardeningResult["trustEvidence"];
 };
 
 type WorkerLaunchApprovalWorkOrdersInput = {
@@ -2669,22 +2596,6 @@ type AiSafetyEvaluationRow = QueryResultRow & {
   requested_by_user_id: string | null;
 };
 
-type AiOutboxEventRow = QueryResultRow & {
-  aggregate_id: unknown;
-  aggregate_type: unknown;
-  attempts: unknown;
-  available_at: Date | string | null;
-  created_at: Date | string | null;
-  event_type: unknown;
-  id: unknown;
-  last_attempted_at: Date | string | null;
-  last_error: unknown;
-  payload: unknown;
-  processed_at: Date | string | null;
-  status: unknown;
-  tenant_external_key: unknown;
-};
-
 type AiOutboxEventsFilter = {
   limit?: number;
   status?: EnterpriseOutboxEventStatus;
@@ -2887,22 +2798,9 @@ type WorkerLaunchWorkOrderSlaReviewInput = {
 };
 
 type LaunchSlaMonitorTrigger = "manual" | "scheduled";
-type LaunchSlaMonitorStatus = "completed" | "skipped" | "failed";
-
 type WorkerLaunchSlaMonitorInput = {
   note?: string;
   trigger?: LaunchSlaMonitorTrigger;
-};
-
-type WorkerLaunchWorkOrderSlaReviewEventType = Exclude<
-  LaunchWorkOrderSlaEventType,
-  "due_date_changed"
->;
-
-type WorkerLaunchWorkOrderSlaState = {
-  eventType?: WorkerLaunchWorkOrderSlaReviewEventType;
-  message: string;
-  status: LaunchWorkOrderSlaStatus;
 };
 
 type WorkerLaunchWorkOrderTargetOwner = {
@@ -2975,13 +2873,6 @@ type WorkerWorkspaceModeInput = {
   mode: WorkerWorkspaceMode;
 };
 
-type WorkerWorkspaceModeMutationResult = {
-  mode: WorkerWorkspaceMode;
-  previousMode?: WorkerWorkspaceMode;
-  tenantId: string;
-  userId: string;
-};
-
 type TenantSecurityPolicy = {
   allowStudentSelfAccess: boolean;
   allowedEmailDomains: string[];
@@ -3041,24 +2932,6 @@ type WorkerOrganizationUnitUpdateInput = {
   type: OrganizationUnitType;
 };
 
-type WorkerOrganizationUnitMutationResult = WorkerOrganizationUnitUpdateInput & {
-  createdAt: string;
-  id: string;
-  tenantId: string;
-  updatedAt?: string;
-};
-
-type WorkerOrganizationUnitParent = {
-  externalKey: string;
-  type: OrganizationUnitType;
-  uuid: string;
-};
-
-type WorkerOrganizationUnitUsage = {
-  studentsUsed: number;
-  teacherSeatsUsed: number;
-};
-
 type LaunchWorkOrderQueueSummary = {
   assignedToMe: number;
   averageHoursOpen: number;
@@ -3081,29 +2954,6 @@ type LaunchWorkOrderQueueSummary = {
   visibleOrganizationUnitName?: string;
   visibleScope: LaunchWorkOrderVisibleScope;
   workOrders: LaunchWorkOrder[];
-};
-
-type LaunchSlaMonitorDigest = {
-  actorId: string;
-  actorName: string;
-  breached: number;
-  createdAt: string;
-  dueSoon: number;
-  escalated: number;
-  eventsCreated: number;
-  failureReason?: string;
-  id: string;
-  note?: string;
-  notificationsCreated: number;
-  overdue: number;
-  policy: LaunchOperationsPolicy;
-  recommendedActions: string[];
-  runtimeMs?: number;
-  status: LaunchSlaMonitorStatus;
-  tenantId: string;
-  timeoutMs?: number;
-  trigger: LaunchSlaMonitorTrigger;
-  workOrderIds: string[];
 };
 
 type EnterpriseIncidentQueueSummary = {
@@ -3182,12 +3032,6 @@ type AdminNotificationOperationalRow = OperationalRecordDigestRow & {
 };
 
 type ImplementationChecklistOperationalRow = OperationalRecordDigestRow & {
-  status: string | null;
-  title: string | null;
-  updated_at: Date | string | null;
-};
-
-type DataSubjectRequestOperationalRow = OperationalRecordDigestRow & {
   status: string | null;
   title: string | null;
   updated_at: Date | string | null;
@@ -3397,34 +3241,11 @@ type WorkerImplementationChecklistStatusInput = {
   status: WorkerImplementationStepStatus;
 };
 
-type WorkerDataSubjectRequest = {
-  createdAt: string;
-  id: string;
-  reason?: string;
-  requestType: DataSubjectRequestType;
-  requesterName: string;
-  resolvedAt?: string;
-  resolvedByName?: string;
-  status: DataSubjectRequestStatus;
-  studentId: string;
-  studentName: string;
-  tenantId: string;
-  updatedAt?: string;
-};
-
 type WorkerDataSubjectRequestCreateInput = {
   reason?: string;
   requestType: DataSubjectRequestType;
   requesterName: string;
   studentId: string;
-};
-
-type WorkerDataSubjectRequestStudent = {
-  id: string;
-  name: string;
-  organizationUnitId?: string;
-  status: "active";
-  tenantId: string;
 };
 
 type WorkerDataSubjectRequestStatusInput = {
@@ -3440,22 +3261,6 @@ type WorkerDataExportCreateInput = {
   organizationUnitId?: string;
   scope: DataExportScope;
   studentId?: string;
-};
-
-type WorkerDataExport = {
-  completedAt: string;
-  createdAt: string;
-  downloadUrl: string;
-  format: DataExportFormat;
-  id: string;
-  organizationUnitId?: string;
-  recordCount: number;
-  requestedById: string;
-  requestedByName: string;
-  scope: DataExportScope;
-  status: DataExportStatus;
-  studentId?: string;
-  tenantId: string;
 };
 
 type WorkerReportExportCreateInput = {
@@ -3491,33 +3296,8 @@ type WorkerReportExport = {
   tenantId: string;
 };
 
-type WorkerDataRetentionSummary = {
-  auditLog: number;
-  expiredInvitations: number;
-  expiredSessions: number;
-  policyDecisions: number;
-  policyViolations: number;
-};
-
 type WorkerDataRetentionRunInput = {
   mode: DataRetentionMode;
-};
-
-type WorkerDataRetentionRun = {
-  completedAt: string;
-  createdAt: string;
-  cutoffDate: string;
-  id: string;
-  legalHoldEnabled?: boolean;
-  legalHoldReason?: string;
-  mode: DataRetentionMode;
-  removed: WorkerDataRetentionSummary;
-  retentionDays: number;
-  startedById: string;
-  startedByName: string;
-  status: "completed";
-  summary: WorkerDataRetentionSummary;
-  tenantId: string;
 };
 
 type WorkerTemplateGovernanceInput = {
