@@ -1,6 +1,6 @@
 # Digentra Enterprise Hardening Ledger
 
-Updated: 2026-07-08
+Updated: 2026-07-09
 
 This file is the durable work ledger for moving Digentra Classroom from pilot/demo
 state toward enterprise production readiness. Keep it current after every material
@@ -31,6 +31,119 @@ context compaction.
 - Current production status: not approved beyond pilot until C1-C4 are closed.
 
 ## Latest Material Update
+
+- 2026-07-09: Commits `2dba43d6` (test) and `9e4d3f9f`
+  (refactor) landed Slice S23 (`docs/enterprise-worker-monolith-split-plan.md`
+  Wave 5, second slice), extracting all six IdP-directory sync/webhook/
+  hardening functions -- `runIdpDirectorySyncInPostgres`,
+  `upsertIdpDirectorySyncJobInPostgres`, `runIdpDirectorySyncJobInPostgres`,
+  `runIdpDirectoryWebhookInPostgres`, `runIdpDirectoryEventRetryInPostgres`,
+  and `hardenIdpDirectoryReadinessInPostgres` -- from `cloudflare/api-worker.ts`
+  into the new `cloudflare/api-worker/idpDirectoryWriteModel.ts` (3,363 lines),
+  with 96 tests in `idpDirectoryWriteModel.test.ts` written with full Section 7
+  coverage from the start, including the project's first webhook-signature
+  authentication path tested with real cryptography (not mocked).
+
+  Two extraction hazards were found and confirmed by
+  `scripts/dev/verify-extraction-range.py` across 75 declarations in 5
+  non-contiguous ranges before any code was deleted -- the same "shared/
+  exclusive function embedded mid-cluster" class of hazard as Slices S20 and
+  S22, this time discovered on both sides of the naive boundary in the same
+  slice:
+
+  1. `workerIdpDirectoryAdapterFromProviderName`'s own definition sits
+     physically *before* the first grep hit for the satellite cluster
+     (`workerIdpDirectorySyncJobStatus`), sandwiched among otherwise-exclusive
+     route-parser helpers. All 5 of its non-definition call sites are inside
+     this slice's scope (4 inside the satellite/orchestration cluster, 1 in
+     the far `hardenIdpDirectoryReadinessInPostgres` satellite), so it moved
+     despite living outside the naive range boundary.
+  2. `nextWorkerRosterSyncRunAt` and `canonicalWorkerJson` -- both already
+     injected as shared dependencies into Slice S22's
+     `rosterOperationsWriteModel.ts` -- sit *inside* the satellite cluster
+     (their definitions interleaved between otherwise-exclusive IdP-directory
+     helpers) but are still shared with a not-yet-extracted "adoption/renewal
+     readiness" hardening flow, confirmed by a full-file usage count showing
+     a caller outside both target ranges for each, and stayed injected. A
+     first-pass bulk find/replace across the whole satellite range
+     mechanically renamed both functions' own `function nextWorkerRosterSyncRunAt(`
+     /`function canonicalWorkerJson(` declarations into invalid syntax
+     (`function dependencies.nextWorkerRosterSyncRunAt(`) before the module
+     was assembled; caught immediately by `tsc --noEmit` (`TS1005`/`TS1434`
+     parse errors), fixed by excising both function bodies from the module
+     source before assembly rather than substituting them, and separately
+     excluding their exact line ranges from the monolith deletion.
+
+  The dependency surface is the widest of any slice to date -- 31 injected
+  dependencies -- because `runWorkerIdpDirectorySyncInTransaction` (the shared
+  orchestration helper behind 4 of the 6 target functions) and
+  `hardenIdpDirectoryReadinessInPostgres` (the far satellite, ~26,000 lines
+  away) both cut across the SSO claims-evaluation domain
+  (`resolveWorkerSsoClaimMappingOrganizationUnit`, `buildWorkerSsoClaimsEvaluation`,
+  `readWorkerSsoClaimMappingsForEvaluation`, `tenantSecurityPolicyFromRow`,
+  `workerSsoConfigurationOrDefault`, `resolveWorkerSsoReadinessOrganizationUnit`),
+  the user-deprovisioning/session-revocation domain (`userDeprovisionUpdateSql`,
+  `userDeprovisionSessionsRevokeSql`, `enterpriseSessionFromRow`), the
+  roster-creation primitives already injected into Slice S22
+  (`userRolesInsertSql`, `userRoleFromRow`, `usageReportPlanUsageSql`,
+  `planUsageFromRow`, `usageOperationalRecordRowFromQueryRow`), the invitation
+  seat-capacity check (`assertWorkerInvitationSeatCapacity`), and the
+  universal policy-readiness evidence helper
+  (`readPolicyReadinessEvidencePacketsInTransaction`, shared by 19 other call
+  sites). A further 9 route-parser-shared validators
+  (`workerIdpDirectoryAdapter`, `workerIdpDirectoryRequiredProviderName`,
+  `workerIdpDirectorySyncMode`, `workerRosterSyncFrequency`,
+  `workerIdpDirectoryUserRow`, `idpDirectoryReadinessRowFromQueryRow`,
+  `idpDirectoryPayloadFromRow`, `requiredIsoTimestamp`, `timestampMs`) were
+  discovered only after the first typecheck pass on the assembled module
+  (`Cannot find name` errors), each confirmed shared with a route-parser
+  function that stays in the monolith by the same rule as Slice S22's
+  `rosterSyncPayload`/`assertRosterSyncPayloadAllowed` finding: a function
+  used by a route-parser cannot move, regardless of how many of its other
+  callers are inside the slice.
+
+  `runIdpDirectoryWebhookInPostgres` is the first write-model function in
+  this project extracted with **webhook signature authentication** instead
+  of `authorizeWorkerSessionForRoute` -- matching the AGENTS.md "Webhook
+  Replay Defense" contract. `verifyWorkerIdpDirectoryWebhookSignature` and
+  `workerIdpDirectoryWebhookReplayKey` are imported directly from the
+  already-extracted `webhookPrimitives.ts` (unchanged); the replay key is
+  looked up via the exclusive `idpDirectoryWebhookEventByReplayKeyForUpdateSql`
+  before any new event is queued, so a replayed webhook call is a read-only
+  no-op (asserted by the `idp.directory_event.replay_ignored` audit action,
+  zero mutating statements, zero `upsertOperationalRecord` calls) rather than
+  a duplicate sync. The test suite computes real HMAC-SHA256 signatures and
+  real AES-GCM-encrypted secrets (via the unmodified `secretPrimitives.ts`/
+  `webhookPrimitives.ts` exports) rather than mocking the crypto layer, so
+  the signature-invalid, replay-window, and replay-defense tests exercise the
+  exact production code path.
+
+  Three pre-existing contract-verifier checks
+  (`cloudflare-api-worker-crypto-primitives-boundary`,
+  `cloudflare-api-worker-secret-primitives-boundary`,
+  `cloudflare-api-worker-webhook-primitives-boundary`) asserted that
+  `api-worker.ts` itself calls `timingSafeTokenMatch(`, `requiredWorkerSecretEnv(`,
+  `encryptWorkerSecret({`, `decryptWorkerSecret({`,
+  `verifyWorkerIdpDirectoryWebhookSignature({`, and
+  `workerIdpDirectoryWebhookReplayKey({` directly -- true before this slice,
+  since the monolith was their only caller. Updated all three checks to scan
+  `apiWorkerRouteSource` (the existing combined source used by the snapshot
+  and rate-limit boundary checks) instead of the bare monolith source, and
+  updated two check-specific fragments
+  (`new WorkerAuthorizationError(503, code)` /
+  `new WorkerAuthorizationError(409, "idp_directory_webhook_secret_invalid")`)
+  to their post-dependency-injection form
+  (`dependencies.createAuthorizationError(...)`), since those exact literal
+  strings moved into the new module under a different call pattern.
+
+  `npm test` now runs 5,543 tests (up from 5,447); `verify:cloudflare-api-worker`
+  now 55/55 (new `cloudflare-api-worker-idp-directory-write-model-boundary`
+  check, 70 required module fragments -- 60 functions, 10 SQL constants, the
+  `WorkerIdpDirectoryStaffAccount`/`WorkerPreparedIdpDirectoryUpsert`/
+  `WorkerPreparedIdpDirectorySync` types are not tracked by the fragment
+  checker, matching the established pattern for type-only declarations).
+  `npm run typecheck` and `npm run lint` both clean. Independent GPT-5.5 Extra
+  High review pending.
 
 - 2026-07-09: Commit `14766df6` closed 2 Medium and 1 Minor finding from an
   independent GPT-5.5 Extra High review of Slice S22. No behavior-
