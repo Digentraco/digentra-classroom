@@ -32,6 +32,36 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `d9ed9db` completed Slice S44n by extracting
+  admin-notification status parsing, `WorkerAdminNotificationStatus`,
+  `WorkerAdminNotificationStatusInput`, the full status vocabulary, and the
+  writable status subset into
+  `cloudflare/api-worker/adminNotificationPrimitives.ts`. Both vocabularies are
+  exposed read-only. The shell keeps only the full vocabulary used by
+  operational payload projection.
+
+  Roster and template write models preserve their public status exports through
+  type-only re-exports. Customer compliance, incident, and risk-remediation
+  write models consume the same canonical union through type-only imports; the
+  route adapter retains its deliberately generic `unknown` contract.
+  `adminNotificationPrimitives.test.ts` captured RED on the missing module and
+  added 7 direct tests for vocabulary ownership, writable status acceptance,
+  unread/invalid rejection, structural validation, JSON content type, and
+  exact/oversized 4,096-character bodies. The new verifier gate covers the
+  shell, primitive, test, and all five write-model ownership boundaries.
+
+  Local verification passed: focused primitive/route/write-model tests 216/216,
+  `npm run typecheck`, `npm run verify:cloudflare-api-worker` 89/89 with 194
+  behavior files / 3,081 tests, full `npm test` 625 files / 5,747 tests, lint
+  with 0 errors (23 pre-existing warnings), `npm audit --audit-level=moderate`
+  with 0 vulnerabilities, 686 shell functions / 313 top-level aliases / 0 dead
+  aliases / 0 classes, and staged diff checks. The entrypoint reached 29,587
+  lines and the ratchet tightened from 29,700 to 29,600. No SQL, tenant/RLS,
+  transaction, authorization order, route registration, response behavior,
+  Cloudflare state, credentials, production deployment, or managed PostgreSQL
+  smoke changed. Independent exhaustive security review and live production
+  evidence remain pending.
+
 - 2026-07-10: Commit `8bfbdfa` recorded Slice S44m continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the
