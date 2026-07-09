@@ -32,6 +32,13 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `87aa55f` recorded Slice S44d continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `6931129` distributed app-rate-limit extraction, tightened 31,100 ratchet,
+  auth-order/local verification evidence, and no-remote-state boundary survive
+  context compaction and satisfy the continuity-ledger gate.
+
 - 2026-07-09: Commit `6931129` completed Slice S44d, extracting the distributed
   PostgreSQL app-rate-limit boundary into
   `cloudflare/api-worker/appRateLimit.ts` (128 lines). The module owns the
