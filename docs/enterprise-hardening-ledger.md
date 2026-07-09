@@ -32,6 +32,13 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `30ab2f7` recorded Slice S44r continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `0bb7eba` shared launch input primitive, 13 canonical helper consumers,
+  tightened 29,400 ratchet, local verification evidence, and no-remote-state
+  boundary survive context compaction and satisfy the continuity-ledger gate.
+
 - 2026-07-10: Commit `0bb7eba` completed Slice S44r by extracting the shared
   launch/policy safe-text validator, `WorkerPolicyReadinessHardeningInput`, and
   the policy-readiness request parser into
