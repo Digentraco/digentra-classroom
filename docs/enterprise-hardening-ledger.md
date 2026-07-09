@@ -32,6 +32,13 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `ed83678` recorded Slice S44b continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `c34ada4` shared error identity extraction, zero-class shell state, unchanged
+  31,400 ratchet, local verification evidence, and no-remote-state boundary
+  survive context compaction and satisfy the continuity-ledger gate.
+
 - 2026-07-09: Commit `c34ada4` completed Slice S44b, moving the Worker's two
   shared response error classes into `cloudflare/api-worker/workerErrors.ts`
   (20 lines). All existing constructors and hundreds of `instanceof` checks
