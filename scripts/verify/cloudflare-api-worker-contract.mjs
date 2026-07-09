@@ -300,6 +300,18 @@ const apiWorkerIncidentWriteModelTestPath = path.join(
   "api-worker",
   "incidentWriteModel.test.ts"
 );
+const apiWorkerRiskRemediationWriteModelPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "riskRemediationWriteModel.ts"
+);
+const apiWorkerRiskRemediationWriteModelTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "riskRemediationWriteModel.test.ts"
+);
 const apiWorkerLaunchReadinessWriteModelPath = path.join(
   rootDir,
   "cloudflare",
@@ -1288,6 +1300,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "launchWorkOrderWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "customerComplianceWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "incidentWriteModel.test.ts"),
+  path.join("cloudflare", "api-worker", "riskRemediationWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "launchReadinessWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "launchWorkOrderUpdateWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "launchWorkOrderSlaMonitorWriteRoutes.test.ts"),
@@ -5969,6 +5982,95 @@ function checkApiWorkerIncidentWriteModelBoundary(
   });
 }
 
+function checkApiWorkerRiskRemediationWriteModelBoundary(
+  apiWorkerSource,
+  riskRemediationWriteModelSource,
+  riskRemediationWriteModelTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/riskRemediationWriteModel",
+    "createRiskRemediationWriteModel",
+    "createRiskRemediationPlanInPostgres"
+  ];
+  const exclusiveModuleFragments = [
+    "export function createRiskRemediationWriteModel",
+    "async function createRiskRemediationPlanInPostgres(",
+    "const riskRemediationTenantProfileForUpdateSql",
+    "const riskRemediationActiveAdminNotificationsForUpdateSql",
+    "function workerRiskNotificationCategory(",
+    "function workerRiskNotificationEntityType(",
+    "function workerRiskNotificationKey(",
+    "function selectWorkerRiskRemediationItems(",
+    "async function workerRiskNotificationId(",
+    "async function buildWorkerRiskRemediationNotifications(",
+    "function uniqueWorkerRiskStrings(",
+    "function buildWorkerRiskRemediationPlanForRequest(",
+    "function workerRiskRemediationAuditMetadata(",
+    "risk_remediation_plan_write_model_rollback_failed",
+    "tenant_not_found",
+    "risk.remediation_plan.created"
+  ];
+  const sharedDependencyFragments = [
+    "requiredSessionProof",
+    "tenantExternalKeyToUuid",
+    "authorizeWorkerSessionForRoute",
+    "riskRegisterTenantProfileFromRow",
+    "launchOperationsPolicyFromRow",
+    "riskRegisterVerifiedOperationalRows",
+    "adminNotificationFromOperationalRow",
+    "buildRiskRegister",
+    "workerAdminNotificationRecordWrite",
+    "appendAuditLogEntry",
+    "upsertOperationalRecord",
+    "sha256Hex",
+    "riskRegisterOperationalRecordTypes"
+  ];
+  const requiredTestFragments = [
+    "createRiskRemediationWriteModel",
+    "tenant_not_found",
+    "risk.remediation_plan.created",
+    "SELECT set_config('app.tenant_id', $1, true)",
+    "BEGIN",
+    "ROLLBACK",
+    "COMMIT",
+    "notifyOwners: false",
+    "riskIds: [\"risk_backup_rpo\"]"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingModuleFragments = [
+    ...exclusiveModuleFragments,
+    ...sharedDependencyFragments
+  ].filter((fragment) => !riskRemediationWriteModelSource.includes(fragment));
+  const missingTestFragments = requiredTestFragments.filter(
+    (fragment) => !riskRemediationWriteModelTestSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = exclusiveModuleFragments
+    .filter((fragment) => fragment !== "export function createRiskRemediationWriteModel")
+    .filter((fragment) => fragment !== "risk.remediation_plan.created")
+    .filter((fragment) => apiWorkerSource.includes(fragment));
+
+  if (
+    missingWorkerFragments.length ||
+    missingModuleFragments.length ||
+    missingTestFragments.length ||
+    unsafeWorkerFragments.length
+  ) {
+    return failed("cloudflare-api-worker-risk-remediation-write-model-boundary", {
+      missingModuleFragments,
+      missingTestFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-risk-remediation-write-model-boundary", {
+    boundary: path.relative(rootDir, apiWorkerRiskRemediationWriteModelPath),
+    test: path.relative(rootDir, apiWorkerRiskRemediationWriteModelTestPath)
+  });
+}
+
 function checkApiWorkerLaunchReadinessWriteModelBoundary(
   apiWorkerSource,
   launchReadinessWriteModelSource,
@@ -9056,6 +9158,8 @@ async function main() {
     apiWorkerCustomerComplianceWriteModelTestSource,
     apiWorkerIncidentWriteModelSource,
     apiWorkerIncidentWriteModelTestSource,
+    apiWorkerRiskRemediationWriteModelSource,
+    apiWorkerRiskRemediationWriteModelTestSource,
     apiWorkerLaunchReadinessWriteModelSource,
     apiWorkerLaunchReadinessWriteModelTestSource,
     apiWorkerFalWebhookWriteRoutesSource,
@@ -9258,6 +9362,8 @@ async function main() {
       fs.readFile(apiWorkerCustomerComplianceWriteModelTestPath, "utf8"),
       fs.readFile(apiWorkerIncidentWriteModelPath, "utf8"),
       fs.readFile(apiWorkerIncidentWriteModelTestPath, "utf8"),
+      fs.readFile(apiWorkerRiskRemediationWriteModelPath, "utf8"),
+      fs.readFile(apiWorkerRiskRemediationWriteModelTestPath, "utf8"),
       fs.readFile(apiWorkerLaunchReadinessWriteModelPath, "utf8"),
       fs.readFile(apiWorkerLaunchReadinessWriteModelTestPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookWriteRoutesPath, "utf8"),
@@ -9459,6 +9565,7 @@ async function main() {
     apiWorkerLaunchWorkOrderWriteModelSource,
     apiWorkerCustomerComplianceWriteModelSource,
     apiWorkerIncidentWriteModelSource,
+    apiWorkerRiskRemediationWriteModelSource,
     apiWorkerLaunchReadinessWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
@@ -9803,6 +9910,11 @@ async function main() {
       apiWorkerIncidentWriteModelSource,
       apiWorkerIncidentWriteModelTestSource
     ),
+    checkApiWorkerRiskRemediationWriteModelBoundary(
+      apiWorkerSource,
+      apiWorkerRiskRemediationWriteModelSource,
+      apiWorkerRiskRemediationWriteModelTestSource
+    ),
     checkApiWorkerLaunchReadinessWriteModelBoundary(
       apiWorkerSource,
       apiWorkerLaunchReadinessWriteModelSource,
@@ -9841,6 +9953,7 @@ async function main() {
         apiWorkerLaunchWorkOrderWriteModelSource,
         apiWorkerCustomerComplianceWriteModelSource,
         apiWorkerIncidentWriteModelSource,
+        apiWorkerRiskRemediationWriteModelSource,
         apiWorkerLaunchReadinessWriteModelSource
       ].join("\n"),
       apiWorkerTestSource,

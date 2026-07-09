@@ -62,6 +62,7 @@ import { createLaunchWorkOrderWriteModel } from "./api-worker/launchWorkOrderWri
 import { createCustomerComplianceWriteModel } from "./api-worker/customerComplianceWriteModel";
 import { createLaunchReadinessWriteModel } from "./api-worker/launchReadinessWriteModel";
 import { createIncidentWriteModel } from "./api-worker/incidentWriteModel";
+import { createRiskRemediationWriteModel } from "./api-worker/riskRemediationWriteModel";
 import { generateResourceInputFromRequest } from "./api-worker/generateResourcePrimitives";
 import { registerWorkerCompliancePolicyWriteRoutes } from "./api-worker/compliancePolicyWriteRoutes";
 import { registerWorkerCurriculumStandardWriteRoutes } from "./api-worker/curriculumStandardWriteRoutes";
@@ -5208,13 +5209,6 @@ WHERE id = $1
   AND deleted_at IS NULL
 LIMIT 1
 `;
-const riskRemediationTenantProfileForUpdateSql = `
-SELECT external_key, name, billing_status, settings
-FROM enterprise_tenants
-WHERE id = $1
-  AND deleted_at IS NULL
-FOR UPDATE
-`;
 const riskRegisterOperationalReadModelSql = `
 SELECT external_key, record_type, status, title, severity, payload, payload_sha256,
   payload_integrity_version, updated_at
@@ -5223,17 +5217,6 @@ WHERE tenant_id = $1
   AND record_type = ANY($2::text[])
   AND deleted_at IS NULL
 ORDER BY record_type ASC, order_index ASC, updated_at DESC, external_key ASC
-`;
-const riskRemediationActiveAdminNotificationsForUpdateSql = `
-SELECT external_key, record_type, status, title, severity, payload, payload_sha256,
-  payload_integrity_version, updated_at
-FROM enterprise_operational_records records
-WHERE records.tenant_id = $1
-  AND records.record_type = 'admin_notification'
-  AND COALESCE(records.status, 'unread') <> 'resolved'
-  AND records.deleted_at IS NULL
-ORDER BY records.updated_at DESC, records.external_key ASC
-FOR UPDATE OF records
 `;
 const generatedResourcesReadModelSql = `
 SELECT resources.id::text AS id,
@@ -27704,144 +27687,6 @@ async function readRiskRegisterFromPostgres(input: {
   });
 }
 
-async function createRiskRemediationPlanInPostgres(input: {
-  audience: string;
-  config: ApiWorkerConfig;
-  connectionString: string;
-  createPostgresClient(connectionString: string): PostgresClientLike;
-  generatedAt: Date;
-  request: Request;
-  requestBody: WorkerCreateRiskRemediationPlanInput;
-  requestId: string;
-  tenantExternalKey: string;
-}): Promise<{
-  notifications: WorkerAdminNotification[];
-  plan: WorkerRiskRemediationPlan;
-  register: WorkerRiskRegister;
-}> {
-  const sessionProof = requiredWorkerSessionProof(input.request);
-  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  return withWorkerPostgresTransaction({
-    serviceName,
-    clientEndError: "risk_remediation_plan_write_model_client_end_failed",
-    connectionString: input.connectionString,
-    createPostgresClient: input.createPostgresClient,
-    rollbackError: "risk_remediation_plan_write_model_rollback_failed",
-    run: async (client) => {
-      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.generatedAt,
-      permission: "implementation.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const tenantProfileResult = await client.query(riskRemediationTenantProfileForUpdateSql, [
-      tenantUuid
-    ]);
-    const tenantProfileRow = tenantProfileResult.rows[0];
-
-    if (!tenantProfileRow) {
-      throw new WorkerAuthorizationError(404, "tenant_not_found");
-    }
-
-    const launchPolicyResult = await client.query(launchOperationsPolicyReadModelSql, [tenantUuid]);
-    const operationalResult = await client.query(riskRegisterOperationalReadModelSql, [
-      tenantUuid,
-      [...riskRegisterOperationalRecordTypes]
-    ]);
-    const aiSafetyResult = await client.query(aiSafetyEvaluationsReadModelSql, [tenantUuid]);
-    const activeNotificationResult = await client.query(
-      riskRemediationActiveAdminNotificationsForUpdateSql,
-      [tenantUuid]
-    );
-    const operationalRows = await riskRegisterVerifiedOperationalRows(
-      operationalResult.rows,
-      input.tenantExternalKey
-    );
-    const activeNotifications = await Promise.all(
-      activeNotificationResult.rows.map((row) =>
-        adminNotificationFromOperationalRow({
-          row: row as AdminNotificationOperationalRow,
-          tenantExternalKey: input.tenantExternalKey
-        })
-      )
-    );
-    const generatedAt = input.generatedAt.toISOString();
-    const register = await buildWorkerRiskRegister({
-      aiSafetyEvaluations: aiSafetyResult.rows.map((row) =>
-        aiSafetyEvaluationFromRow(aiSafetyEvaluationRowFromQueryRow(row), input.tenantExternalKey)
-      ),
-      generatedAt,
-      operationalRows,
-      policy: launchOperationsPolicyFromRow(launchPolicyResult.rows[0]),
-      tenantExternalKey: input.tenantExternalKey,
-      tenantProfile: riskRegisterTenantProfileFromRow(
-        tenantProfileRow,
-        input.tenantExternalKey
-      )
-    });
-    const selectedRisks = selectWorkerRiskRemediationItems(input.requestBody, register);
-    const notifications = await buildWorkerRiskRemediationNotifications({
-      activeNotifications,
-      now: generatedAt,
-      requestBody: input.requestBody,
-      selectedRisks,
-      tenantExternalKey: input.tenantExternalKey
-    });
-    const plan = buildWorkerRiskRemediationPlanForRequest({
-      activeNotifications,
-      authority,
-      generatedAt,
-      notifications,
-      requestBody: input.requestBody,
-      selectedRisks,
-      tenantExternalKey: input.tenantExternalKey
-    });
-
-    for (const notification of notifications) {
-      await upsertWorkerOperationalRecord({
-        client,
-        record: workerAdminNotificationRecordWrite({
-          notification,
-          occurredAt: generatedAt
-        }),
-        tenantUuid
-      });
-    }
-
-    await appendWorkerAuditLogEntry({
-      action: "risk.remediation_plan.created",
-      authority,
-      client,
-      createdAt: input.generatedAt,
-      entityId: input.tenantExternalKey,
-      entityType: "enterprise",
-      metadata: workerRiskRemediationAuditMetadata({
-        notificationsCreated: notifications.length,
-        plan,
-        shouldNotifyOwners: input.requestBody.notifyOwners !== false
-      }),
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    return {
-      notifications,
-      plan,
-      register
-    };
-    }
-  });
-}
-
 async function readProgressAnalyticsFromPostgres(input: {
   audience: string;
   config: ApiWorkerConfig;
@@ -29674,247 +29519,6 @@ async function buildWorkerRiskRegister(input: {
     total: sortedItems.length,
     warning: sortedItems.filter((item) => item.severity === "warning").length,
     watch: sortedItems.filter((item) => item.status === "watch").length
-  };
-}
-
-function workerRiskNotificationCategory(
-  category: WorkerRiskCategory
-): WorkerAdminNotificationCategory {
-  if (category === "launch") {
-    return "launch_readiness";
-  }
-
-  if (category === "billing" || category === "capacity") {
-    return "billing";
-  }
-
-  if (category === "customer_health") {
-    return "customer_success";
-  }
-
-  if (category === "security" || category === "incident_response" || category === "service_health") {
-    return category === "security" ? "security" : category;
-  }
-
-  return "policy";
-}
-
-function workerRiskNotificationEntityType(entityType?: string): string | undefined {
-  if (
-    entityType === "ai_safety_evaluation" ||
-    entityType === "policy_violation" ||
-    entityType === "launch_work_order" ||
-    entityType === "data_subject_request" ||
-    entityType === "tenant_health"
-  ) {
-    return entityType;
-  }
-
-  if (entityType === "plan_limit_event") {
-    return "plan_limit";
-  }
-
-  if (entityType === "launch_readiness_check") {
-    return "implementation_step";
-  }
-
-  if (
-    entityType === "sso_configuration" ||
-    entityType === "security_policy" ||
-    entityType === "tenant_account" ||
-    entityType === "launch_sla_monitor_digest"
-  ) {
-    return "enterprise";
-  }
-
-  return undefined;
-}
-
-function workerRiskNotificationKey(input: {
-  category: WorkerAdminNotificationCategory;
-  entityId?: string;
-  entityType?: string;
-  title: string;
-}): string {
-  return `${input.category}:${input.entityType ?? "none"}:${input.entityId ?? "none"}:${input.title}`;
-}
-
-function selectWorkerRiskRemediationItems(
-  input: WorkerCreateRiskRemediationPlanInput,
-  register: WorkerRiskRegister
-): WorkerRiskItem[] {
-  const requestedIds = new Set(input.riskIds ?? []);
-  const candidates = requestedIds.size
-    ? register.items.filter((risk) => requestedIds.has(risk.id))
-    : register.items.filter(
-        (risk) =>
-          risk.status === "open" ||
-          risk.severity === "critical" ||
-          (input.includeWatchItems && risk.status === "watch")
-      );
-
-  return candidates.slice(0, 12);
-}
-
-async function workerRiskNotificationId(input: {
-  entityId: string;
-  tenantExternalKey: string;
-  title: string;
-}): Promise<string> {
-  const hash = await sha256Hex([
-    input.tenantExternalKey,
-    input.entityId,
-    input.title
-  ].join(":"));
-
-  return `notification_risk_${hash.slice(0, 32)}`;
-}
-
-async function buildWorkerRiskRemediationNotifications(input: {
-  activeNotifications: WorkerAdminNotification[];
-  now: string;
-  requestBody: WorkerCreateRiskRemediationPlanInput;
-  selectedRisks: WorkerRiskItem[];
-  tenantExternalKey: string;
-}): Promise<WorkerAdminNotification[]> {
-  if (input.requestBody.notifyOwners === false) {
-    return [];
-  }
-
-  const activeNotificationKeys = new Set(
-    input.activeNotifications
-      .filter((notification) => notification.status !== "resolved")
-      .map((notification) =>
-        workerRiskNotificationKey({
-          category: notification.category,
-          entityId: notification.entityId,
-          entityType: notification.entityType,
-          title: notification.title
-        })
-      )
-  );
-  const notifications: WorkerAdminNotification[] = [];
-
-  for (const risk of input.selectedRisks) {
-    const category = workerRiskNotificationCategory(risk.category);
-    const entityType = workerRiskNotificationEntityType(risk.entityType);
-    const entityId = risk.entityId ?? risk.id;
-    const title = `Risk remediation: ${risk.title}`;
-    const notificationKey = workerRiskNotificationKey({
-      category,
-      entityId,
-      entityType,
-      title
-    });
-
-    if (activeNotificationKeys.has(notificationKey)) {
-      continue;
-    }
-
-    activeNotificationKeys.add(notificationKey);
-    notifications.push({
-      category,
-      createdAt: input.now,
-      entityId,
-      ...(entityType ? { entityType } : {}),
-      id: await workerRiskNotificationId({
-        entityId,
-        tenantExternalKey: input.tenantExternalKey,
-        title
-      }),
-      message: risk.recommendedAction,
-      severity: risk.severity,
-      status: "unread",
-      tenantId: input.tenantExternalKey,
-      title
-    });
-  }
-
-  return notifications;
-}
-
-function uniqueWorkerRiskStrings(items: string[]): string[] {
-  return Array.from(new Set(items.filter(Boolean)));
-}
-
-function buildWorkerRiskRemediationPlanForRequest(input: {
-  activeNotifications: WorkerAdminNotification[];
-  authority: WorkerSessionAuthority;
-  generatedAt: string;
-  notifications: WorkerAdminNotification[];
-  requestBody: WorkerCreateRiskRemediationPlanInput;
-  selectedRisks: WorkerRiskItem[];
-  tenantExternalKey: string;
-}): WorkerRiskRemediationPlan {
-  const notificationByKey = new Map(
-    [...input.notifications, ...input.activeNotifications].map((notification) => [
-      workerRiskNotificationKey({
-        category: notification.category,
-        entityId: notification.entityId,
-        entityType: notification.entityType,
-        title: notification.title
-      }),
-      notification
-    ])
-  );
-  const actions: WorkerRiskRemediationPlan["actions"] = input.selectedRisks.map((risk) => {
-    const category = workerRiskNotificationCategory(risk.category);
-    const entityType = workerRiskNotificationEntityType(risk.entityType);
-    const title = `Risk remediation: ${risk.title}`;
-    const notification = notificationByKey.get(
-      workerRiskNotificationKey({
-        category,
-        entityId: risk.entityId ?? risk.id,
-        entityType,
-        title
-      })
-    );
-
-    return {
-      category: risk.category,
-      ...(risk.entityId ? { entityId: risk.entityId } : {}),
-      ...(risk.entityType ? { entityType: risk.entityType } : {}),
-      ...(notification ? { notificationId: notification.id } : {}),
-      ...(risk.ownerRole ? { ownerRole: risk.ownerRole } : {}),
-      recommendedAction: risk.recommendedAction,
-      riskId: risk.id,
-      severity: risk.severity,
-      status: risk.status,
-      title: risk.title
-    };
-  });
-
-  return {
-    actions,
-    createdById: input.authority.userExternalKey,
-    createdByName: input.authority.userName,
-    critical: input.selectedRisks.filter((risk) => risk.severity === "critical").length,
-    generatedAt: input.generatedAt,
-    info: input.selectedRisks.filter((risk) => risk.severity === "info").length,
-    ...(input.requestBody.note ? { note: input.requestBody.note } : {}),
-    notificationsCreated: input.notifications.length,
-    recommendedSequence: uniqueWorkerRiskStrings([
-      "Assign accountable owners for all critical risk items.",
-      ...input.selectedRisks.map((risk) => risk.recommendedAction),
-      "Run the enterprise risk register again after remediation evidence is captured."
-    ]).slice(0, 8),
-    selectedRiskCount: input.selectedRisks.length,
-    tenantId: input.tenantExternalKey,
-    warning: input.selectedRisks.filter((risk) => risk.severity === "warning").length
-  };
-}
-
-function workerRiskRemediationAuditMetadata(input: {
-  notificationsCreated: number;
-  plan: WorkerRiskRemediationPlan;
-  shouldNotifyOwners: boolean;
-}): Record<string, string | number | boolean | null> {
-  return {
-    critical: input.plan.critical,
-    notificationsCreated: input.notificationsCreated,
-    notifyOwners: input.shouldNotifyOwners,
-    selectedRiskCount: input.plan.selectedRiskCount,
-    warning: input.plan.warning
   };
 }
 
@@ -33726,6 +33330,32 @@ const {
   workerLaunchWorkOrderRecordWrite,
   workerOrganizationUnitFromRow
 });
+
+const { createRiskRemediationPlanInPostgres } =
+  createRiskRemediationWriteModel<ApiWorkerConfig>({
+    adminNotificationFromOperationalRow,
+    aiSafetyEvaluationFromRow,
+    aiSafetyEvaluationRowFromQueryRow,
+    aiSafetyEvaluationsReadModelSql,
+    appendAuditLogEntry: appendWorkerAuditLogEntry,
+    authorizeWorkerSessionForRoute,
+    buildRiskRegister: buildWorkerRiskRegister,
+    createAuthorizationError(status, code) {
+      return new WorkerAuthorizationError(status, code);
+    },
+    launchOperationsPolicyFromRow,
+    launchOperationsPolicyReadModelSql,
+    requiredSessionProof: requiredWorkerSessionProof,
+    riskRegisterOperationalReadModelSql,
+    riskRegisterOperationalRecordTypes,
+    riskRegisterTenantProfileFromRow,
+    riskRegisterVerifiedOperationalRows,
+    serviceName,
+    sha256Hex,
+    tenantExternalKeyToUuid: workerLegacyIdToUuid,
+    upsertOperationalRecord: upsertWorkerOperationalRecord,
+    workerAdminNotificationRecordWrite
+  });
 
 const {
   activateTenantLaunchInPostgres,
