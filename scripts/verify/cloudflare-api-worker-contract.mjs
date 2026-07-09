@@ -14,8 +14,8 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Tightened at Slice S44c (2026-07-09): actual 31,173 lines.
-const apiWorkerMaxLines = 31200;
+// Tightened at Slice S44d (2026-07-09): actual 31,064 lines.
+const apiWorkerMaxLines = 31100;
 const enterpriseApiContractPath = path.join(
   rootDir,
   "src",
@@ -984,6 +984,18 @@ const apiWorkerQueryPrimitivesTestPath = path.join(
   "api-worker",
   "queryPrimitives.test.ts"
 );
+const apiWorkerAppRateLimitPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "appRateLimit.ts"
+);
+const apiWorkerAppRateLimitTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "appRateLimit.test.ts"
+);
 const apiWorkerResponsePrimitivesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1526,6 +1538,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "runtimeGuards.test.ts"),
   path.join("cloudflare", "api-worker", "workerErrors.test.ts"),
   path.join("cloudflare", "api-worker", "queryPrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "appRateLimit.test.ts"),
   path.join("cloudflare", "api-worker", "responsePrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "cryptoPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "secretPrimitives.test.ts"),
@@ -6770,6 +6783,96 @@ function checkApiWorkerQueryPrimitivesBoundary(
   });
 }
 
+function checkApiWorkerAppRateLimitBoundary(
+  apiWorkerSource,
+  appRateLimitSource,
+  appRateLimitTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/appRateLimit",
+    "enforceAppRateLimit: enforceWorkerAppRateLimit",
+    "return enforceWorkerAppRateLimit({"
+  ];
+  const forbiddenWorkerFragments = [
+    "const workerRateLimitRequestIdPattern =",
+    "const workerRateLimitIdentityRefPattern =",
+    "const workerAppRateLimitCounterSql =",
+    "function safeWorkerRateLimitRef(",
+    "function safeWorkerRateLimitRequestId(",
+    "async function enforceWorkerAppRateLimit("
+  ];
+  const requiredAppRateLimitFragments = [
+    "./cryptoPrimitives",
+    "./workerErrors",
+    "type WorkerAppRateLimitClient =",
+    "export const workerAppRateLimitCounterSql =",
+    "INSERT INTO enterprise_rate_limit_counters",
+    "ON CONFLICT (scope_key_hash, window_start_at)",
+    "RETURNING request_count AS \"requestCount\"",
+    "const workerRateLimitRequestIdPattern =",
+    "const workerRateLimitIdentityRefPattern =",
+    "function safeWorkerRateLimitRef(",
+    "function safeWorkerRateLimitRequestId(",
+    "export async function enforceWorkerAppRateLimit(",
+    "workerAppRateLimitStore === \"disabled\"",
+    "sha256:${await sha256Hex(scopeKeyPreview)}",
+    "Number.isFinite(requestCount)",
+    "new WorkerAuthorizationError(503, \"worker_rate_limit_unavailable\")",
+    "new WorkerAuthorizationError(429, \"worker_rate_limit_exceeded\")"
+  ];
+  const forbiddenAppRateLimitFragments = [
+    ".connect(",
+    ".end(",
+    'client.query("BEGIN")',
+    'client.query("COMMIT")',
+    'client.query("ROLLBACK")'
+  ];
+  const requiredAppRateLimitTestFragments = [
+    "Worker app rate limit",
+    "does not touch PostgreSQL when the configured store is disabled",
+    "increments a deterministic tenant/actor/window scope",
+    "redacts malformed identity references and request ids before persistence",
+    "returns the bounded 429 response error after the limit is exceeded",
+    "fails closed when PostgreSQL does not return a finite request count"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingAppRateLimitFragments = requiredAppRateLimitFragments.filter(
+    (fragment) => !appRateLimitSource.includes(fragment)
+  );
+  const unsafeAppRateLimitFragments = forbiddenAppRateLimitFragments.filter((fragment) =>
+    appRateLimitSource.includes(fragment)
+  );
+  const missingAppRateLimitTestFragments = requiredAppRateLimitTestFragments.filter(
+    (fragment) => !appRateLimitTestSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingAppRateLimitFragments.length ||
+    unsafeAppRateLimitFragments.length ||
+    missingAppRateLimitTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-app-rate-limit-boundary", {
+      missingAppRateLimitFragments,
+      missingAppRateLimitTestFragments,
+      missingWorkerFragments,
+      unsafeAppRateLimitFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-app-rate-limit-boundary", {
+    module: path.relative(rootDir, apiWorkerAppRateLimitPath),
+    tests: path.relative(rootDir, apiWorkerAppRateLimitTestPath)
+  });
+}
+
 function checkApiWorkerResponsePrimitivesBoundary(
   apiWorkerSource,
   responsePrimitivesSource,
@@ -11209,6 +11312,8 @@ async function main() {
     apiWorkerWorkerErrorsTestSource,
     apiWorkerQueryPrimitivesSource,
     apiWorkerQueryPrimitivesTestSource,
+    apiWorkerAppRateLimitSource,
+    apiWorkerAppRateLimitTestSource,
     apiWorkerResponsePrimitivesSource,
     apiWorkerResponsePrimitivesTestSource,
     apiWorkerCryptoPrimitivesSource,
@@ -11443,6 +11548,8 @@ async function main() {
       fs.readFile(apiWorkerWorkerErrorsTestPath, "utf8"),
       fs.readFile(apiWorkerQueryPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerQueryPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerAppRateLimitPath, "utf8"),
+      fs.readFile(apiWorkerAppRateLimitTestPath, "utf8"),
       fs.readFile(apiWorkerResponsePrimitivesPath, "utf8"),
       fs.readFile(apiWorkerResponsePrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerCryptoPrimitivesPath, "utf8"),
@@ -11675,7 +11782,8 @@ async function main() {
     apiWorkerOutboxEnqueueSource,
     apiWorkerRuntimeGuardsSource,
     apiWorkerWorkerErrorsSource,
-    apiWorkerQueryPrimitivesSource
+    apiWorkerQueryPrimitivesSource,
+    apiWorkerAppRateLimitSource
   ].join("\n");
   const checks = [
     checkProductionHostnameGuard(),
@@ -11720,6 +11828,11 @@ async function main() {
       apiWorkerSource,
       apiWorkerQueryPrimitivesSource,
       apiWorkerQueryPrimitivesTestSource
+    ),
+    checkApiWorkerAppRateLimitBoundary(
+      apiWorkerSource,
+      apiWorkerAppRateLimitSource,
+      apiWorkerAppRateLimitTestSource
     ),
     checkApiWorkerResponsePrimitivesBoundary(
       apiWorkerSource,
