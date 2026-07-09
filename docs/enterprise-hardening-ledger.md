@@ -32,6 +32,14 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `c8bbc9a` recorded Slice S44o continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `e6cd363` data-subject-request primitive extraction, canonical read-only
+  status ownership, 29,600 ratchet posture, local verification evidence, and
+  no-remote-state boundary survive context compaction and satisfy the
+  continuity-ledger gate.
+
 - 2026-07-10: Commit `e6cd363` completed Slice S44o by extracting
   data-subject-request status parsing, `DataSubjectRequestStatus`,
   `WorkerDataSubjectRequestStatusInput`, and the read-only status vocabulary
