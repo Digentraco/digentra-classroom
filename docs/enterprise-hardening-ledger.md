@@ -32,6 +32,14 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `8bfbdfa` recorded Slice S44m continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `a69e319` implementation-checklist primitive extraction, canonical read-only
+  status ownership, roster/launch type boundaries, tightened 29,700 ratchet,
+  local verification evidence, and no-remote-state boundary survive context
+  compaction and satisfy the continuity-ledger gate.
+
 - 2026-07-10: Commit `a69e319` completed Slice S44m by extracting
   implementation-checklist status parsing, `WorkerImplementationStepStatus`,
   `WorkerImplementationChecklistStatusInput`, and the read-only status
