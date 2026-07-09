@@ -32,6 +32,13 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `f6013e5` recorded Slice S44c continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `1ddb70e` query-parser extraction, tightened 31,200 ratchet, local
+  verification evidence, and no-remote-state boundary survive context
+  compaction and satisfy the continuity-ledger gate.
+
 - 2026-07-09: Commit `1ddb70e` completed Slice S44c, extracting the Worker's
   bounded GET query parsing into `cloudflare/api-worker/queryPrimitives.ts`
   (157 lines). The module owns bounded text/integer parameters, AI operations
