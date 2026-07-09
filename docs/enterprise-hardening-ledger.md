@@ -32,6 +32,32 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `5f628a3` completed Slice S44q by extracting
+  workspace-mode types, the read-only vocabulary, required/optional value
+  normalizers, and the request parser into
+  `cloudflare/api-worker/workspaceModePrimitives.ts`. The shell retains the
+  established runtime dependency injection into `tenantSettingsWriteModel.ts`;
+  that model preserves its public types through type-only re-exports. Snapshot
+  types remain under the separate frontend enterprise contract.
+
+  `workspaceModePrimitives.test.ts` captured RED on the missing module and added
+  11 direct tests for all four modes, normalization, invalid values, optional
+  nullish semantics, exact-key request bodies, JSON content type, and
+  exact/oversized 1,024-character bodies. The new ownership gate covers the
+  shell, primitive, test, DI adapters, and tenant-settings model.
+
+  Local verification passed: focused primitive/route/write-model tests 26/26,
+  `npm run typecheck`, `npm run verify:cloudflare-api-worker` 92/92 with 197
+  behavior files / 3,105 tests, full `npm test` 628 files / 5,771 tests, lint
+  with 0 errors (23 pre-existing warnings), `npm audit --audit-level=moderate`
+  with 0 vulnerabilities, 681 shell functions / 308 top-level aliases / 0 dead
+  aliases / 0 classes, and staged diff checks. The entrypoint reached 29,446
+  lines and the ratchet tightened from 29,600 to 29,500. No SQL, tenant/RLS,
+  transaction, authorization order, route registration, response behavior,
+  Cloudflare state, credentials, production deployment, or managed PostgreSQL
+  smoke changed. Independent exhaustive security review and live production
+  evidence remain pending.
+
 - 2026-07-10: Commit `3400052` recorded Slice S44p continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the
