@@ -32,6 +32,13 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `5134c3c` recorded Slice S39 and Wave 8 continuity
+  evidence in `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `e736625` report read-model extraction, S39 verifier evidence, shared-SQL
+  dependency boundary, Wave 8 ratchet close, and no-remote-state boundary
+  survive context compaction and satisfy the continuity-ledger gate.
+
 - 2026-07-09: Commit `e736625` completed Slice S39 and closed Wave 8
   (`docs/enterprise-worker-monolith-split-plan.md`), moving generated-resource
   history and tenant usage reporting into
