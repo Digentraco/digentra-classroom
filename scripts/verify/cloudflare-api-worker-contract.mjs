@@ -14,8 +14,8 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Tightened at Slice S44e (2026-07-09): actual 30,126 lines.
-const apiWorkerMaxLines = 30200;
+// Tightened at Slice S44f (2026-07-09): actual 30,056 lines.
+const apiWorkerMaxLines = 30100;
 const enterpriseApiContractPath = path.join(
   rootDir,
   "src",
@@ -155,6 +155,18 @@ const apiWorkerAiMediaLifecycleWriteModelPath = path.join(
   "cloudflare",
   "api-worker",
   "aiMediaLifecycleWriteModel.ts"
+);
+const apiWorkerAiMediaLifecyclePrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiMediaLifecyclePrimitives.ts"
+);
+const apiWorkerAiMediaLifecyclePrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiMediaLifecyclePrimitives.test.ts"
 );
 const apiWorkerAiProviderConfigWriteModelPath = path.join(
   rootDir,
@@ -1552,6 +1564,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "queryPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "appRateLimit.test.ts"),
   path.join("cloudflare", "api-worker", "workerConfig.test.ts"),
+  path.join("cloudflare", "api-worker", "aiMediaLifecyclePrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "responsePrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "cryptoPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "secretPrimitives.test.ts"),
@@ -4225,6 +4238,7 @@ function checkApiWorkerAiMediaLifecycleWriteModelBoundary(
     "mutateAiMediaAssetLifecycleInPostgres"
   ];
   const requiredModuleFragments = [
+    "./aiMediaLifecyclePrimitives",
     "export function createAiMediaLifecycleWriteModel",
     "aiMediaAssetQuarantineMutationSql",
     "aiMediaAssetDeleteMutationSql",
@@ -4265,6 +4279,91 @@ function checkApiWorkerAiMediaLifecycleWriteModelBoundary(
 
   return passed("cloudflare-api-worker-ai-media-lifecycle-write-model-boundary", {
     boundary: path.relative(rootDir, apiWorkerAiMediaLifecycleWriteModelPath)
+  });
+}
+
+function checkApiWorkerAiMediaLifecyclePrimitivesBoundary(
+  apiWorkerSource,
+  aiMediaLifecycleWriteModelSource,
+  aiMediaLifecyclePrimitivesSource,
+  aiMediaLifecyclePrimitivesTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/aiMediaLifecyclePrimitives",
+    "lifecycleFromRequest: aiMediaAssetLifecycleInputFromRequest"
+  ];
+  const forbiddenWorkerFragments = [
+    "type EnterpriseMediaAssetLifecycleInput =",
+    "async function aiMediaAssetLifecycleInputFromRequest("
+  ];
+  const requiredWriteModelFragments = [
+    "import type { EnterpriseMediaAssetLifecycleInput } from \"./aiMediaLifecyclePrimitives\"",
+    "lifecycle: EnterpriseMediaAssetLifecycleInput"
+  ];
+  const forbiddenWriteModelFragments = [
+    "export type EnterpriseMediaAssetLifecycleInput ="
+  ];
+  const requiredPrimitivesFragments = [
+    "./requestPrimitives",
+    "./workerErrors",
+    "export type EnterpriseMediaAssetLifecycleInput =",
+    "export async function aiMediaAssetLifecycleInputFromRequest(",
+    "Number(contentLength) > 4096",
+    "contentType.includes(\"application/json\")",
+    "rawBody.length > 4096",
+    "JSON.parse(rawBody)",
+    "keys.some((key) => key !== \"reason\")",
+    "reason.length > 500",
+    "new WorkerAuthorizationError(400, \"invalid_request_body\")"
+  ];
+  const requiredTestFragments = [
+    "Worker AI media lifecycle primitives",
+    "accepts absent or blank bodies as an empty lifecycle input",
+    "normalizes a bounded lifecycle reason",
+    "rejects oversized or non-JSON request envelopes",
+    "rejects malformed JSON, non-object payloads, and unknown keys",
+    "rejects non-string, blank, and oversized reasons"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingWriteModelFragments = requiredWriteModelFragments.filter(
+    (fragment) => !aiMediaLifecycleWriteModelSource.includes(fragment)
+  );
+  const unsafeWriteModelFragments = forbiddenWriteModelFragments.filter((fragment) =>
+    aiMediaLifecycleWriteModelSource.includes(fragment)
+  );
+  const missingPrimitivesFragments = requiredPrimitivesFragments.filter(
+    (fragment) => !aiMediaLifecyclePrimitivesSource.includes(fragment)
+  );
+  const missingTestFragments = requiredTestFragments.filter(
+    (fragment) => !aiMediaLifecyclePrimitivesTestSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingWriteModelFragments.length ||
+    unsafeWriteModelFragments.length ||
+    missingPrimitivesFragments.length ||
+    missingTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-ai-media-lifecycle-primitives-boundary", {
+      missingPrimitivesFragments,
+      missingTestFragments,
+      missingWorkerFragments,
+      missingWriteModelFragments,
+      unsafeWorkerFragments,
+      unsafeWriteModelFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-ai-media-lifecycle-primitives-boundary", {
+    module: path.relative(rootDir, apiWorkerAiMediaLifecyclePrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerAiMediaLifecyclePrimitivesTestPath)
   });
 }
 
@@ -11288,6 +11387,8 @@ async function main() {
     apiWorkerFalWebhookWriteModelSource,
     apiWorkerGenerateResourceWriteModelSource,
     apiWorkerAiMediaLifecycleWriteModelSource,
+    apiWorkerAiMediaLifecyclePrimitivesSource,
+    apiWorkerAiMediaLifecyclePrimitivesTestSource,
     apiWorkerAiProviderConfigWriteModelSource,
     apiWorkerAiSafetyHardeningWriteModelSource,
     apiWorkerSsoSessionWriteModelSource,
@@ -11526,6 +11627,8 @@ async function main() {
       fs.readFile(apiWorkerFalWebhookWriteModelPath, "utf8"),
       fs.readFile(apiWorkerGenerateResourceWriteModelPath, "utf8"),
       fs.readFile(apiWorkerAiMediaLifecycleWriteModelPath, "utf8"),
+      fs.readFile(apiWorkerAiMediaLifecyclePrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerAiMediaLifecyclePrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAiProviderConfigWriteModelPath, "utf8"),
       fs.readFile(apiWorkerAiSafetyHardeningWriteModelPath, "utf8"),
       fs.readFile(apiWorkerSsoSessionWriteModelPath, "utf8"),
@@ -11766,6 +11869,7 @@ async function main() {
     apiWorkerFalWebhookWriteModelSource,
     apiWorkerGenerateResourceWriteModelSource,
     apiWorkerAiMediaLifecycleWriteModelSource,
+    apiWorkerAiMediaLifecyclePrimitivesSource,
     apiWorkerAiProviderConfigWriteModelSource,
     apiWorkerAiSafetyHardeningWriteModelSource,
     apiWorkerSsoSessionWriteModelSource,
@@ -12086,6 +12190,12 @@ async function main() {
     checkApiWorkerAiMediaLifecycleWriteModelBoundary(
       apiWorkerSource,
       apiWorkerAiMediaLifecycleWriteModelSource
+    ),
+    checkApiWorkerAiMediaLifecyclePrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerAiMediaLifecycleWriteModelSource,
+      apiWorkerAiMediaLifecyclePrimitivesSource,
+      apiWorkerAiMediaLifecyclePrimitivesTestSource
     ),
     checkApiWorkerAiProviderConfigWriteModelBoundary(
       apiWorkerSource,

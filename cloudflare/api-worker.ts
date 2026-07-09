@@ -249,6 +249,7 @@ import {
   boundedIntegerQueryParam
 } from "./api-worker/queryPrimitives";
 import { enforceWorkerAppRateLimit } from "./api-worker/appRateLimit";
+import { aiMediaAssetLifecycleInputFromRequest } from "./api-worker/aiMediaLifecyclePrimitives";
 import {
   WorkerAuthorizationError,
   WorkerIdempotencyAuthorizationError
@@ -1533,10 +1534,6 @@ type WorkerAiJobGovernanceDecision = {
   credentialId: string;
   estimatedCostCents: number;
   modelConfigId: string;
-};
-
-type EnterpriseMediaAssetLifecycleInput = {
-  reason?: string;
 };
 
 type WorkerOrganizationPlanUsage = {
@@ -4856,73 +4853,6 @@ const defaultApiWorkerDependencies: ApiWorkerDependencies = {
     });
   }
 };
-
-
-async function aiMediaAssetLifecycleInputFromRequest(
-  request: Request
-): Promise<EnterpriseMediaAssetLifecycleInput> {
-  const contentLength = request.headers.get("Content-Length");
-
-  if (contentLength && Number(contentLength) > 4096) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (!request.body) {
-    return {};
-  }
-
-  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
-
-  if (contentType && !contentType.includes("application/json")) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const rawBody = await request.text();
-
-  if (!rawBody.trim()) {
-    return {};
-  }
-
-  if (rawBody.length > 4096) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  let parsed: unknown;
-
-  try {
-    parsed = JSON.parse(rawBody) as unknown;
-  } catch {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (!isRecord(parsed)) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const keys = Object.keys(parsed);
-
-  if (keys.some((key) => key !== "reason")) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (parsed.reason === undefined || parsed.reason === null) {
-    return {};
-  }
-
-  if (typeof parsed.reason !== "string") {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const reason = parsed.reason.trim();
-
-  if (!reason || reason.length > 500) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  return {
-    reason
-  };
-}
 
 async function sessionPolicyExceptionApprovalInputFromRequest(
   request: Request

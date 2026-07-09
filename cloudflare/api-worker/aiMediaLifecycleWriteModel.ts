@@ -7,19 +7,9 @@ import {
   type WorkerMediaAsset as EnterpriseMediaAsset,
   type WorkerMediaAssetRow as MediaAssetRow
 } from "./mediaAssetPrimitives";
+import type { EnterpriseMediaAssetLifecycleInput } from "./aiMediaLifecyclePrimitives";
 
 export type EnterpriseMediaAssetLifecycleAction = "delete" | "quarantine";
-
-/**
- * `EnterpriseMediaAssetLifecycleInput` is shared with the route-level
- * request parser and stays in the entrypoint; this module defines its own
- * structurally-compatible local type instead of importing the monolith's,
- * per the plan's "shared types stay, new module gets a compatible local
- * copy" rule (established in Slice S2).
- */
-export type EnterpriseMediaAssetLifecycleInput = {
-  reason?: string;
-};
 
 const aiMediaAssetQuarantineMutationSql = `
 WITH updated AS (
