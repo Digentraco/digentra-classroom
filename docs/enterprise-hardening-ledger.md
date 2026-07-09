@@ -32,6 +32,55 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `57a09c0` completed Slice S30
+  (`docs/enterprise-worker-monolith-split-plan.md` Wave 7), moving the risk
+  remediation mutation boundary -- `createRiskRemediationPlanInPostgres` --
+  into `cloudflare/api-worker/riskRemediationWriteModel.ts` (669 lines).
+
+  The Worker shell now wires risk remediation through explicit dependency
+  injection: session proof extraction, tenant external-key resolution,
+  `implementation.manage` authorization, risk-register construction, tenant
+  profile and launch policy row projection, active admin notification parsing,
+  notification record writes, SHA-256 notification id derivation, operational
+  record writes, and audit logging are all visible at the factory boundary.
+  Shared risk-register read-model helpers remain in the Worker shell because
+  the risk register route and read-model workflows still consume them.
+
+  `riskRemediationWriteModel.test.ts` adds 5 focused tests proving tenant RLS
+  is set with `set_config('app.tenant_id', ...)` as the first in-transaction
+  statement, `implementation.manage` is required, new owner notifications are
+  written and audited, `notifyOwners: false` produces no notification side
+  effects while still auditing the plan, active notifications are deduped and
+  linked into the plan, explicit `riskIds` selection happens before writes, and
+  missing tenant profiles roll back before operational records or audit entries.
+  The Cloudflare contract verifier now includes
+  `cloudflare-api-worker-risk-remediation-write-model-boundary`, registers the
+  new behavior test, and scans the module in the combined source/rate-limit
+  boundaries so this final write command cannot drift back into
+  `cloudflare/api-worker.ts`.
+
+  Verification passed locally: focused S30 route+model tests 12/12,
+  `npm run typecheck -- --pretty false`,
+  `npm run verify:cloudflare-api-worker` 62/62 with 169 behavior files /
+  2,931 tests, full `npm test` 600 files / 5,597 tests,
+  `npm run verify:enterprise-security-baseline`,
+  `npm run verify:enterprise-continuity-ledger`, and `git diff --check`.
+  Evidence digests: `work/cloudflare-api-worker-contract-report.json`
+  sha256 `dd39e5ee81aa3798aa7948fc177413271f4e5a3be528e501b7b0cb8e291ab857`,
+  `work/enterprise-security-baseline-contract-report.json` sha256
+  `17e09858c6e98e721f4890f2427bfebbc7c9e012a251213bf5484c86e680e41a`,
+  and `work/enterprise-continuity-ledger-report.json` sha256
+  `ae569d6eb3f093b610fd59b99a3f33121eadb554df0b0ed90b89cac1c6d8292b`.
+  The Worker line-budget report now counts `cloudflare/api-worker.ts` at
+  36,020 lines with 13,380 lines of headroom under the 49,400 ratchet; inline
+  `*InPostgres` commands dropped from 1 to 0 and Wave 7 is closed.
+
+  No Cloudflare publish, protected GitHub environment mutation, Clerk/KMS
+  credential mutation, managed PostgreSQL smoke, live IdP/provider call, or
+  other remote production state mutation was performed. This remains local
+  regression and static-boundary evidence until the protected production gates
+  are run with live reviewer-approved evidence.
+
 - 2026-07-09: Commit `2bdf764` recorded Slice S29 continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the
