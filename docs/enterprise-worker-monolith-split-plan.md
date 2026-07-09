@@ -83,7 +83,7 @@ Out of scope (do not touch during this plan):
 The route layer is done. This plan is exclusively about the **command/query
 layer and the shell**.
 
-### 3a. Current status (2026-07-09, commit `9e4d3f9f` — mid Wave 5)
+### 3a. Current status (2026-07-09, commit `bec0702b` -- closes Wave 6)
 
 Per section 2 rule 1, the verifier report is the source of truth; this table
 is a convenience snapshot refreshed at each wave close, not a replacement for
@@ -94,23 +94,23 @@ section 2 rule 2 regardless of this table.
 
 | Metric | Value | Source |
 | --- | --- | --- |
-| `cloudflare/api-worker.ts` lines | 43,675 | `wc -l` |
-| Total functions in entrypoint | 935 | `rg -c '^(async )?function '` |
-| Write commands `*InPostgres` still inline | 33 | `rg -c '^async function \w+InPostgres\('` |
+| `cloudflare/api-worker.ts` lines | 42,308 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
+| Total functions in entrypoint | 896 | `rg -c '^(async )?function '` |
+| Write commands `*InPostgres` still inline | 27 | `rg -c '^async function \w+InPostgres\('` |
 | Read models `read*FromPostgres` still inline | 40 | `rg -c` (Wave 8 not started) |
-| SQL constants `*Sql` still inline | 167 | `rg -c '^const \w+Sql = '` |
+| SQL constants `*Sql` still inline | 153 | `rg -c '^const \w+Sql = '` |
 | Route register calls (already modular) | 113 | `rg -c 'registerWorker\w+\(app'` |
-| Files under `cloudflare/api-worker/` | 324 | `ls` |
-| Worker behavior tests (contract-scoped) | 162 files / 2,877 tests, all green | `work/cloudflare-api-worker-contract-report.json` |
-| Full repo test suite | 593 files / 5,543 tests, all green | `npm run test:unit` |
+| Files under `cloudflare/api-worker/` | 326 | `ls` |
+| Worker behavior tests (contract-scoped) | 163 files / 2,889 tests, all green | `work/cloudflare-api-worker-contract-report.json` |
+| Full repo test suite | 594 files / 5,555 tests, all green | `npm test` |
 | Route migration status | 138 canonical, 138 moved, 0 missing writes | contract report (unchanged — route layer was already done) |
-| `verify:cloudflare-api-worker` checks | 55/55 passing | contract report |
-| Waves closed | 1–4 (Slices S1–S21); Wave 5 in progress (S22, S23 done) | this plan + hardening ledger |
+| `verify:cloudflare-api-worker` checks | 56/56 passing | contract report |
+| Waves closed | 1–6 (Slices S1–S24); Wave 7 next | this plan + hardening ledger |
 
-Since baseline: entrypoint down 20,379 lines (-31.8%), 406 functions removed,
-64 `*InPostgres` commands extracted, 122 SQL constants moved with their
-owners, 28 new write-model modules created (`clerkWebhookWriteModel.ts`
-through `idpDirectoryWriteModel.ts`).
+Since baseline: entrypoint down 21,746 lines (-33.9%), 445 functions removed,
+70 `*InPostgres` commands extracted, 136 SQL constants moved with their
+owners, 29 new write-model modules created (`clerkWebhookWriteModel.ts`
+through `dataGovernanceWriteModel.ts`).
 
 ## 4. Target architecture
 
