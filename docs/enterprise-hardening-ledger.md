@@ -32,6 +32,34 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `bbebbe2` completed Slice S44g by extracting the two
+  session-policy exception approval/status request parsers into
+  `cloudflare/api-worker/sessionPolicyExceptionPrimitives.ts` (142 lines).
+  The new boundary owns both input types and the approval-status union;
+  `sessionPolicyExceptionWriteModel.ts` uses type-only import/re-export
+  ownership. SQL, tenant/RLS, transaction, authorization, route registration,
+  and response behavior did not move.
+
+  `sessionPolicyExceptionPrimitives.test.ts` captured RED on the missing
+  module, then added 5 focused tests for empty approval input, normalized
+  reviewer notes, required approved/rejected status, pending/missing/unknown
+  fields, JSON/object shape, malformed input, and the 4,096-byte/500-character
+  bounds. The new
+  `cloudflare-api-worker-session-policy-exception-primitives-boundary`
+  registers the test, enforces route and write-model imports, and prevents the
+  parser functions and their shell types from returning inline.
+
+  Local verification passed: focused primitives/write-model/routes tests
+  48/48, `npx tsc --noEmit --pretty false`, `npm run
+  verify:cloudflare-api-worker` 82/82 with 188 behavior files / 3,041 tests,
+  full `npm test` 619 files / 5,707 tests, `npm audit --audit-level=high` with 0
+  vulnerabilities, zero dead shell aliases, and diff/security-pattern checks.
+  The entrypoint reached 29,925 lines and the ratchet tightened from 30,100 to
+  30,000. No Cloudflare publish, protected environment change, credential
+  mutation, or managed PostgreSQL smoke was performed. S44 parser extraction
+  continues; independent exhaustive security review and live production
+  evidence remain pending.
+
 - 2026-07-09: Commit `182c850` recorded Slice S44f continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the
