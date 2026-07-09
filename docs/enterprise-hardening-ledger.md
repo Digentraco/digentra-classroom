@@ -32,6 +32,13 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `5f0b338` recorded Slice S28 continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `7c8bd55` customer compliance write-model extraction, local verification
+  evidence, line-budget movement, and no-remote-state boundary survive context
+  compaction and `verify:enterprise-continuity-ledger`.
+
 - 2026-07-09: Commit `7c8bd55` completed Slice S28
   (`docs/enterprise-worker-monolith-split-plan.md` Wave 7), moving the
   tenant/customer/compliance mutation boundary -- `reviewTenantHealthInPostgres`,
