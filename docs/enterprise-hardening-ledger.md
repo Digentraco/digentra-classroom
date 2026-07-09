@@ -32,6 +32,32 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `f6a64c1` completed Slice S44h by extracting the closed
+  demo-session body parser, input type, and device-name safety pattern into
+  `cloudflare/api-worker/demoSessionPrimitives.ts` (70 lines). The route still
+  checks its feature/cache preconditions before parsing and still returns 403
+  `demo_session_creation_disabled`; session minting was not enabled. SQL,
+  tenant/RLS, authorization, route registration, and response behavior did not
+  move.
+
+  `demoSessionPrimitives.test.ts` captured RED on the missing module, then
+  added 5 focused tests for normalized valid input, required/unknown fields,
+  object shape, path-safe user IDs, bounded control-character-free device
+  names, JSON content type, malformed JSON, and the 2,048-byte envelope. The
+  new `cloudflare-api-worker-demo-session-primitives-boundary` registers the
+  test and prevents the parser/type/regex from returning inline.
+
+  Local verification passed: focused primitives/routes tests 11/11, `npx tsc
+  --noEmit --pretty false`, `npm run verify:cloudflare-api-worker` 83/83 with
+  189 behavior files / 3,046 tests, full `npm test` 620 files / 5,712 tests,
+  `npm audit --audit-level=high` with 0 vulnerabilities, zero dead shell
+  aliases, and diff/security-pattern checks. The entrypoint reached 29,862
+  lines and the ratchet tightened from 30,000 to 29,900. No Cloudflare
+  publish, protected environment change, credential mutation, or managed
+  PostgreSQL smoke was performed. S44 parser extraction continues;
+  independent exhaustive security review and live production evidence remain
+  pending.
+
 - 2026-07-09: Commit `9cc653d` recorded Slice S44g continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the

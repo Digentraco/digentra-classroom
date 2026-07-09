@@ -86,7 +86,7 @@ Out of scope (do not touch during this plan):
 The route layer is done. This plan is exclusively about the **command/query
 layer and the shell**.
 
-### 3a. Current status (2026-07-09, commit `bbebbe26` -- Slice S44g landed, Wave 10 continuing)
+### 3a. Current status (2026-07-10, commit `f6a64c1e` -- Slice S44h landed, Wave 10 continuing)
 
 Per section 2 rule 1, the verifier report is the source of truth; this table
 is a convenience snapshot refreshed at each wave close, not a replacement for
@@ -97,22 +97,22 @@ section 2 rule 2 regardless of this table.
 
 | Metric | Value | Source |
 | --- | --- | --- |
-| `cloudflare/api-worker.ts` lines | 29,925 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
-| Total functions in entrypoint | 692 | `rg -c '^(async )?function '` |
-| Top-level type aliases | 321 total / 0 zero-consumer | TypeScript AST + identifier reference-count audit |
+| `cloudflare/api-worker.ts` lines | 29,862 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
+| Total functions in entrypoint | 691 | `rg -c '^(async )?function '` |
+| Top-level type aliases | 320 total / 0 zero-consumer | TypeScript AST + identifier reference-count audit |
 | Top-level classes | 0 | TypeScript AST declaration audit after S44b |
 | Write commands `*InPostgres` still inline | 0 | `rg -c '^async function \w+InPostgres\('` |
 | Read models `read*FromPostgres` still inline | 0 | `rg -c '^async function read\w+FromPostgres\('` |
 | SQL constants `*Sql` still inline | 86 | `rg -c '^const \w+Sql = '` |
 | Route register calls (already modular) | 113 | `rg -c 'registerWorker\w+\(app'` |
-| Files under `cloudflare/api-worker/` | 376 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
-| Worker behavior tests (contract-scoped) | 188 files / 3,041 tests, all green | `work/cloudflare-api-worker-contract-report.json` |
-| Full repo test suite | 619 files / 5,707 tests, all green | `npm test` |
+| Files under `cloudflare/api-worker/` | 378 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
+| Worker behavior tests (contract-scoped) | 189 files / 3,046 tests, all green | `work/cloudflare-api-worker-contract-report.json` |
+| Full repo test suite | 620 files / 5,712 tests, all green | `npm test` |
 | Route migration status | 138 canonical, 138 moved, 0 missing writes | contract report (unchanged — route layer was already done) |
-| `verify:cloudflare-api-worker` checks | 82/82 passing | contract report |
-| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44g landed) | this plan + hardening ledger |
+| `verify:cloudflare-api-worker` checks | 83/83 passing | contract report |
+| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44h landed) | this plan + hardening ledger |
 
-Since baseline: entrypoint down 34,129 lines (-53.3%), 649 functions removed,
+Since baseline: entrypoint down 34,192 lines (-53.4%), 650 functions removed,
 97 `*InPostgres` commands and all 40 `read*FromPostgres` models extracted, 195 SQL
 constants moved with their owners before S40, then 3 session/RBAC SQL constants
 moved with the authority boundary and 4 API idempotency SQL constants moved in
@@ -146,6 +146,7 @@ cloudflare/api-worker/
   workerConfig.ts                   ← LANDED S44e (`b15333e2`): bindings + typed config loader
   aiMediaLifecyclePrimitives.ts     ← LANDED S44f (`c3105c4f`): lifecycle body parser/type
   sessionPolicyExceptionPrimitives.ts ← LANDED S44g (`bbebbe26`): approval/status body parsers
+  demoSessionPrimitives.ts          ← LANDED S44h (`f6a64c1e`): closed demo-session body parser
 ```
 
 Write-model module contract (mirrors `districtLaunchUnitActionWriteModel.ts`):
@@ -501,6 +502,11 @@ and request input types now have one parser-boundary owner, while the write
 model imports and re-exports that status type without runtime coupling. Route
 registration, authority/RLS order, transactions, SQL, and response ownership
 remain unchanged.
+S44h (`f6a64c1e`) moved the demo-session body parser, input type, and safe-text
+pattern into `demoSessionPrimitives.ts`. The route still validates only after
+its configuration/cache preconditions and still returns
+`demo_session_creation_disabled`; extraction did not enable session minting or
+introduce tenant/header fallbacks.
 
 ## 11. Line-count ratchet gate (added in Slice S1, tightened every wave)
 
@@ -508,7 +514,7 @@ remain unchanged.
 `api-worker-entrypoint-line-budget`:
 
 ```js
-const apiWorkerMaxLines = 30000; // ratchet: lower after each wave, never raise
+const apiWorkerMaxLines = 29900; // ratchet: lower after each wave, never raise
 ```
 
 - Fails when `apiWorkerSource.split("\n").length > apiWorkerMaxLines`.
@@ -565,6 +571,8 @@ against the same fixture/report before deleting any orchestration logic.
   entrypoint to 30,056 lines and tightened the ratchet to 30,100 (`c3105c4f`).
   S44g moved the session-policy exception request parsers, reducing the
   entrypoint to 29,925 lines and tightening the ratchet to 30,000 (`bbebbe26`).
+  S44h moved the closed demo-session request parser, reducing the entrypoint to
+  29,862 lines and tightening the ratchet to 29,900 (`f6a64c1e`).
 - Expected trajectory (indicative, not contractual, re-baselined from the
   Wave 4 actual): W5–W6 ≈ 47k, W7 ≈ 40k, W8 ≈ 31k, W9 ≈ 27k, W10 = measured
   floor.
