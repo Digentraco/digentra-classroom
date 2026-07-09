@@ -86,7 +86,7 @@ Out of scope (do not touch during this plan):
 The route layer is done. This plan is exclusively about the **command/query
 layer and the shell**.
 
-### 3a. Current status (2026-07-09, commit `a07c2acc` -- Slice S38 landed)
+### 3a. Current status (2026-07-09, commit `e7366251` -- Slice S39 landed, Wave 8 closed)
 
 Per section 2 rule 1, the verifier report is the source of truth; this table
 is a convenience snapshot refreshed at each wave close, not a replacement for
@@ -97,28 +97,28 @@ section 2 rule 2 regardless of this table.
 
 | Metric | Value | Source |
 | --- | --- | --- |
-| `cloudflare/api-worker.ts` lines | 32,125 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
-| Total functions in entrypoint | 727 | `rg -c '^(async )?function '` |
+| `cloudflare/api-worker.ts` lines | 32,001 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
+| Total functions in entrypoint | 725 | `rg -c '^(async )?function '` |
 | Write commands `*InPostgres` still inline | 0 | `rg -c '^async function \w+InPostgres\('` |
-| Read models `read*FromPostgres` still inline | 2 | `rg -c '^async function read\w+FromPostgres\('` |
-| SQL constants `*Sql` still inline | 95 | `rg -c '^const \w+Sql = '` |
+| Read models `read*FromPostgres` still inline | 0 | `rg -c '^async function read\w+FromPostgres\('` |
+| SQL constants `*Sql` still inline | 94 | `rg -c '^const \w+Sql = '` |
 | Route register calls (already modular) | 113 | `rg -c 'registerWorker\w+\(app'` |
-| Files under `cloudflare/api-worker/` | 354 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
-| Worker behavior tests (contract-scoped) | 177 files / 2,983 tests, all green | `work/cloudflare-api-worker-contract-report.json` |
-| Full repo test suite | 608 files / 5,649 tests, all green | `npm test` |
+| Files under `cloudflare/api-worker/` | 356 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
+| Worker behavior tests (contract-scoped) | 178 files / 2,987 tests, all green | `work/cloudflare-api-worker-contract-report.json` |
+| Full repo test suite | 609 files / 5,653 tests, all green | `npm test` |
 | Route migration status | 138 canonical, 138 moved, 0 missing writes | contract report (unchanged — route layer was already done) |
-| `verify:cloudflare-api-worker` checks | 70/70 passing | contract report |
-| Waves closed | 1–7; Wave 8 read-model extraction has S31–S38 landed, S39 report read model next | this plan + hardening ledger |
+| `verify:cloudflare-api-worker` checks | 71/71 passing | contract report |
+| Waves closed | 1–8; Wave 9 shared helper consolidation starts with S40 session authority | this plan + hardening ledger |
 
-Since baseline: entrypoint down 31,929 lines (-49.8%), 614 functions removed,
-97 `*InPostgres` commands and 38 `read*FromPostgres` models extracted, 194 SQL
-constants moved with their owners, 35 write-model modules and 8 read-model
+Since baseline: entrypoint down 32,053 lines (-50.0%), 616 functions removed,
+97 `*InPostgres` commands and all 40 `read*FromPostgres` models extracted, 195 SQL
+constants moved with their owners, 35 write-model modules and 9 read-model
 modules created (`clerkWebhookWriteModel.ts` through
 `riskRemediationWriteModel.ts`, plus `operationalSummaryReadModel.ts`,
 `auditReadModel.ts`, `trustReadinessReadModel.ts`, and
 `queueReadModel.ts`, `aiGovernanceReadModel.ts`,
-`aiJobsMediaReadModel.ts`, `launchAnalyticsReadModel.ts`, and
-`instructionalReadModel.ts`).
+`aiJobsMediaReadModel.ts`, `launchAnalyticsReadModel.ts`,
+`instructionalReadModel.ts`, and `reportReadModel.ts`).
 
 ## 4. Target architecture
 
@@ -406,7 +406,7 @@ implementer's discretion, but never across domains.
 | S36 (landed `9130116`) | `aiJobsMediaReadModel.ts` | `readAiGenerationJobsFromPostgres` (59695), `readAiGenerationJobFromPostgres` (59738), `readAiMediaAssetsFromPostgres` (59785), `readAiMediaAssetForAccessFromPostgres` (59828), `readAiOutboxEventsFromPostgres` (59988), `readAiBudgetFromPostgres` (60772), `readAiModelConfigsFromPostgres` (60819) |
 | S37 (landed `3363dbf`) | `launchAnalyticsReadModel.ts` | `readAnalyticsFromPostgres` (60229), `readImplementationReadinessFromPostgres` (60272), `readLaunchEvidenceFromPostgres` (60312), `readDistrictLaunchConsoleFromPostgres` (60405), `readRenewalEvidenceFromPostgres` (60488) |
 | S38 (landed `a07c2ac`) | `instructionalReadModel.ts` | `readCurriculumCoverageFromPostgres` (51158), `readRiskRegisterFromPostgres` (51218), `readProgressAnalyticsFromPostgres` (51423), `readStudentAssignmentsFromPostgres` (51490), `readTemplateLineageFromPostgres` (51587) |
-| S39 | `reportReadModel.ts` | `readGeneratedResourcesFromPostgres` (60648), `readUsageReportFromPostgres` (60691) |
+| S39 (landed `e736625`) | `reportReadModel.ts` | `readGeneratedResourcesFromPostgres` (60648), `readUsageReportFromPostgres` (60691) |
 
 Read-model tests: same fake-client standard, minus mutation/rollback cases;
 mandatory cases are tenant scoping, cross-tenant row rejection, projection
@@ -446,7 +446,7 @@ accordingly — still behavior-preserving.
 `api-worker-entrypoint-line-budget`:
 
 ```js
-const apiWorkerMaxLines = 32200; // ratchet: lower after each wave, never raise
+const apiWorkerMaxLines = 32100; // ratchet: lower after each wave, never raise
 ```
 
 - Fails when `apiWorkerSource.split("\n").length > apiWorkerMaxLines`.
@@ -482,7 +482,8 @@ against the same fixture/report before deleting any orchestration logic.
   `76feef`), locking in the read/write-model extraction headroom through S33
   while Wave 8 continues through S39; lowered to `32800` at S37 (actual:
   32,702 lines, commit `3363dbf`), then to `32200` at S38 (actual: 32,125
-  lines, commit `a07c2acc`).
+  lines, commit `a07c2acc`), then to `32100` at the S39/Wave 8 close (actual:
+  32,001 lines, commit `e7366251`).
 - Expected trajectory (indicative, not contractual, re-baselined from the
   Wave 4 actual): W5–W6 ≈ 47k, W7 ≈ 40k, W8 ≈ 31k, W9 ≈ 27k, W10 = measured
   floor.

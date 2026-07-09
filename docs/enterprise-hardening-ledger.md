@@ -32,6 +32,45 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `e736625` completed Slice S39 and closed Wave 8
+  (`docs/enterprise-worker-monolith-split-plan.md`), moving generated-resource
+  history and tenant usage reporting into
+  `cloudflare/api-worker/reportReadModel.ts` (237 lines).
+
+  The Worker shell now wires `readGeneratedResourcesFromPostgres` and
+  `readUsageReportFromPostgres` through `createReportReadModel`. The
+  S39-exclusive generated-resource query moved with the module. Analytics and
+  usage-report SQL plus `usageReportFromRows` remain injected because S37 launch
+  analytics, launch readiness, roster, and IdP workflows still consume those
+  shared boundaries.
+
+  `reportReadModel.test.ts` adds 4 focused tests proving tenant RLS is set with
+  `set_config('app.tenant_id', ...)` before authorization and report SQL,
+  generated-resource history requires `resource.generate` and preserves the
+  bounded history limit, usage reports require `analytics.read` and preserve
+  the period-bounded ten-query order/values, authorization failures roll back
+  before report SQL, and transaction failures roll back without leaking the
+  Hyperdrive connection string.
+
+  The Cloudflare contract verifier now includes
+  `cloudflare-api-worker-report-read-model-boundary`, registers the new behavior
+  test, scans the S39 source in route/rate-limit boundaries, forbids the moved
+  functions and generated-resource SQL from returning to the Worker shell, and
+  tightens `apiWorkerMaxLines` from 32,200 to 32,100 at the Wave 8 close after
+  the entrypoint dropped from 32,125 to 32,001 lines.
+
+  Verification passed locally: RED module-not-found test, focused S39
+  route/model/shared-consumer tests 22/22, `npx tsc --noEmit --pretty false`,
+  `npm run verify:cloudflare-api-worker` 71/71 with 178 behavior files / 2,987
+  tests, full `npm test` 609 files / 5,653 tests, `npm audit
+  --audit-level=high`, and `git diff --check`. Inline
+  `read*FromPostgres` models dropped 2 -> 0 and inline SQL constants dropped 95
+  -> 94, closing Wave 8. No Cloudflare remote resource, Clerk resource, KMS
+  resource, credential, protected environment, or managed PostgreSQL smoke was
+  touched by this local-safe refactor. Order 5 remains open for S40-S43 shared
+  helper consolidation, Wave 10 shell reduction, and live Hyperdrive/session
+  parity evidence.
+
 - 2026-07-09: Commit `55346f9` recorded Slice S38 continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the
