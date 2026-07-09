@@ -285,6 +285,7 @@ import {
   policyReadinessHardeningInputFromRequest
 } from "./api-worker/launchInputPrimitives";
 import { launchApprovalWorkOrdersInputFromRequest } from "./api-worker/launchApprovalWorkOrdersPrimitives";
+import { tenantLaunchActivationInputFromRequest } from "./api-worker/tenantLaunchActivationPrimitives";
 import {
   WorkerAuthorizationError,
   WorkerIdempotencyAuthorizationError
@@ -1667,10 +1668,6 @@ type WorkerLmsReadinessHardeningResult = {
   retriedRunIds: string[];
   syncedAssignmentIds: string[];
   trustEvidence: Awaited<ReturnType<typeof readPolicyReadinessEvidencePacketsInTransaction>>["trustEvidence"];
-};
-
-type WorkerTenantLaunchActivationInput = {
-  acknowledgeWarnings?: boolean;
 };
 
 type WorkerTenantLaunchSignOffInput = {
@@ -7497,56 +7494,6 @@ async function renewalReadinessHardeningInputFromRequest(
       : {}),
     ...(typeof parsed.syncAssignmentsToLms === "boolean"
       ? { syncAssignmentsToLms: parsed.syncAssignmentsToLms }
-      : {})
-  };
-}
-
-async function tenantLaunchActivationInputFromRequest(
-  request: Request
-): Promise<WorkerTenantLaunchActivationInput> {
-  const contentLength = request.headers.get("Content-Length");
-
-  if (contentLength && Number(contentLength) > 2048) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
-
-  if (contentType && !contentType.includes("application/json")) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const rawBody = await request.text();
-
-  if (rawBody.length > 2048) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  let parsed: unknown;
-
-  try {
-    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
-  } catch {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (
-    !isRecord(parsed) ||
-    Object.keys(parsed).some((key) => key !== "acknowledgeWarnings")
-  ) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (
-    parsed.acknowledgeWarnings !== undefined &&
-    typeof parsed.acknowledgeWarnings !== "boolean"
-  ) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  return {
-    ...(typeof parsed.acknowledgeWarnings === "boolean"
-      ? { acknowledgeWarnings: parsed.acknowledgeWarnings }
       : {})
   };
 }
