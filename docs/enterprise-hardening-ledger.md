@@ -32,6 +32,34 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `e6cd363` completed Slice S44o by extracting
+  data-subject-request status parsing, `DataSubjectRequestStatus`,
+  `WorkerDataSubjectRequestStatusInput`, and the read-only status vocabulary
+  into `cloudflare/api-worker/dataSubjectRequestPrimitives.ts`.
+  `dataGovernanceWriteModel.ts` consumes the same set for operational payload
+  validation and preserves its public types through type-only re-exports. The
+  shell's shared `rowStatus` helper now accepts `ReadonlySet`, matching its
+  actual `.has()`-only behavior; snapshot types remain under the separate
+  frontend enterprise contract.
+
+  `dataSubjectRequestPrimitives.test.ts` captured RED on the missing module and
+  added 9 direct tests for all four statuses, invalid status rejection,
+  structural validation, JSON content type, and exact/oversized 4,096-character
+  bodies. The new verifier gate covers shell, primitive, test, and write-model
+  ownership and forbids duplicate definitions.
+
+  Local verification passed: focused primitive/route/write-model tests 29/29,
+  `npm run typecheck`, `npm run verify:cloudflare-api-worker` 90/90 with 195
+  behavior files / 3,090 tests, full `npm test` 626 files / 5,756 tests, lint
+  with 0 errors (23 pre-existing warnings), `npm audit --audit-level=moderate`
+  with 0 vulnerabilities, 685 shell functions / 311 top-level aliases / 0 dead
+  aliases / 0 classes, and staged diff checks. The entrypoint reached 29,533
+  lines under the unchanged 29,600 ratchet. No SQL, tenant/RLS, transaction,
+  authorization order, route registration, response behavior, Cloudflare
+  state, credentials, production deployment, or managed PostgreSQL smoke
+  changed. Independent exhaustive security review and live production evidence
+  remain pending.
+
 - 2026-07-10: Commit `e7e33e0` recorded Slice S44n continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the
