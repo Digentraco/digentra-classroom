@@ -32,6 +32,13 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `249dcbd` recorded Slice S43 continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `cdca0e5` duplicate shell type cleanup, direct-import decision, tightened
+  31,400 ratchet, local verification evidence, and no-remote-state boundary
+  survive context compaction and satisfy the continuity-ledger gate.
+
 - 2026-07-09: Commit `cdca0e5` completed Slice S43's Wave 10 bridge cleanup
   (`docs/enterprise-worker-monolith-split-plan.md`) without changing runtime
   behavior. The planned direct-import conversion was reviewed but deliberately
