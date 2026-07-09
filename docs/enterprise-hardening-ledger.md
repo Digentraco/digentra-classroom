@@ -32,6 +32,32 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `33a9a2c` completed Slice S44i by extracting roster-import
+  issue status parsing, its writable-status set, and both status/input types
+  into `cloudflare/api-worker/rosterImportIssuePrimitives.ts` (78 lines).
+  `rosterOperationsWriteModel.ts` now consumes and re-exports those canonical
+  types through a type-only boundary. SQL, tenant/RLS, transaction,
+  authorization, route registration, and response behavior did not move.
+
+  `rosterImportIssuePrimitives.test.ts` captured RED on the missing module,
+  then added 5 focused tests for resolved/ignored input, note normalization,
+  invalid statuses/notes, JSON/object shape, unknown keys, and the
+  4,096-byte/500-character bounds. The new
+  `cloudflare-api-worker-roster-import-issue-primitives-boundary` registers the
+  test and prevents parser/type/set return to the shell or duplicate type
+  ownership in the write model.
+
+  Local verification passed: focused primitives/write-model/routes tests
+  130/130, `npx tsc --noEmit --pretty false`, `npm run
+  verify:cloudflare-api-worker` 84/84 with 190 behavior files / 3,051 tests,
+  full `npm test` 621 files / 5,717 tests, `npm audit --audit-level=high` with 0
+  vulnerabilities, zero dead shell aliases, and diff/security-pattern checks.
+  The entrypoint reached 29,789 lines and the ratchet tightened from 29,900 to
+  29,800. No Cloudflare publish, protected environment change, credential
+  mutation, or managed PostgreSQL smoke was performed. S44 parser extraction
+  continues; independent exhaustive security review and live production
+  evidence remain pending.
+
 - 2026-07-10: Commit `d7eb0c7` recorded Slice S44h continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the
