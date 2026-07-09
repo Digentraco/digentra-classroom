@@ -169,7 +169,7 @@ When refactoring (e.g. breaking monoliths, splitting modules), preserve these:
    (Wave 10 of `docs/enterprise-worker-monolith-split-plan.md`). CI enforces a
    monotonic ratchet today via `checkApiWorkerEntrypointLineBudget` in
    `scripts/verify/cloudflare-api-worker-contract.mjs`
-   (`apiWorkerMaxLines`, currently 60500) — the constant is lowered at every
+   (`apiWorkerMaxLines`, currently 49400) — the constant is lowered at every
    wave-closing slice and must never be raised.
 8. **Backward-compatible API** — `success: true` envelope must remain.
    New clients prefer `errorInfo.code / requestId / details` but legacy keeps working.

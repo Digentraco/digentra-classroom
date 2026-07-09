@@ -1912,7 +1912,7 @@ describe("runIdpDirectoryWebhookInPostgres", () => {
     expect(client.queries.map((query) => query.text)).toContain("COMMIT");
   });
 
-  it("short-circuits a replayed webhook as a read-only no-op: replayed: true, appends idp.directory_event.replay_ignored, and issues no mutating statement", async () => {
+  it("short-circuits a replayed webhook without duplicate business mutation: replayed: true, audit-only idp.directory_event.replay_ignored, and no raw mutating statement", async () => {
     const fixture = await validWebhookFixture();
     const priorEvent = directoryEvent({
       completedAt: new Date().toISOString(),
