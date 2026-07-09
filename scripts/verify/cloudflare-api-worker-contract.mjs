@@ -14,7 +14,7 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Revalidated at Slice S44r (2026-07-10): actual 29,387 lines.
+// Revalidated at Slice S44s (2026-07-10): actual 29,345 lines.
 const apiWorkerMaxLines = 29400;
 const enterpriseApiContractPath = path.join(
   rootDir,
@@ -371,6 +371,18 @@ const apiWorkerLaunchInputPrimitivesTestPath = path.join(
   "cloudflare",
   "api-worker",
   "launchInputPrimitives.test.ts"
+);
+const apiWorkerLaunchApprovalWorkOrdersPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "launchApprovalWorkOrdersPrimitives.ts"
+);
+const apiWorkerLaunchApprovalWorkOrdersPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "launchApprovalWorkOrdersPrimitives.test.ts"
 );
 const apiWorkerIdpDirectoryWriteModelPath = path.join(
   rootDir,
@@ -1659,6 +1671,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "launchReadinessHardeningWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "launchApprovalHardeningWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "launchApprovalWorkOrderWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "launchApprovalWorkOrdersPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "tenantLaunchActivationWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "tenantLaunchSignOffWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "launchWorkOrderWriteModel.test.ts"),
@@ -6777,7 +6790,7 @@ function checkApiWorkerLaunchInputPrimitivesBoundary(
     unsafeWriteModelFragments.length ||
     missingPrimitivesFragments.length ||
     missingTestFragments.length ||
-    launchInputSafeTextReferenceCount !== 14
+    launchInputSafeTextReferenceCount !== 13
   ) {
     return failed("cloudflare-api-worker-launch-input-primitives-boundary", {
       launchInputSafeTextReferenceCount,
@@ -6794,6 +6807,91 @@ function checkApiWorkerLaunchInputPrimitivesBoundary(
     helperConsumers: launchInputSafeTextReferenceCount - 1,
     module: path.relative(rootDir, apiWorkerLaunchInputPrimitivesPath),
     tests: path.relative(rootDir, apiWorkerLaunchInputPrimitivesTestPath)
+  });
+}
+
+function checkApiWorkerLaunchApprovalWorkOrdersPrimitivesBoundary(
+  apiWorkerSource,
+  launchReadinessWriteModelSource,
+  launchApprovalWorkOrdersPrimitivesSource,
+  launchApprovalWorkOrdersPrimitivesTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/launchApprovalWorkOrdersPrimitives",
+    "inputFromRequest: launchApprovalWorkOrdersInputFromRequest"
+  ];
+  const forbiddenWorkerFragments = [
+    "type WorkerLaunchApprovalWorkOrdersInput =",
+    "async function launchApprovalWorkOrdersInputFromRequest("
+  ];
+  const requiredWriteModelFragments = [
+    "import type { WorkerLaunchApprovalWorkOrdersInput } from \"./launchApprovalWorkOrdersPrimitives\";"
+  ];
+  const forbiddenWriteModelFragments = [
+    "type WorkerLaunchApprovalWorkOrdersInput ="
+  ];
+  const requiredPrimitivesFragments = [
+    "./requestPrimitives",
+    "./launchInputPrimitives",
+    "./workerErrors",
+    "export type WorkerLaunchApprovalWorkOrdersInput =",
+    "export async function launchApprovalWorkOrdersInputFromRequest(",
+    "Number(contentLength) > 4096",
+    "contentType.includes(\"application/json\")",
+    "rawBody.length > 4096",
+    "Object.keys(parsed).some((key) => key !== \"note\")",
+    "launchInputSafeText(parsed.note, 500)",
+    "new WorkerAuthorizationError(400, \"invalid_request_body\")"
+  ];
+  const requiredTestFragments = [
+    "Worker launch approval work-order primitives",
+    "accepts absent, null, blank, and normalized notes",
+    "accepts a note at the 500-character boundary",
+    "rejects non-string, oversized, and control-character notes",
+    "rejects malformed structures and unknown keys",
+    "enforces JSON content type and declared request bounds",
+    "accepts exactly 4096 body characters and rejects larger bodies"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingWriteModelFragments = requiredWriteModelFragments.filter(
+    (fragment) => !launchReadinessWriteModelSource.includes(fragment)
+  );
+  const unsafeWriteModelFragments = forbiddenWriteModelFragments.filter((fragment) =>
+    launchReadinessWriteModelSource.includes(fragment)
+  );
+  const missingPrimitivesFragments = requiredPrimitivesFragments.filter(
+    (fragment) => !launchApprovalWorkOrdersPrimitivesSource.includes(fragment)
+  );
+  const missingTestFragments = requiredTestFragments.filter(
+    (fragment) => !launchApprovalWorkOrdersPrimitivesTestSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingWriteModelFragments.length ||
+    unsafeWriteModelFragments.length ||
+    missingPrimitivesFragments.length ||
+    missingTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-launch-approval-work-orders-primitives-boundary", {
+      missingPrimitivesFragments,
+      missingTestFragments,
+      missingWorkerFragments,
+      missingWriteModelFragments,
+      unsafeWorkerFragments,
+      unsafeWriteModelFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-launch-approval-work-orders-primitives-boundary", {
+    module: path.relative(rootDir, apiWorkerLaunchApprovalWorkOrdersPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerLaunchApprovalWorkOrdersPrimitivesTestPath)
   });
 }
 
@@ -12625,6 +12723,8 @@ async function main() {
     apiWorkerWorkspaceModePrimitivesTestSource,
     apiWorkerLaunchInputPrimitivesSource,
     apiWorkerLaunchInputPrimitivesTestSource,
+    apiWorkerLaunchApprovalWorkOrdersPrimitivesSource,
+    apiWorkerLaunchApprovalWorkOrdersPrimitivesTestSource,
     apiWorkerIdpDirectoryWriteModelSource,
     apiWorkerDataGovernanceWriteModelSource,
     apiWorkerTenantSettingsWriteModelSource,
@@ -12887,6 +12987,8 @@ async function main() {
       fs.readFile(apiWorkerWorkspaceModePrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerLaunchInputPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerLaunchInputPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerLaunchApprovalWorkOrdersPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerLaunchApprovalWorkOrdersPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerIdpDirectoryWriteModelPath, "utf8"),
       fs.readFile(apiWorkerDataGovernanceWriteModelPath, "utf8"),
       fs.readFile(apiWorkerTenantSettingsWriteModelPath, "utf8"),
@@ -13141,6 +13243,7 @@ async function main() {
     apiWorkerIdpDirectoryEventPrimitivesSource,
     apiWorkerWorkspaceModePrimitivesSource,
     apiWorkerLaunchInputPrimitivesSource,
+    apiWorkerLaunchApprovalWorkOrdersPrimitivesSource,
     apiWorkerIdpDirectoryWriteModelSource,
     apiWorkerDataGovernanceWriteModelSource,
     apiWorkerTenantSettingsWriteModelSource,
@@ -13590,6 +13693,12 @@ async function main() {
       apiWorkerLaunchReadinessWriteModelSource,
       apiWorkerLaunchInputPrimitivesSource,
       apiWorkerLaunchInputPrimitivesTestSource
+    ),
+    checkApiWorkerLaunchApprovalWorkOrdersPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerLaunchReadinessWriteModelSource,
+      apiWorkerLaunchApprovalWorkOrdersPrimitivesSource,
+      apiWorkerLaunchApprovalWorkOrdersPrimitivesTestSource
     ),
     checkApiWorkerIdpDirectoryWriteModelBoundary(
       apiWorkerSource,

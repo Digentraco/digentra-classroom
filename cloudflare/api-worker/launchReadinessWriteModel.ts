@@ -3,6 +3,7 @@ import type { PostgresClientLike } from "./postgresTransaction";
 import { withWorkerPostgresTransaction } from "./postgresTransaction";
 import type { WorkerImplementationStepStatus } from "./implementationChecklistPrimitives";
 import type { WorkerPolicyReadinessHardeningInput } from "./launchInputPrimitives";
+import type { WorkerLaunchApprovalWorkOrdersInput } from "./launchApprovalWorkOrdersPrimitives";
 
 /**
  * Slice S27 extracts the launch readiness / launch approval / adoption /
@@ -196,10 +197,6 @@ export type WorkerAdoptionReadinessHardeningInput = WorkerLaunchApprovalHardenin
 type WorkerRenewalReadinessHardeningInput = WorkerAdoptionReadinessHardeningInput & {
   completeOpenWorkOrders?: boolean;
   exportFormat?: EnterpriseReportFormat;
-};
-
-type WorkerLaunchApprovalWorkOrdersInput = {
-  note?: string;
 };
 
 type WorkerTenantLaunchActivationInput = {
