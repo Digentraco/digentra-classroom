@@ -32,6 +32,13 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `e89901e` recorded Slice S44t continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `17d9295` tenant launch activation primitive, tightened 29,300 ratchet, local
+  verification evidence, and no-remote-state boundary survive context
+  compaction and satisfy the continuity-ledger gate.
+
 - 2026-07-10: Commit `17d9295` completed Slice S44t by extracting
   `WorkerTenantLaunchActivationInput` and its request parser into
   `cloudflare/api-worker/tenantLaunchActivationPrimitives.ts`.
