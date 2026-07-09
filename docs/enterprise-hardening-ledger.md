@@ -32,6 +32,33 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `0777ced` completed Slice S44p by extracting the IdP
+  directory retry event-id path parser and
+  `WorkerRetryIdpDirectoryEventInput` into
+  `cloudflare/api-worker/idpDirectoryEventPrimitives.ts`. The canonical parser
+  name now reflects its path-param input and preserves trimming, the shared
+  1-160 character path pattern, the `idp_event_` namespace, and 400
+  `invalid_path_parameter` failures. `idpDirectoryWriteModel.ts` preserves its
+  public type through a type-only re-export.
+
+  `idpDirectoryEventPrimitives.test.ts` captured RED on the missing module and
+  added 4 direct tests for normalization, maximum length, namespace rejection,
+  and malformed/oversized paths. The new ownership gate covers shell, primitive,
+  test, and write-model sources; both global source inventories now require the
+  canonical parser name.
+
+  Local verification passed: focused primitive/route/write-model tests 108/108,
+  `npm run typecheck`, `npm run verify:cloudflare-api-worker` 91/91 with 196
+  behavior files / 3,094 tests, full `npm test` 627 files / 5,760 tests, lint
+  with 0 errors (23 pre-existing warnings), `npm audit --audit-level=moderate`
+  with 0 vulnerabilities, 684 shell functions / 310 top-level aliases / 0 dead
+  aliases / 0 classes, and staged diff checks. The entrypoint reached 29,519
+  lines under the unchanged 29,600 ratchet. No SQL, tenant/RLS, webhook replay,
+  transaction, authorization order, route registration, response behavior,
+  Cloudflare state, credentials, production deployment, or managed PostgreSQL
+  smoke changed. Independent exhaustive security review and live production
+  evidence remain pending.
+
 - 2026-07-10: Commit `c8bbc9a` recorded Slice S44o continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the
