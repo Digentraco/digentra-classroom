@@ -32,6 +32,59 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `859f598` completed Slice S31
+  (`docs/enterprise-worker-monolith-split-plan.md` Wave 8), moving the
+  operational summary read-model boundary into
+  `cloudflare/api-worker/operationalSummaryReadModel.ts` (1,372 lines).
+
+  The Worker shell now wires
+  `readServiceHealthSummaryFromPostgres`, `readContinuitySummaryFromPostgres`,
+  `readSupportSlaSummaryFromPostgres`, `readAccessibilitySummaryFromPostgres`,
+  and `readLegalPrivacySummaryFromPostgres` through
+  `createOperationalSummaryReadModel<ApiWorkerConfig>`. The module owns the
+  service-health, continuity, support-SLA, accessibility, and legal/privacy SQL
+  plus their row projection and summary builders. Shared projection helpers are
+  exported back to the Worker shell only where adjacent read/report workflows
+  still consume them.
+
+  `operationalSummaryReadModel.test.ts` adds 5 focused tests proving tenant RLS
+  is set with `set_config('app.tenant_id', ...)` before authorization and
+  summary reads, `enterprise.read` is required, tenant external keys resolve to
+  server-side tenant UUIDs before query execution, continuity reads stay bounded
+  to `continuity_backup` and `restore_drill`, support/accessibility/legal
+  summaries preserve their projections, accessibility payloads with a
+  cross-tenant `tenantId` fail closed, and transaction failures roll back
+  without leaking connection strings.
+
+  The Cloudflare contract verifier now includes
+  `cloudflare-api-worker-operational-summary-read-model-boundary`, registers the
+  new behavior test, scans the read-model source in route/rate-limit boundaries,
+  and extracts factory-contained async function bodies so moved read models
+  still prove `authorizeWorkerSessionForRoute` and
+  `withWorkerPostgresTransaction` use. A first verifier run caught one behavior
+  drift in legal/privacy recommended actions; the response text was restored to
+  the pre-split contract before the green run.
+
+  Verification passed locally: focused S31 route+model tests 11/11,
+  `npm run typecheck -- --pretty false`,
+  `npm run verify:cloudflare-api-worker` 63/63 with 170 behavior files /
+  2,936 tests, full `npm test` 601 files / 5,602 tests,
+  `npm run verify:enterprise-security-baseline`,
+  `npm run verify:enterprise-continuity-ledger`, and `git diff --check`.
+  Evidence digests:
+  `work/cloudflare-api-worker-contract-report.json` sha256
+  `cfa72b5581e6987daf1083215978cc65709a1d69487435127f508044be34d131`,
+  `work/enterprise-security-baseline-contract-report.json` sha256
+  `fe2da8245edc9f63c2c2bc2e38f739b74f737f3a287bdb664e9e297c35aae3d5`,
+  and `work/enterprise-continuity-ledger-report.json` sha256
+  `e97577f7f8294ff2cb3304267018806237920047022d94aa36ee98741f61da02`.
+  Monolith line-budget report: 36,020 -> 34,771 lines with 14,629 lines of
+  headroom under the 49,400 ratchet; inline `read*FromPostgres` models dropped
+  40 -> 35. No Cloudflare publish, protected environment change, Clerk/KMS
+  credential mutation, managed PostgreSQL smoke, or other remote production
+  state mutation was performed. This is local regression and static-boundary
+  evidence only; live production evidence remains required before release.
+
 - 2026-07-09: Commit `fbb5a44` recorded Slice S30 continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the
