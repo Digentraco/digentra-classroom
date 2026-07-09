@@ -32,6 +32,13 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `8e07250` recorded Slice S41 continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `95c9937` idempotency extraction, `feafe69` in-flight 423 correction, S41
+  verifier evidence, ratchet posture, and no-remote-state boundary survive
+  context compaction and satisfy the continuity-ledger gate.
+
 - 2026-07-09: Commit `feafe69` closed a pre-existing Worker idempotency
   contract defect discovered during S41 review. Active in-flight API
   idempotency claims were returning 409 even though
