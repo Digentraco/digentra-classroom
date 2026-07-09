@@ -32,6 +32,33 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `17d9295` completed Slice S44t by extracting
+  `WorkerTenantLaunchActivationInput` and its request parser into
+  `cloudflare/api-worker/tenantLaunchActivationPrimitives.ts`.
+  `launchReadinessWriteModel.ts` now type-imports the canonical request shape;
+  the existing tenant launch activation route still injects the parser before
+  entering its PostgreSQL write model.
+
+  `tenantLaunchActivationPrimitives.test.ts` captured RED on the missing module
+  and added 5 direct tests for absent/explicit warning acknowledgement,
+  non-boolean rejection, structural validation, JSON content type, and
+  exact/oversized 2,048-character bodies. The new verifier gate prevents the
+  parser/type from returning to the shell or being duplicated in the write
+  model. AST comparison proved the moved parser body and type shape are exact
+  matches for their pre-extraction definitions.
+
+  Local verification passed: focused primitive/route/write-model tests 18/18,
+  `npm run typecheck`, `npm run verify:cloudflare-api-worker` 95/95 with 200
+  behavior files / 3,123 tests, full `npm test` 631 files / 5,789 tests, lint
+  with 0 errors (23 pre-existing warnings), `npm audit --audit-level=moderate`
+  with 0 vulnerabilities, 677 shell functions / 305 top-level aliases / 0 dead
+  aliases / 0 classes, and staged diff checks. The entrypoint reached 29,292
+  lines and the ratchet tightened from 29,400 to 29,300. No SQL, tenant/RLS,
+  transaction, authorization or quota order, route registration, launch-gate
+  evidence, response behavior, Cloudflare state, credentials, production
+  deployment, or managed PostgreSQL smoke changed. Independent exhaustive
+  security review and live production evidence remain pending.
+
 - 2026-07-10: Commit `e53e00f` recorded Slice S44s continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the
