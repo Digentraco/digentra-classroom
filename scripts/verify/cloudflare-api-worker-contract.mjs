@@ -14,7 +14,7 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Revalidated at Slice S44k (2026-07-10): actual 29,750 lines.
+// Revalidated at Slice S44l (2026-07-10): actual 29,715 lines.
 const apiWorkerMaxLines = 29800;
 const enterpriseApiContractPath = path.join(
   rootDir,
@@ -996,6 +996,18 @@ const apiWorkerRequestPrimitivesTestPath = path.join(
   "api-worker",
   "requestPrimitives.test.ts"
 );
+const apiWorkerEmptyJsonObjectPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "emptyJsonObjectPrimitives.ts"
+);
+const apiWorkerEmptyJsonObjectPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "emptyJsonObjectPrimitives.test.ts"
+);
 const apiWorkerConfigPrimitivesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1610,6 +1622,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "snapshotRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "postgresTransaction.test.ts"),
   path.join("cloudflare", "api-worker", "requestPrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "emptyJsonObjectPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "configPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "runtimeGuards.test.ts"),
   path.join("cloudflare", "api-worker", "workerErrors.test.ts"),
@@ -6987,15 +7000,11 @@ function checkApiWorkerRequestPrimitivesBoundary(
   });
 }
 
-function checkApiWorkerEmptyJsonObjectBodyLimit(apiWorkerSource, apiWorkerTestSource) {
-  const parserStart = apiWorkerSource.indexOf(
-    "async function emptyJsonObjectInputFromRequest(request: Request): Promise<void> {"
-  );
-  const parserEnd = apiWorkerSource.indexOf("\nfunction workerPathParam(", parserStart);
-  const parserSource =
-    parserStart >= 0 && parserEnd > parserStart
-      ? apiWorkerSource.slice(parserStart, parserEnd)
-      : "";
+function checkApiWorkerEmptyJsonObjectBodyLimit(
+  emptyJsonObjectPrimitivesSource,
+  apiWorkerTestSource
+) {
+  const parserSource = emptyJsonObjectPrimitivesSource;
   const oversizedGuard = [
     "if (rawBody.length > 1024) {",
     "throw new WorkerAuthorizationError(400, \"invalid_request_body\");"
@@ -7029,6 +7038,76 @@ function checkApiWorkerEmptyJsonObjectBodyLimit(apiWorkerSource, apiWorkerTestSo
   return passed("cloudflare-api-worker-empty-json-object-body-limit", {
     maxActualBodyCharacters: 1024,
     oversizedBodyFailsBeforeBlankBodyReturn: true
+  });
+}
+
+function checkApiWorkerEmptyJsonObjectPrimitivesBoundary(
+  apiWorkerSource,
+  emptyJsonObjectPrimitivesSource,
+  emptyJsonObjectPrimitivesTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/emptyJsonObjectPrimitives",
+    "emptyInputFromRequest: emptyJsonObjectInputFromRequest",
+    "inputFromRequest: emptyJsonObjectInputFromRequest"
+  ];
+  const forbiddenWorkerFragments = [
+    "async function emptyJsonObjectInputFromRequest("
+  ];
+  const parserReferenceCount =
+    apiWorkerSource.match(/emptyJsonObjectInputFromRequest/g)?.length ?? 0;
+  const requiredPrimitivesFragments = [
+    "./requestPrimitives",
+    "./workerErrors",
+    "export async function emptyJsonObjectInputFromRequest(",
+    "Number(contentLength) > 1024",
+    "contentType.includes(\"application/json\")",
+    "rawBody.length > 1024",
+    "if (!rawBody.trim()) {",
+    "!isRecord(parsed) || Object.keys(parsed).length > 0",
+    "new WorkerAuthorizationError(400, \"invalid_request_body\")"
+  ];
+  const requiredTestFragments = [
+    "Worker empty JSON object primitives",
+    "accepts absent and blank command bodies",
+    "accepts an empty JSON object",
+    "rejects non-empty objects and non-object payloads",
+    "rejects malformed JSON and non-JSON content",
+    "rejects declared and actual bodies over 1,024 characters"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingPrimitivesFragments = requiredPrimitivesFragments.filter(
+    (fragment) => !emptyJsonObjectPrimitivesSource.includes(fragment)
+  );
+  const missingTestFragments = requiredTestFragments.filter(
+    (fragment) => !emptyJsonObjectPrimitivesTestSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingPrimitivesFragments.length ||
+    missingTestFragments.length ||
+    parserReferenceCount !== 5
+  ) {
+    return failed("cloudflare-api-worker-empty-json-object-primitives-boundary", {
+      missingPrimitivesFragments,
+      missingTestFragments,
+      missingWorkerFragments,
+      parserReferenceCount,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-empty-json-object-primitives-boundary", {
+    adapters: parserReferenceCount - 1,
+    module: path.relative(rootDir, apiWorkerEmptyJsonObjectPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerEmptyJsonObjectPrimitivesTestPath)
   });
 }
 
@@ -11967,6 +12046,8 @@ async function main() {
     apiWorkerPostgresTransactionTestSource,
     apiWorkerRequestPrimitivesSource,
     apiWorkerRequestPrimitivesTestSource,
+    apiWorkerEmptyJsonObjectPrimitivesSource,
+    apiWorkerEmptyJsonObjectPrimitivesTestSource,
     apiWorkerConfigPrimitivesSource,
     apiWorkerConfigPrimitivesTestSource,
     apiWorkerRuntimeGuardsSource,
@@ -12215,6 +12296,8 @@ async function main() {
       fs.readFile(apiWorkerPostgresTransactionTestPath, "utf8"),
       fs.readFile(apiWorkerRequestPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerRequestPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerEmptyJsonObjectPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerEmptyJsonObjectPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerConfigPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerConfigPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerRuntimeGuardsPath, "utf8"),
@@ -12462,6 +12545,7 @@ async function main() {
     apiWorkerSessionAuthoritySource,
     apiWorkerIdempotencySource,
     apiWorkerOutboxEnqueueSource,
+    apiWorkerEmptyJsonObjectPrimitivesSource,
     apiWorkerRuntimeGuardsSource,
     apiWorkerWorkerErrorsSource,
     apiWorkerQueryPrimitivesSource,
@@ -12492,7 +12576,15 @@ async function main() {
       apiWorkerRequestPrimitivesSource,
       apiWorkerRequestPrimitivesTestSource
     ),
-    checkApiWorkerEmptyJsonObjectBodyLimit(apiWorkerSource, apiWorkerTestSource),
+    checkApiWorkerEmptyJsonObjectBodyLimit(
+      apiWorkerEmptyJsonObjectPrimitivesSource,
+      apiWorkerTestSource
+    ),
+    checkApiWorkerEmptyJsonObjectPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerEmptyJsonObjectPrimitivesSource,
+      apiWorkerEmptyJsonObjectPrimitivesTestSource
+    ),
     checkApiWorkerConfigPrimitivesBoundary(
       apiWorkerSource,
       apiWorkerWorkerConfigSource,
