@@ -88,6 +88,17 @@ import {
   type ServiceHealthStatus,
   type SupportSlaReadinessStatus
 } from "./api-worker/operationalSummaryReadModel";
+import {
+  auditEntryFromRow,
+  auditLogEntriesFromRows,
+  auditLogIntegrityReadModelSql,
+  buildAuditIntegrityReportFromRows,
+  createAuditReadModel,
+  procurementAuditLogReadModelSql,
+  sortAuditMetadata,
+  type AuditIntegrityReport,
+  type AuditLogRow
+} from "./api-worker/auditReadModel";
 import { generateResourceInputFromRequest } from "./api-worker/generateResourcePrimitives";
 import { registerWorkerCompliancePolicyWriteRoutes } from "./api-worker/compliancePolicyWriteRoutes";
 import { registerWorkerCurriculumStandardWriteRoutes } from "./api-worker/curriculumStandardWriteRoutes";
@@ -1377,34 +1388,6 @@ type EnterpriseTrustEvidencePacket = {
   status: EnterpriseProcurementReadinessStatus;
   tenantId: string;
   tenantName: string;
-};
-
-type AuditIntegrityReport = {
-  checkedAt: string;
-  firstInvalidEntryId?: string;
-  firstInvalidReason?: string;
-  latestHash?: string;
-  sealedEntries: number;
-  totalEntries: number;
-  valid: boolean;
-};
-
-type AuditLogRow = QueryResultRow & {
-  action: string | null;
-  actor_name: string | null;
-  actor_roles: unknown;
-  actor_external_key: string | null;
-  created_at: Date | string | null;
-  entity_id: string | null;
-  entity_type: string | null;
-  external_key: string | null;
-  hash: string | null;
-  ip_address: string | null;
-  metadata: unknown;
-  previous_hash: string | null;
-  request_id: string | null;
-  tenant_external_key: string | null;
-  user_agent: string | null;
 };
 
 type AnalyticsResourceMixItem = {
@@ -6279,32 +6262,6 @@ WHERE audit.tenant_id = $1
   AND audit.entity_id = $2
 ORDER BY audit.created_at DESC
 `;
-const auditLogIntegrityReadModelSql = `
-SELECT audit.external_key, tenants.external_key AS tenant_external_key,
-  users.external_key AS actor_external_key, users.name AS actor_name,
-  COALESCE(array_agg(roles.role ORDER BY roles.role) FILTER (WHERE roles.role IS NOT NULL), '{}') AS actor_roles,
-  audit.request_id, audit.action, audit.entity_type, audit.entity_id,
-  audit.ip_address::text AS ip_address, audit.user_agent, audit.metadata,
-  audit.previous_hash, audit.hash, audit.created_at
-FROM enterprise_audit_log audit
-JOIN enterprise_tenants tenants
-  ON tenants.id = audit.tenant_id
-  AND tenants.deleted_at IS NULL
-LEFT JOIN enterprise_users users
-  ON users.id = audit.actor_user_id
-  AND users.tenant_id = audit.tenant_id
-  AND users.deleted_at IS NULL
-LEFT JOIN enterprise_user_roles roles
-  ON roles.user_id = users.id
-  AND roles.tenant_id = audit.tenant_id
-WHERE audit.tenant_id = $1
-GROUP BY audit.id, tenants.external_key, users.external_key, users.name
-ORDER BY (audit.metadata->>'legacyOrder')::integer ASC NULLS LAST,
-  audit.created_at DESC,
-  audit.id DESC
-`;
-const auditLogReadModelSql = auditLogIntegrityReadModelSql;
-const procurementAuditLogReadModelSql = auditLogIntegrityReadModelSql;
 const forbiddenRuntimeBindings = [
   "CLERK_SECRET_KEY",
   "DATABASE_URL",
@@ -17137,150 +17094,6 @@ function procurementOperationalCountsFromRows(
     completedAccessReviews: Math.max(0, counts.completedAccessReviews),
     deprovisionedTeachers: Math.max(0, counts.deprovisionedTeachers),
     revokedSessions: Math.max(0, counts.revokedSessions)
-  };
-}
-
-function sortAuditMetadata(metadata: unknown): Record<string, string | number | boolean | null> | undefined {
-  if (!isRecord(metadata)) {
-    return undefined;
-  }
-
-  const entries = Object.entries(metadata)
-    .filter((entry): entry is [string, string | number | boolean | null] => {
-      const value = entry[1];
-
-      return value === null || ["string", "number", "boolean"].includes(typeof value);
-    })
-    .sort(([left], [right]) => left.localeCompare(right));
-
-  return entries.length ? Object.fromEntries(entries) : undefined;
-}
-
-function auditEntryFromRow(row: AuditLogRow, tenantExternalKey: string) {
-  return {
-    action: nonEmptyString(row.action) ?? "enterprise.read",
-    actorId: nonEmptyString(row.actor_external_key) ?? "system",
-    actorName: nonEmptyString(row.actor_name) ?? "System",
-    actorRoles: stringArray(row.actor_roles).filter((role) =>
-      enterpriseRoles.has(role as EnterpriseRole)
-    ),
-    createdAt: isoTimestamp(row.created_at) ?? new Date(0).toISOString(),
-    entityId: nonEmptyString(row.entity_id),
-    entityType: nonEmptyString(row.entity_type) ?? "enterprise",
-    hash: nonEmptyString(row.hash),
-    id: nonEmptyString(row.external_key) ?? "unknown_audit_entry",
-    ipAddress: nonEmptyString(row.ip_address),
-    metadata: sortAuditMetadata(row.metadata),
-    previousHash: nonEmptyString(row.previous_hash),
-    requestId: nonEmptyString(row.request_id),
-    tenantId: nonEmptyString(row.tenant_external_key) ?? tenantExternalKey,
-    userAgent: nonEmptyString(row.user_agent)
-  };
-}
-
-function auditLogEntriesFromRows(rows: QueryResultRow[], tenantExternalKey: string) {
-  return rows.map((row) => {
-    const entry = auditEntryFromRow(row as AuditLogRow, tenantExternalKey);
-
-    if (entry.tenantId !== tenantExternalKey) {
-      throw new Error("audit_log_read_model_tenant_mismatch");
-    }
-
-    if (entry.id === "unknown_audit_entry" || entry.createdAt === new Date(0).toISOString()) {
-      throw new Error("audit_log_read_model_invalid_identity_or_timestamp");
-    }
-
-    if (!entry.hash || !entry.previousHash) {
-      throw new Error("audit_log_read_model_unsealed_entry");
-    }
-
-    return entry;
-  });
-}
-
-function auditHashPayload(entry: ReturnType<typeof auditEntryFromRow>, previousHash: string) {
-  return {
-    id: entry.id,
-    tenantId: entry.tenantId,
-    requestId: entry.requestId,
-    actorId: entry.actorId,
-    actorName: entry.actorName,
-    actorRoles: entry.actorRoles,
-    action: entry.action,
-    entityType: entry.entityType,
-    entityId: entry.entityId,
-    createdAt: entry.createdAt,
-    ipAddress: entry.ipAddress,
-    userAgent: entry.userAgent,
-    metadata: entry.metadata,
-    previousHash
-  };
-}
-
-async function auditEntryHash(
-  entry: ReturnType<typeof auditEntryFromRow>,
-  previousHash: string
-): Promise<string> {
-  return sha256Hex(JSON.stringify(auditHashPayload(entry, previousHash)));
-}
-
-async function buildAuditIntegrityReportFromRows(
-  rows: QueryResultRow[],
-  tenantExternalKey: string
-): Promise<AuditIntegrityReport> {
-  const auditLog = rows.map((row) => auditEntryFromRow(row as AuditLogRow, tenantExternalKey));
-  let previousHash = "GENESIS";
-  let sealedEntries = 0;
-
-  for (const entry of [...auditLog].reverse()) {
-    if (!entry.previousHash || !entry.hash) {
-      return {
-        checkedAt: new Date().toISOString(),
-        firstInvalidEntryId: entry.id,
-        firstInvalidReason: "Audit entry is missing hash seal.",
-        latestHash: previousHash === "GENESIS" ? undefined : previousHash,
-        sealedEntries,
-        totalEntries: auditLog.length,
-        valid: false
-      };
-    }
-
-    if (entry.previousHash !== previousHash) {
-      return {
-        checkedAt: new Date().toISOString(),
-        firstInvalidEntryId: entry.id,
-        firstInvalidReason: "Audit entry previous hash does not match the chain.",
-        latestHash: previousHash === "GENESIS" ? undefined : previousHash,
-        sealedEntries,
-        totalEntries: auditLog.length,
-        valid: false
-      };
-    }
-
-    const expectedHash = await auditEntryHash(entry, previousHash);
-
-    if (entry.hash !== expectedHash) {
-      return {
-        checkedAt: new Date().toISOString(),
-        firstInvalidEntryId: entry.id,
-        firstInvalidReason: "Audit entry hash does not match its payload.",
-        latestHash: previousHash === "GENESIS" ? undefined : previousHash,
-        sealedEntries,
-        totalEntries: auditLog.length,
-        valid: false
-      };
-    }
-
-    sealedEntries += 1;
-    previousHash = entry.hash;
-  }
-
-  return {
-    checkedAt: new Date().toISOString(),
-    latestHash: previousHash === "GENESIS" ? undefined : previousHash,
-    sealedEntries,
-    totalEntries: auditLog.length,
-    valid: true
   };
 }
 
@@ -28879,80 +28692,6 @@ function aiOperationsEvidenceLimit(limit: number | undefined): number {
     : 50;
 }
 
-async function readAuditLogFromPostgres(input: {
-  audience: string;
-  config: ApiWorkerConfig;
-  connectionString: string;
-  createPostgresClient(connectionString: string): PostgresClientLike;
-  now: Date;
-  request: Request;
-  tenantExternalKey: string;
-}): Promise<ReturnType<typeof auditEntryFromRow>[]> {
-  const sessionProof = requiredWorkerSessionProof(input.request);
-  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  return withWorkerPostgresTransaction({
-    serviceName,
-    clientEndError: "audit_log_read_model_client_end_failed",
-    connectionString: input.connectionString,
-    createPostgresClient: input.createPostgresClient,
-    rollbackError: "audit_log_read_model_rollback_failed",
-    run: async (client) => {
-      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-      await authorizeWorkerSessionForRoute({
-        audience: input.audience,
-        client,
-        config: input.config,
-        now: input.now,
-        permission: "audit.read",
-        request: input.request,
-        sessionProof,
-        tenantExternalKey: input.tenantExternalKey,
-        tenantUuid
-      });
-
-      const result = await client.query(auditLogReadModelSql, [tenantUuid]);
-      return auditLogEntriesFromRows(result.rows, input.tenantExternalKey);
-    }
-  });
-}
-
-async function readAuditLogIntegrityFromPostgres(input: {
-  audience: string;
-  config: ApiWorkerConfig;
-  connectionString: string;
-  createPostgresClient(connectionString: string): PostgresClientLike;
-  now: Date;
-  request: Request;
-  tenantExternalKey: string;
-}): Promise<AuditIntegrityReport> {
-  const sessionProof = requiredWorkerSessionProof(input.request);
-  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  return withWorkerPostgresTransaction({
-    serviceName,
-    clientEndError: "audit_log_integrity_read_model_client_end_failed",
-    connectionString: input.connectionString,
-    createPostgresClient: input.createPostgresClient,
-    rollbackError: "audit_log_integrity_read_model_rollback_failed",
-    run: async (client) => {
-      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-      await authorizeWorkerSessionForRoute({
-        audience: input.audience,
-        client,
-        config: input.config,
-        now: input.now,
-        permission: "audit.read",
-        request: input.request,
-        sessionProof,
-        tenantExternalKey: input.tenantExternalKey,
-        tenantUuid
-      });
-
-      const result = await client.query(auditLogIntegrityReadModelSql, [tenantUuid]);
-      return buildAuditIntegrityReportFromRows(result.rows, input.tenantExternalKey);
-    }
-  });
-}
-
 async function readProcurementReadinessFromPostgres(input: {
   audience: string;
   config: ApiWorkerConfig;
@@ -32102,6 +31841,16 @@ const {
   readServiceHealthSummaryFromPostgres,
   readSupportSlaSummaryFromPostgres
 } = createOperationalSummaryReadModel<ApiWorkerConfig>({
+  authorizeWorkerSessionForRoute,
+  requiredSessionProof: requiredWorkerSessionProof,
+  serviceName,
+  tenantExternalKeyToUuid: workerLegacyIdToUuid
+});
+
+const {
+  readAuditLogFromPostgres,
+  readAuditLogIntegrityFromPostgres
+} = createAuditReadModel<ApiWorkerConfig>({
   authorizeWorkerSessionForRoute,
   requiredSessionProof: requiredWorkerSessionProof,
   serviceName,

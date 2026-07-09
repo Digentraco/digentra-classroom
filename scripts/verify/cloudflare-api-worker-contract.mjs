@@ -1206,6 +1206,18 @@ const apiWorkerOperationalSummaryReadModelTestPath = path.join(
   "api-worker",
   "operationalSummaryReadModel.test.ts"
 );
+const apiWorkerAuditReadModelPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "auditReadModel.ts"
+);
+const apiWorkerAuditReadModelTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "auditReadModel.test.ts"
+);
 const apiWorkerTestPath = path.join(rootDir, "cloudflare", "api-worker.test.ts");
 const apiWorkerQueueTestPath = path.join(
   rootDir,
@@ -1320,6 +1332,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "launchOperationsPolicyWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "operationalReadRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "operationalSummaryReadModel.test.ts"),
+  path.join("cloudflare", "api-worker", "auditReadModel.test.ts"),
   path.join("cloudflare", "api-worker", "organizationUnitCreateWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "organizationUnitUpdateWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "queueReadRoutes.test.ts"),
@@ -8416,6 +8429,104 @@ function checkApiWorkerOperationalSummaryReadModelBoundary(
   });
 }
 
+function checkApiWorkerAuditReadModelBoundary(
+  apiWorkerSource,
+  auditReadModelSource,
+  auditReadModelTestSource
+) {
+  const auditReadModelFunctions = [
+    "readAuditLogFromPostgres",
+    "readAuditLogIntegrityFromPostgres"
+  ];
+  const requiredWorkerFragments = [
+    "./api-worker/auditReadModel",
+    "createAuditReadModel<ApiWorkerConfig>",
+    "authorizeWorkerSessionForRoute",
+    "requiredSessionProof: requiredWorkerSessionProof",
+    "tenantExternalKeyToUuid: workerLegacyIdToUuid",
+    ...auditReadModelFunctions
+  ];
+  const requiredReadModelFragments = [
+    "export const auditLogIntegrityReadModelSql",
+    "export const auditLogReadModelSql",
+    "export const procurementAuditLogReadModelSql",
+    "FROM enterprise_audit_log audit",
+    "export function auditEntryFromRow",
+    "export function auditLogEntriesFromRows",
+    "export function auditHashPayload",
+    "export async function buildAuditIntegrityReportFromRows",
+    "export function createAuditReadModel",
+    "SELECT set_config('app.tenant_id', $1, true)",
+    "permission: \"audit.read\"",
+    "dependencies.requiredSessionProof(input.request)",
+    "dependencies.tenantExternalKeyToUuid(",
+    "withWorkerPostgresTransaction({",
+    "audit_log_read_model_tenant_mismatch",
+    "audit_log_read_model_unsealed_entry",
+    "audit_log_read_model_rollback_failed",
+    "audit_log_integrity_read_model_rollback_failed",
+    "Audit entry previous hash does not match the chain.",
+    "sha256Hex(JSON.stringify(auditHashPayload"
+  ];
+  const requiredTestFragments = [
+    "describe(\"auditReadModel\"",
+    "reads audit log with tenant RLS before authorization and projection",
+    "returns a valid integrity report for a sealed hash chain",
+    "fails closed when an audit row belongs to another tenant",
+    "reports the first invalid audit hash chain entry",
+    "rolls back database failures without logging the connection string",
+    "query:set_config",
+    "audit.read",
+    "audit_log_read_model_tenant_mismatch",
+    "Audit entry previous hash does not match the chain.",
+    "audit_log_read_model_rollback_failed"
+  ];
+  const forbiddenWorkerFragments = [
+    "const auditLogIntegrityReadModelSql =",
+    "const auditLogReadModelSql =",
+    "const procurementAuditLogReadModelSql =",
+    "async function readAuditLogFromPostgres(input:",
+    "async function readAuditLogIntegrityFromPostgres(input:",
+    "function sortAuditMetadata(",
+    "function auditEntryFromRow(",
+    "function auditLogEntriesFromRows(",
+    "function auditHashPayload(",
+    "async function auditEntryHash(",
+    "async function buildAuditIntegrityReportFromRows("
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingReadModelFragments = requiredReadModelFragments.filter(
+    (fragment) => !auditReadModelSource.includes(fragment)
+  );
+  const missingTestFragments = requiredTestFragments.filter(
+    (fragment) => !auditReadModelTestSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    missingReadModelFragments.length ||
+    missingTestFragments.length ||
+    unsafeWorkerFragments.length
+  ) {
+    return failed("cloudflare-api-worker-audit-read-model-boundary", {
+      missingReadModelFragments,
+      missingTestFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-audit-read-model-boundary", {
+    boundary: path.relative(rootDir, apiWorkerAuditReadModelPath),
+    tests: path.relative(rootDir, apiWorkerAuditReadModelTestPath)
+  });
+}
+
 function findFunctionClosingBrace(source, openingBraceIndex) {
   let depth = 0;
   let quote = "";
@@ -9544,6 +9655,8 @@ async function main() {
     apiWorkerSnapshotReadModelSource,
     apiWorkerOperationalSummaryReadModelSource,
     apiWorkerOperationalSummaryReadModelTestSource,
+    apiWorkerAuditReadModelSource,
+    apiWorkerAuditReadModelTestSource,
     apiWorkerTestSource,
     apiWorkerQueueTestSource,
     packageJsonSource
@@ -9750,6 +9863,8 @@ async function main() {
       fs.readFile(apiWorkerSnapshotReadModelPath, "utf8"),
       fs.readFile(apiWorkerOperationalSummaryReadModelPath, "utf8"),
       fs.readFile(apiWorkerOperationalSummaryReadModelTestPath, "utf8"),
+      fs.readFile(apiWorkerAuditReadModelPath, "utf8"),
+      fs.readFile(apiWorkerAuditReadModelTestPath, "utf8"),
       fs.readFile(apiWorkerTestPath, "utf8"),
       fs.readFile(apiWorkerQueueTestPath, "utf8"),
       fs.readFile(packageJsonPath, "utf8")
@@ -9904,7 +10019,8 @@ async function main() {
     apiWorkerTenantPlanWriteRoutesSource,
     apiWorkerTenantSecurityPolicyWriteRoutesSource,
     apiWorkerSnapshotRoutesSource,
-    apiWorkerOperationalSummaryReadModelSource
+    apiWorkerOperationalSummaryReadModelSource,
+    apiWorkerAuditReadModelSource
   ].join("\n");
   const checks = [
     checkProductionHostnameGuard(),
@@ -10163,10 +10279,16 @@ async function main() {
       apiWorkerOperationalSummaryReadModelSource,
       apiWorkerOperationalSummaryReadModelTestSource
     ),
+    checkApiWorkerAuditReadModelBoundary(
+      apiWorkerSource,
+      apiWorkerAuditReadModelSource,
+      apiWorkerAuditReadModelTestSource
+    ),
     checkApiWorkerRateLimitRouteBoundary(
       [
         apiWorkerSource,
         apiWorkerOperationalSummaryReadModelSource,
+        apiWorkerAuditReadModelSource,
         apiWorkerDistrictLaunchUnitActionWriteModelSource,
         apiWorkerClerkWebhookWriteModelSource,
         apiWorkerAiOutboxWriteModelSource,
