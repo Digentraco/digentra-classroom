@@ -265,6 +265,11 @@ import {
   type WorkerImplementationStepStatus
 } from "./api-worker/implementationChecklistPrimitives";
 import {
+  adminNotificationStatuses,
+  adminNotificationStatusInputFromRequest,
+  type WorkerAdminNotificationStatus
+} from "./api-worker/adminNotificationPrimitives";
+import {
   WorkerAuthorizationError,
   WorkerIdempotencyAuthorizationError
 } from "./api-worker/workerErrors";
@@ -2821,8 +2826,6 @@ type WorkerRosterSyncJobInput = {
   source: WorkerRosterImportSource;
 };
 
-type WorkerAdminNotificationStatus = "unread" | "read" | "resolved";
-
 type WorkerAdminNotificationSeverity = "info" | "warning" | "critical";
 
 type WorkerAdminNotificationCategory =
@@ -2850,10 +2853,6 @@ type WorkerAdminNotification = {
   status: WorkerAdminNotificationStatus;
   tenantId: string;
   title: string;
-};
-
-type WorkerAdminNotificationStatusInput = {
-  status: Exclude<WorkerAdminNotificationStatus, "unread">;
 };
 
 type WorkerImplementationStepCategory =
@@ -3199,15 +3198,6 @@ const approvalStatuses = new Set<ApprovalStatus>([
   "approved",
   "changes_requested",
   "rejected"
-]);
-const adminNotificationStatuses = new Set<WorkerAdminNotificationStatus>([
-  "unread",
-  "read",
-  "resolved"
-]);
-const adminNotificationWritableStatuses = new Set<WorkerAdminNotificationStatusInput["status"]>([
-  "read",
-  "resolved"
 ]);
 const adminNotificationSeverities = new Set<WorkerAdminNotificationSeverity>([
   "info",
@@ -5297,54 +5287,6 @@ async function rosterSyncJobInputFromRequest(
   assertRosterSyncPayloadAllowed(input);
 
   return input;
-}
-
-async function adminNotificationStatusInputFromRequest(
-  request: Request
-): Promise<WorkerAdminNotificationStatusInput> {
-  const contentLength = request.headers.get("Content-Length");
-
-  if (contentLength && Number(contentLength) > 4096) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
-
-  if (contentType && !contentType.includes("application/json")) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const rawBody = await request.text();
-
-  if (rawBody.length > 4096) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  let parsed: unknown;
-
-  try {
-    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
-  } catch {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (!isRecord(parsed)) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const keys = Object.keys(parsed);
-
-  if (keys.some((key) => key !== "status")) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (!adminNotificationWritableStatuses.has(parsed.status as WorkerAdminNotificationStatusInput["status"])) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  return {
-    status: parsed.status as WorkerAdminNotificationStatusInput["status"]
-  };
 }
 
 async function riskRemediationPlanInputFromRequest(

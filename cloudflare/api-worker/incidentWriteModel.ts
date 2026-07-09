@@ -1,6 +1,7 @@
 import type { QueryResultRow } from "pg";
 import type { PostgresClientLike } from "./postgresTransaction";
 import { withWorkerPostgresTransaction } from "./postgresTransaction";
+import type { WorkerAdminNotificationStatus } from "./adminNotificationPrimitives";
 
 /**
  * Slice S29 extracts the enterprise incident write boundary:
@@ -77,8 +78,6 @@ type WorkerAdminNotificationCategory =
   | "policy"
   | "billing";
 type WorkerAdminNotificationSeverity = "info" | "warning" | "critical";
-type WorkerAdminNotificationStatus = "unread" | "read" | "resolved";
-
 export type WorkerSessionAuthority = JsonObject & {
   expiresAt: string;
   externalKey: string;

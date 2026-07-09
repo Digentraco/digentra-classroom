@@ -3,6 +3,9 @@ import { isRecord, nonEmptyString, stringArray } from "./requestPrimitives";
 import type { PostgresClientLike } from "./postgresTransaction";
 import { withWorkerPostgresTransaction } from "./postgresTransaction";
 import type { GeneratedResource } from "./approvalSubmissionPrimitives";
+import type { WorkerAdminNotificationStatus } from "./adminNotificationPrimitives";
+
+export type { WorkerAdminNotificationStatus } from "./adminNotificationPrimitives";
 
 /**
  * `timestampMs` is a tiny pure helper still defined only inline in the
@@ -135,7 +138,6 @@ export type PolicyDecision = {
   tenantId: string;
 };
 
-export type WorkerAdminNotificationStatus = "unread" | "read" | "resolved";
 export type WorkerAdminNotificationSeverity = "info" | "warning" | "critical";
 export type WorkerAdminNotificationCategory =
   | "roster_sync"

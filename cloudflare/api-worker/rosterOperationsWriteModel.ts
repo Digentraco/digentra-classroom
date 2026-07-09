@@ -12,6 +12,10 @@ import type {
   WorkerImplementationChecklistStatusInput,
   WorkerImplementationStepStatus
 } from "./implementationChecklistPrimitives";
+import type {
+  WorkerAdminNotificationStatus,
+  WorkerAdminNotificationStatusInput
+} from "./adminNotificationPrimitives";
 
 export type {
   WorkerRosterImportIssueStatus,
@@ -21,6 +25,10 @@ export type {
   WorkerImplementationChecklistStatusInput,
   WorkerImplementationStepStatus
 } from "./implementationChecklistPrimitives";
+export type {
+  WorkerAdminNotificationStatus,
+  WorkerAdminNotificationStatusInput
+} from "./adminNotificationPrimitives";
 
 /**
  * Slice S22 (`rosterOperationsWriteModel.ts`), the first slice of Wave 5,
@@ -464,7 +472,6 @@ export type WorkerRosterSyncRun = {
   tenantId: string;
 };
 
-export type WorkerAdminNotificationStatus = "unread" | "read" | "resolved";
 export type WorkerAdminNotificationSeverity = "info" | "warning" | "critical";
 export type WorkerAdminNotificationCategory =
   | "roster_sync"
@@ -491,10 +498,6 @@ export type WorkerAdminNotification = {
   status: WorkerAdminNotificationStatus;
   tenantId: string;
   title: string;
-};
-
-export type WorkerAdminNotificationStatusInput = {
-  status: Exclude<WorkerAdminNotificationStatus, "unread">;
 };
 
 export type WorkerImplementationStepCategory =

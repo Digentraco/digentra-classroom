@@ -14,8 +14,8 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Revalidated at Slice S44m (2026-07-10): actual 29,645 lines.
-const apiWorkerMaxLines = 29700;
+// Revalidated at Slice S44n (2026-07-10): actual 29,587 lines.
+const apiWorkerMaxLines = 29600;
 const enterpriseApiContractPath = path.join(
   rootDir,
   "src",
@@ -311,6 +311,18 @@ const apiWorkerImplementationChecklistPrimitivesTestPath = path.join(
   "cloudflare",
   "api-worker",
   "implementationChecklistPrimitives.test.ts"
+);
+const apiWorkerAdminNotificationPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "adminNotificationPrimitives.ts"
+);
+const apiWorkerAdminNotificationPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "adminNotificationPrimitives.test.ts"
 );
 const apiWorkerIdpDirectoryWriteModelPath = path.join(
   rootDir,
@@ -1542,6 +1554,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "analyticsRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "brandingWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "adminNotificationWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "adminNotificationPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "rosterImportWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "rosterImportIssueWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "rosterImportIssuePrimitives.test.ts"),
@@ -6232,6 +6245,137 @@ function checkApiWorkerImplementationChecklistPrimitivesBoundary(
   return passed("cloudflare-api-worker-implementation-checklist-primitives-boundary", {
     module: path.relative(rootDir, apiWorkerImplementationChecklistPrimitivesPath),
     tests: path.relative(rootDir, apiWorkerImplementationChecklistPrimitivesTestPath)
+  });
+}
+
+function checkApiWorkerAdminNotificationPrimitivesBoundary(
+  apiWorkerSource,
+  rosterOperationsWriteModelSource,
+  customerComplianceWriteModelSource,
+  incidentWriteModelSource,
+  templateWriteModelSource,
+  riskRemediationWriteModelSource,
+  adminNotificationPrimitivesSource,
+  adminNotificationPrimitivesTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/adminNotificationPrimitives",
+    "adminNotificationStatuses,",
+    "statusInputFromRequest: adminNotificationStatusInputFromRequest"
+  ];
+  const forbiddenWorkerFragments = [
+    "type WorkerAdminNotificationStatus =",
+    "type WorkerAdminNotificationStatusInput =",
+    "const adminNotificationStatuses =",
+    "const adminNotificationWritableStatuses =",
+    "async function adminNotificationStatusInputFromRequest("
+  ];
+  const requiredRosterWriteModelFragments = [
+    "import type {\n  WorkerAdminNotificationStatus,\n  WorkerAdminNotificationStatusInput\n} from \"./adminNotificationPrimitives\";",
+    "export type {\n  WorkerAdminNotificationStatus,\n  WorkerAdminNotificationStatusInput\n} from \"./adminNotificationPrimitives\";"
+  ];
+  const forbiddenRosterWriteModelFragments = [
+    "export type WorkerAdminNotificationStatus =",
+    "export type WorkerAdminNotificationStatusInput ="
+  ];
+  const requiredLocalTypeImport =
+    "import type { WorkerAdminNotificationStatus } from \"./adminNotificationPrimitives\";";
+  const localTypeModelSources = [
+    ["customerComplianceWriteModel", customerComplianceWriteModelSource],
+    ["incidentWriteModel", incidentWriteModelSource],
+    ["riskRemediationWriteModel", riskRemediationWriteModelSource]
+  ];
+  const missingLocalTypeImports = localTypeModelSources
+    .filter(([, source]) => !source.includes(requiredLocalTypeImport))
+    .map(([name]) => name);
+  const unsafeLocalTypeDefinitions = localTypeModelSources
+    .filter(([, source]) => source.includes("type WorkerAdminNotificationStatus ="))
+    .map(([name]) => name);
+  const requiredTemplateWriteModelFragments = [
+    requiredLocalTypeImport,
+    "export type { WorkerAdminNotificationStatus } from \"./adminNotificationPrimitives\";"
+  ];
+  const forbiddenTemplateWriteModelFragments = [
+    "export type WorkerAdminNotificationStatus ="
+  ];
+  const requiredPrimitivesFragments = [
+    "./requestPrimitives",
+    "./workerErrors",
+    "export type WorkerAdminNotificationStatus =",
+    "export type WorkerAdminNotificationStatusInput =",
+    "export const adminNotificationStatuses: ReadonlySet<WorkerAdminNotificationStatus>",
+    "export const adminNotificationWritableStatuses: ReadonlySet<",
+    "export async function adminNotificationStatusInputFromRequest(",
+    "Number(contentLength) > 4096",
+    "contentType.includes(\"application/json\")",
+    "rawBody.length > 4096",
+    "key !== \"status\"",
+    "adminNotificationWritableStatuses.has(",
+    "new WorkerAuthorizationError(400, \"invalid_request_body\")"
+  ];
+  const requiredTestFragments = [
+    "Worker admin notification primitives",
+    "owns the complete and writable notification status vocabularies",
+    "accepts the writable %s status",
+    "rejects unread, missing, unsupported, and null statuses",
+    "rejects malformed structures and unknown keys",
+    "enforces JSON content type and declared request bounds",
+    "accepts exactly 4096 body characters and rejects larger bodies"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingRosterWriteModelFragments = requiredRosterWriteModelFragments.filter(
+    (fragment) => !rosterOperationsWriteModelSource.includes(fragment)
+  );
+  const unsafeRosterWriteModelFragments = forbiddenRosterWriteModelFragments.filter((fragment) =>
+    rosterOperationsWriteModelSource.includes(fragment)
+  );
+  const missingTemplateWriteModelFragments = requiredTemplateWriteModelFragments.filter(
+    (fragment) => !templateWriteModelSource.includes(fragment)
+  );
+  const unsafeTemplateWriteModelFragments = forbiddenTemplateWriteModelFragments.filter(
+    (fragment) => templateWriteModelSource.includes(fragment)
+  );
+  const missingPrimitivesFragments = requiredPrimitivesFragments.filter(
+    (fragment) => !adminNotificationPrimitivesSource.includes(fragment)
+  );
+  const missingTestFragments = requiredTestFragments.filter(
+    (fragment) => !adminNotificationPrimitivesTestSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingRosterWriteModelFragments.length ||
+    unsafeRosterWriteModelFragments.length ||
+    missingLocalTypeImports.length ||
+    unsafeLocalTypeDefinitions.length ||
+    missingTemplateWriteModelFragments.length ||
+    unsafeTemplateWriteModelFragments.length ||
+    missingPrimitivesFragments.length ||
+    missingTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-admin-notification-primitives-boundary", {
+      missingLocalTypeImports,
+      missingPrimitivesFragments,
+      missingRosterWriteModelFragments,
+      missingTemplateWriteModelFragments,
+      missingTestFragments,
+      missingWorkerFragments,
+      unsafeLocalTypeDefinitions,
+      unsafeRosterWriteModelFragments,
+      unsafeTemplateWriteModelFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-admin-notification-primitives-boundary", {
+    module: path.relative(rootDir, apiWorkerAdminNotificationPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerAdminNotificationPrimitivesTestPath)
   });
 }
 
@@ -12053,6 +12197,8 @@ async function main() {
     apiWorkerRosterImportIssuePrimitivesTestSource,
     apiWorkerImplementationChecklistPrimitivesSource,
     apiWorkerImplementationChecklistPrimitivesTestSource,
+    apiWorkerAdminNotificationPrimitivesSource,
+    apiWorkerAdminNotificationPrimitivesTestSource,
     apiWorkerIdpDirectoryWriteModelSource,
     apiWorkerDataGovernanceWriteModelSource,
     apiWorkerTenantSettingsWriteModelSource,
@@ -12305,6 +12451,8 @@ async function main() {
       fs.readFile(apiWorkerRosterImportIssuePrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerImplementationChecklistPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerImplementationChecklistPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerAdminNotificationPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerAdminNotificationPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerIdpDirectoryWriteModelPath, "utf8"),
       fs.readFile(apiWorkerDataGovernanceWriteModelPath, "utf8"),
       fs.readFile(apiWorkerTenantSettingsWriteModelPath, "utf8"),
@@ -12554,6 +12702,7 @@ async function main() {
     apiWorkerRosterOperationsWriteModelSource,
     apiWorkerRosterImportIssuePrimitivesSource,
     apiWorkerImplementationChecklistPrimitivesSource,
+    apiWorkerAdminNotificationPrimitivesSource,
     apiWorkerIdpDirectoryWriteModelSource,
     apiWorkerDataGovernanceWriteModelSource,
     apiWorkerTenantSettingsWriteModelSource,
@@ -12969,6 +13118,16 @@ async function main() {
       apiWorkerLaunchReadinessWriteModelSource,
       apiWorkerImplementationChecklistPrimitivesSource,
       apiWorkerImplementationChecklistPrimitivesTestSource
+    ),
+    checkApiWorkerAdminNotificationPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerRosterOperationsWriteModelSource,
+      apiWorkerCustomerComplianceWriteModelSource,
+      apiWorkerIncidentWriteModelSource,
+      apiWorkerTemplateWriteModelSource,
+      apiWorkerRiskRemediationWriteModelSource,
+      apiWorkerAdminNotificationPrimitivesSource,
+      apiWorkerAdminNotificationPrimitivesTestSource
     ),
     checkApiWorkerIdpDirectoryWriteModelBoundary(
       apiWorkerSource,

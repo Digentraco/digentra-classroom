@@ -1,6 +1,7 @@
 import type { QueryResultRow } from "pg";
 import type { PostgresClientLike } from "./postgresTransaction";
 import { withWorkerPostgresTransaction } from "./postgresTransaction";
+import type { WorkerAdminNotificationStatus } from "./adminNotificationPrimitives";
 
 /**
  * Slice S30 extracts the risk remediation write boundary. The risk register
@@ -18,7 +19,6 @@ type EnterpriseRole =
   | "teacher"
   | "student"
   | "reviewer";
-type WorkerAdminNotificationStatus = "unread" | "read" | "resolved";
 type WorkerAdminNotificationSeverity = "info" | "warning" | "critical";
 type WorkerAdminNotificationCategory =
   | "roster_sync"
