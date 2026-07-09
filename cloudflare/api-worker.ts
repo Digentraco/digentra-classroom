@@ -274,6 +274,7 @@ import {
   dataSubjectRequestStatusInputFromRequest,
   type DataSubjectRequestStatus
 } from "./api-worker/dataSubjectRequestPrimitives";
+import { retryIdpDirectoryEventInputFromEventIdParam } from "./api-worker/idpDirectoryEventPrimitives";
 import {
   WorkerAuthorizationError,
   WorkerIdempotencyAuthorizationError
@@ -807,9 +808,6 @@ type WorkerRunIdpDirectoryWebhookInput = {
   signature: string;
   timestamp: string;
   users: WorkerIdpDirectoryUserRow[];
-};
-type WorkerRetryIdpDirectoryEventInput = {
-  eventId: string;
 };
 type WorkerSsoClaimsEvaluation = {
   allowed: boolean;
@@ -9940,18 +9938,6 @@ async function runIdpDirectoryWebhookInputFromRequest(
     timestamp,
     users: parsed.users.map(workerIdpDirectoryUserRow)
   };
-}
-
-function retryIdpDirectoryEventInputFromRequest(
-  eventIdParam: string
-): WorkerRetryIdpDirectoryEventInput {
-  const eventId = workerPathParam(eventIdParam);
-
-  if (!eventId.startsWith("idp_event_")) {
-    throw new WorkerAuthorizationError(400, "invalid_path_parameter");
-  }
-
-  return { eventId };
 }
 
 function nextWorkerRosterSyncRunAt(
@@ -27761,7 +27747,7 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
 
   registerWorkerIdpDirectoryEventRetryWriteRoutes(app, {
     dependencies,
-    inputFromEventIdParam: retryIdpDirectoryEventInputFromRequest,
+    inputFromEventIdParam: retryIdpDirectoryEventInputFromEventIdParam,
     isAuthorizationError(error) {
       return error instanceof WorkerAuthorizationError
         ? {

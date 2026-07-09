@@ -9,6 +9,9 @@ import {
 } from "./webhookPrimitives";
 import type { PostgresClientLike } from "./postgresTransaction";
 import { withWorkerPostgresTransaction } from "./postgresTransaction";
+import type { WorkerRetryIdpDirectoryEventInput } from "./idpDirectoryEventPrimitives";
+
+export type { WorkerRetryIdpDirectoryEventInput } from "./idpDirectoryEventPrimitives";
 
 /**
  * Slice S23 (`idpDirectoryWriteModel.ts`), the second slice of Wave 5,
@@ -394,10 +397,6 @@ export type WorkerRunIdpDirectoryWebhookInput = {
   signature: string;
   timestamp: string;
   users: WorkerIdpDirectoryUserRow[];
-};
-
-export type WorkerRetryIdpDirectoryEventInput = {
-  eventId: string;
 };
 
 export type IdpDirectorySyncRunStatus = "completed" | "blocked" | "failed";

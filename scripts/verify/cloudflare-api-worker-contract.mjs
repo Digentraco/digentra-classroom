@@ -14,7 +14,7 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Revalidated at Slice S44o (2026-07-10): actual 29,533 lines.
+// Revalidated at Slice S44p (2026-07-10): actual 29,519 lines.
 const apiWorkerMaxLines = 29600;
 const enterpriseApiContractPath = path.join(
   rootDir,
@@ -335,6 +335,18 @@ const apiWorkerDataSubjectRequestPrimitivesTestPath = path.join(
   "cloudflare",
   "api-worker",
   "dataSubjectRequestPrimitives.test.ts"
+);
+const apiWorkerIdpDirectoryEventPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "idpDirectoryEventPrimitives.ts"
+);
+const apiWorkerIdpDirectoryEventPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "idpDirectoryEventPrimitives.test.ts"
 );
 const apiWorkerIdpDirectoryWriteModelPath = path.join(
   rootDir,
@@ -1614,6 +1626,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "idpDirectoryWebhookWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "idpDirectorySyncJobRunWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "idpDirectoryEventRetryWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "idpDirectoryEventPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "idpDirectoryHardeningWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "adoptionReadinessHardeningWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "policyReadinessHardeningWriteRoutes.test.ts"),
@@ -3207,7 +3220,7 @@ function checkApiWorkerSource(source) {
     "idp.directory_sync.webhook_received",
     "payload->>'webhookReplayKey' = $3",
     "ENABLE_WORKER_IDP_DIRECTORY_EVENT_RETRY_WRITE_MODEL",
-    "retryIdpDirectoryEventInputFromRequest",
+    "retryIdpDirectoryEventInputFromEventIdParam",
     "runIdpDirectoryEventRetryInPostgres",
     "worker_idp_directory_event_retry_write_model_route_disabled",
     "idp_directory_event_retry_write_model_rollback_failed",
@@ -3524,7 +3537,7 @@ function checkApiWorkerSource(source) {
     "worker_idp_directory_sync_job_run_write_model_route_disabled",
     "idp_directory_sync_job_run_unavailable",
     "ENABLE_WORKER_IDP_DIRECTORY_EVENT_RETRY_WRITE_MODEL",
-    "retryIdpDirectoryEventInputFromRequest",
+    "retryIdpDirectoryEventInputFromEventIdParam",
     "runIdpDirectoryEventRetryInPostgres",
     "worker_idp_directory_event_retry_write_model_route_disabled",
     "idp_directory_event_retry_unavailable",
@@ -6482,6 +6495,88 @@ function checkApiWorkerDataSubjectRequestPrimitivesBoundary(
   return passed("cloudflare-api-worker-data-subject-request-primitives-boundary", {
     module: path.relative(rootDir, apiWorkerDataSubjectRequestPrimitivesPath),
     tests: path.relative(rootDir, apiWorkerDataSubjectRequestPrimitivesTestPath)
+  });
+}
+
+function checkApiWorkerIdpDirectoryEventPrimitivesBoundary(
+  apiWorkerSource,
+  idpDirectoryWriteModelSource,
+  idpDirectoryEventPrimitivesSource,
+  idpDirectoryEventPrimitivesTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/idpDirectoryEventPrimitives",
+    "inputFromEventIdParam: retryIdpDirectoryEventInputFromEventIdParam"
+  ];
+  const forbiddenWorkerFragments = [
+    "type WorkerRetryIdpDirectoryEventInput =",
+    "function retryIdpDirectoryEventInputFromRequest(",
+    "function retryIdpDirectoryEventInputFromEventIdParam("
+  ];
+  const requiredWriteModelFragments = [
+    "import type { WorkerRetryIdpDirectoryEventInput } from \"./idpDirectoryEventPrimitives\";",
+    "export type { WorkerRetryIdpDirectoryEventInput } from \"./idpDirectoryEventPrimitives\";"
+  ];
+  const forbiddenWriteModelFragments = [
+    "export type WorkerRetryIdpDirectoryEventInput ="
+  ];
+  const requiredPrimitivesFragments = [
+    "workerPathParamPattern",
+    "./workerErrors",
+    "export type WorkerRetryIdpDirectoryEventInput =",
+    "export function retryIdpDirectoryEventInputFromEventIdParam(",
+    "const eventId = eventIdParam.trim()",
+    "!workerPathParamPattern.test(eventId)",
+    "!eventId.startsWith(\"idp_event_\")",
+    "new WorkerAuthorizationError(400, \"invalid_path_parameter\")"
+  ];
+  const requiredTestFragments = [
+    "Worker IdP directory event primitives",
+    "normalizes a valid retry event identifier",
+    "accepts identifiers at the 160-character path boundary",
+    "rejects identifiers outside the IdP event namespace",
+    "rejects empty, malformed, and oversized path parameters"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingWriteModelFragments = requiredWriteModelFragments.filter(
+    (fragment) => !idpDirectoryWriteModelSource.includes(fragment)
+  );
+  const unsafeWriteModelFragments = forbiddenWriteModelFragments.filter((fragment) =>
+    idpDirectoryWriteModelSource.includes(fragment)
+  );
+  const missingPrimitivesFragments = requiredPrimitivesFragments.filter(
+    (fragment) => !idpDirectoryEventPrimitivesSource.includes(fragment)
+  );
+  const missingTestFragments = requiredTestFragments.filter(
+    (fragment) => !idpDirectoryEventPrimitivesTestSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingWriteModelFragments.length ||
+    unsafeWriteModelFragments.length ||
+    missingPrimitivesFragments.length ||
+    missingTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-idp-directory-event-primitives-boundary", {
+      missingPrimitivesFragments,
+      missingTestFragments,
+      missingWorkerFragments,
+      missingWriteModelFragments,
+      unsafeWorkerFragments,
+      unsafeWriteModelFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-idp-directory-event-primitives-boundary", {
+    module: path.relative(rootDir, apiWorkerIdpDirectoryEventPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerIdpDirectoryEventPrimitivesTestPath)
   });
 }
 
@@ -12307,6 +12402,8 @@ async function main() {
     apiWorkerAdminNotificationPrimitivesTestSource,
     apiWorkerDataSubjectRequestPrimitivesSource,
     apiWorkerDataSubjectRequestPrimitivesTestSource,
+    apiWorkerIdpDirectoryEventPrimitivesSource,
+    apiWorkerIdpDirectoryEventPrimitivesTestSource,
     apiWorkerIdpDirectoryWriteModelSource,
     apiWorkerDataGovernanceWriteModelSource,
     apiWorkerTenantSettingsWriteModelSource,
@@ -12563,6 +12660,8 @@ async function main() {
       fs.readFile(apiWorkerAdminNotificationPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerDataSubjectRequestPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerDataSubjectRequestPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerIdpDirectoryEventPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerIdpDirectoryEventPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerIdpDirectoryWriteModelPath, "utf8"),
       fs.readFile(apiWorkerDataGovernanceWriteModelPath, "utf8"),
       fs.readFile(apiWorkerTenantSettingsWriteModelPath, "utf8"),
@@ -12814,6 +12913,7 @@ async function main() {
     apiWorkerImplementationChecklistPrimitivesSource,
     apiWorkerAdminNotificationPrimitivesSource,
     apiWorkerDataSubjectRequestPrimitivesSource,
+    apiWorkerIdpDirectoryEventPrimitivesSource,
     apiWorkerIdpDirectoryWriteModelSource,
     apiWorkerDataGovernanceWriteModelSource,
     apiWorkerTenantSettingsWriteModelSource,
@@ -13245,6 +13345,12 @@ async function main() {
       apiWorkerDataGovernanceWriteModelSource,
       apiWorkerDataSubjectRequestPrimitivesSource,
       apiWorkerDataSubjectRequestPrimitivesTestSource
+    ),
+    checkApiWorkerIdpDirectoryEventPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerIdpDirectoryWriteModelSource,
+      apiWorkerIdpDirectoryEventPrimitivesSource,
+      apiWorkerIdpDirectoryEventPrimitivesTestSource
     ),
     checkApiWorkerIdpDirectoryWriteModelBoundary(
       apiWorkerSource,
