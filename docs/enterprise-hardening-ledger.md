@@ -32,6 +32,13 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `64ee501` recorded Slice S44a continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `b8caf5b` runtime-guard extraction, verifier-drift correction, unchanged
+  31,400 ratchet, local verification evidence, and no-remote-state boundary
+  survive context compaction and satisfy the continuity-ledger gate.
+
 - 2026-07-09: Commit `b8caf5b` completed Slice S44a, the first measured Wave
   10 shell-reduction sub-slice (`docs/enterprise-worker-monolith-split-plan.md`).
   The pure production host allowlist and forbidden runtime-binding custody
