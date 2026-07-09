@@ -32,6 +32,43 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commits `bec0702` (refactor) and `7479920` (plan status)
+  landed Slice S24
+  (`docs/enterprise-worker-monolith-split-plan.md` Wave 6), extracting all six
+  data-governance/report-export write functions --
+  `createDataRetentionRunInPostgres`, `createDataExportInPostgres`,
+  `createReportExportInPostgres`, `createDataSubjectRequestInPostgres`,
+  `updateDataSubjectRequestStatusInPostgres`, and
+  `hardenDataGovernanceReadinessInPostgres` -- from
+  `cloudflare/api-worker.ts` into the new
+  `cloudflare/api-worker/dataGovernanceWriteModel.ts` (1,816 lines), with 12
+  focused tests in `dataGovernanceWriteModel.test.ts`.
+
+  This slice deliberately kept the shared report-export helper family
+  (`workerReportExportPeriod`, `readWorkerReportExportMetrics`,
+  `generatedWorkerReportExportExternalKey`, audit metadata, and record-write
+  helpers) injected from the entrypoint instead of moving it, because those
+  helpers still have non-S24 callers in inline renewal/readiness report export
+  flows. `scripts/dev/verify-extraction-range.py` was used before deletion to
+  catch that shared/exclusive boundary, matching the S20/S22/S23 lesson that
+  physical adjacency is not ownership.
+
+  `scripts/verify/cloudflare-api-worker-contract.mjs` now enforces the
+  `cloudflare-api-worker-data-governance-write-model-boundary`, includes
+  `dataGovernanceWriteModel.ts` in the route/rate-limit combined source, and
+  registers `dataGovernanceWriteModel.test.ts` in the behavior suite.
+  Verification passed locally: focused S24 module tests 12/12, focused
+  route+model suite 56/56, `npm run typecheck -- --pretty false`,
+  `npm run verify:cloudflare-api-worker` 56/56 with 163 behavior files / 2,889
+  tests, full `npm test` 594 files / 5,555 tests, and `git diff --check`.
+  The Worker line-budget report now counts `cloudflare/api-worker.ts` at 42,308
+  lines with 7,092 lines of headroom under the 49,400 ratchet.
+
+  No Cloudflare publish, protected GitHub environment mutation, Clerk/KMS
+  credential mutation, managed PostgreSQL smoke, live IdP/provider call, or
+  other remote production state change was performed. This is local regression
+  and static-boundary evidence only; live production evidence gates remain open.
+
 - 2026-07-09: Commits `2dba43d6` (test) and `9e4d3f9f`
   (refactor) landed Slice S23 (`docs/enterprise-worker-monolith-split-plan.md`
   Wave 5, second slice), extracting all six IdP-directory sync/webhook/
