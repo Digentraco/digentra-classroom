@@ -252,6 +252,12 @@ const apiWorkerRosterOperationsWriteModelPath = path.join(
   "api-worker",
   "rosterOperationsWriteModel.ts"
 );
+const apiWorkerIdpDirectoryWriteModelPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "idpDirectoryWriteModel.ts"
+);
 const apiWorkerInvitationAcceptWriteRoutesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1290,7 +1296,8 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "lmsSyncWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "approvalsWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "curriculumWriteModel.test.ts"),
-  path.join("cloudflare", "api-worker", "rosterOperationsWriteModel.test.ts")
+  path.join("cloudflare", "api-worker", "rosterOperationsWriteModel.test.ts"),
+  path.join("cloudflare", "api-worker", "idpDirectoryWriteModel.test.ts")
 ];
 const packageJsonPath = path.join(rootDir, "package.json");
 const serverApiDir = path.join(rootDir, "server", "api");
@@ -5306,6 +5313,120 @@ function checkApiWorkerRosterOperationsWriteModelBoundary(
   });
 }
 
+function checkApiWorkerIdpDirectoryWriteModelBoundary(
+  apiWorkerSource,
+  idpDirectoryWriteModelSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/idpDirectoryWriteModel",
+    "createIdpDirectoryWriteModel",
+    "hardenIdpDirectoryReadinessInPostgres",
+    "runIdpDirectoryEventRetryInPostgres",
+    "runIdpDirectorySyncInPostgres",
+    "runIdpDirectorySyncJobInPostgres",
+    "runIdpDirectoryWebhookInPostgres",
+    "upsertIdpDirectorySyncJobInPostgres"
+  ];
+  const requiredModuleFragments = [
+    "const idpDirectorySyncJobForUpdateSql =",
+    "const idpDirectoryEventForUpdateSql =",
+    "const idpDirectorySyncRunForUpdateSql =",
+    "const idpDirectoryWebhookEventByReplayKeyForUpdateSql =",
+    "const idpDirectoryWebhookSecretForUpdateSql =",
+    "const idpDirectoryWebhookSecretUpsertSql =",
+    "const idpDirectoryHardeningStaffForUpdateSql =",
+    "const idpDirectorySyncStaffForUpdateSql =",
+    "const idpDirectorySyncActiveSessionsForUpdateSql =",
+    "const idpDirectorySyncStaffUpsertSql =",
+    "function workerIdpDirectoryAdapterFromProviderName(",
+    "function workerIdpDirectorySyncJobStatus(",
+    "function assertNoIdpDirectoryJobSecretPayloadFields(",
+    "async function workerIdpDirectorySyncJobFromOperationalRow(",
+    "function workerIdpDirectoryEventStatus(",
+    "function workerIdpDirectoryEventTrigger(",
+    "function workerIdpDirectoryEventInteger(",
+    "function assertWorkerIdpDirectoryTimestampOrder(",
+    "async function workerIdpDirectoryEventFromOperationalRow(",
+    "function workerIdpDirectorySyncRunPayloadError(",
+    "function workerIdpDirectorySyncRunStatus(",
+    "function workerIdpDirectorySyncRunSummary(",
+    "async function workerIdpDirectorySyncRunFromOperationalRow(",
+    "function workerIdpDirectoryWebhookPayload(",
+    "async function upsertWorkerIdpDirectoryWebhookSecret(",
+    "async function readWorkerIdpDirectoryWebhookSecret(",
+    "function snapshotLikeIdpDirectoryUsers(",
+    "async function workerIdpDirectorySyncJobIdForCreate(",
+    "function ensureWorkerIdpDirectorySyncJobInput(",
+    "async function buildWorkerIdpDirectorySyncJob(",
+    "function workerIdpDirectorySyncJobRecordWrite(",
+    "function workerIdpDirectorySyncJobAuditMetadata(",
+    "async function workerIdpDirectoryEventPayloadHash(",
+    "function workerIdpDirectoryEventId(",
+    "function normalizeWorkerIdpDirectoryEventUsers(",
+    "async function buildWorkerIdpDirectoryEvent(",
+    "function workerIdpDirectoryEventRecordWrite(",
+    "function workerIdpDirectoryEventQueuedAuditMetadata(",
+    "function workerIdpDirectoryEventRetriedAuditMetadata(",
+    "function markWorkerIdpDirectoryEventProcessing(",
+    "function nextWorkerIdpDirectoryRetryAt(",
+    "function finalizeWorkerIdpDirectoryEvent(",
+    "function workerIdpDirectorySyncJobStatusAfterRun(",
+    "function workerIdpDirectorySyncJobAfterRun(",
+    "function workerIdpDirectoryStaffRowEmail(",
+    "function workerIdpDirectoryHardeningUsers(",
+    "function workerIdpDirectorySyncRunId(",
+    "function buildWorkerIdpDirectorySyncRun(",
+    "function workerIdpDirectorySyncRunRecordWrite(",
+    "function workerIdpDirectorySyncRunAuditMetadata(",
+    "function workerIdpDirectoryStaffStatus(",
+    "function workerIdpDirectoryStaffAccountFromRow(",
+    "function workerIdpDirectoryClaimsFromUser(",
+    "function sameWorkerRoleSet(",
+    "function workerIdpDirectoryIssue(",
+    "async function resolveWorkerIdpDirectoryOrganizationUnit(",
+    "async function prepareWorkerIdpDirectorySync(",
+    "function buildWorkerPreparedIdpDirectorySyncRun(",
+    "async function idpDirectorySyncGeneratedExternalKey(",
+    "function idpDirectorySyncUserMetadata(",
+    "function idpDirectorySyncRunAuditMetadata(",
+    "async function applyWorkerPreparedIdpDirectorySync(",
+    "async function runWorkerIdpDirectorySyncInTransaction(",
+    "async function runIdpDirectorySyncInPostgres(",
+    "async function upsertIdpDirectorySyncJobInPostgres(",
+    "async function runIdpDirectorySyncJobInPostgres(",
+    "function workerIdpDirectoryWebhookAuthority(",
+    "async function runIdpDirectoryWebhookInPostgres(",
+    "async function runIdpDirectoryEventRetryInPostgres(",
+    "async function hardenIdpDirectoryReadinessInPostgres("
+  ];
+  const forbiddenWorkerFragments = requiredModuleFragments;
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingModuleFragments = requiredModuleFragments.filter(
+    (fragment) => !idpDirectoryWriteModelSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    missingModuleFragments.length ||
+    unsafeWorkerFragments.length
+  ) {
+    return failed("cloudflare-api-worker-idp-directory-write-model-boundary", {
+      missingModuleFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-idp-directory-write-model-boundary", {
+    boundary: path.relative(rootDir, apiWorkerIdpDirectoryWriteModelPath)
+  });
+}
+
 function checkApiWorkerRequestPrimitivesBoundary(
   apiWorkerSource,
   requestPrimitivesSource,
@@ -5606,12 +5727,12 @@ function checkApiWorkerSecretPrimitivesBoundary(
   secretPrimitivesTestSource
 ) {
   const requiredWorkerFragments = [
-    "./api-worker/secretPrimitives",
+    "./secretPrimitives",
     "requiredWorkerSecretEnv(",
     "encryptWorkerSecret({",
     "decryptWorkerSecret({",
-    "new WorkerAuthorizationError(503, code)",
-    "new WorkerAuthorizationError(409, \"idp_directory_webhook_secret_invalid\")"
+    "dependencies.createAuthorizationError(503, code)",
+    "dependencies.createAuthorizationError(409, \"idp_directory_webhook_secret_invalid\")"
   ];
   const forbiddenWorkerFragments = [
     "function requiredWorkerSecretEnv(",
@@ -8260,6 +8381,7 @@ async function main() {
     apiWorkerApprovalsWriteModelSource,
     apiWorkerCurriculumWriteModelSource,
     apiWorkerRosterOperationsWriteModelSource,
+    apiWorkerIdpDirectoryWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -8452,6 +8574,7 @@ async function main() {
       fs.readFile(apiWorkerApprovalsWriteModelPath, "utf8"),
       fs.readFile(apiWorkerCurriculumWriteModelPath, "utf8"),
       fs.readFile(apiWorkerRosterOperationsWriteModelPath, "utf8"),
+      fs.readFile(apiWorkerIdpDirectoryWriteModelPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteModelPath, "utf8"),
@@ -8645,6 +8768,7 @@ async function main() {
     apiWorkerApprovalsWriteModelSource,
     apiWorkerCurriculumWriteModelSource,
     apiWorkerRosterOperationsWriteModelSource,
+    apiWorkerIdpDirectoryWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -8782,12 +8906,12 @@ async function main() {
       apiWorkerResponsePrimitivesTestSource
     ),
     checkApiWorkerCryptoPrimitivesBoundary(
-      apiWorkerSource,
+      apiWorkerRouteSource,
       apiWorkerCryptoPrimitivesSource,
       apiWorkerCryptoPrimitivesTestSource
     ),
     checkApiWorkerSecretPrimitivesBoundary(
-      apiWorkerSource,
+      apiWorkerRouteSource,
       apiWorkerSecretPrimitivesSource,
       apiWorkerSecretPrimitivesTestSource
     ),
@@ -8804,7 +8928,7 @@ async function main() {
       apiWorkerSsoJwtPrimitivesTestSource
     ),
     checkApiWorkerWebhookPrimitivesBoundary(
-      apiWorkerSource,
+      apiWorkerRouteSource,
       apiWorkerWebhookPrimitivesSource,
       apiWorkerWebhookPrimitivesTestSource
     ),
@@ -8962,6 +9086,10 @@ async function main() {
       apiWorkerSource,
       apiWorkerRosterOperationsWriteModelSource
     ),
+    checkApiWorkerIdpDirectoryWriteModelBoundary(
+      apiWorkerSource,
+      apiWorkerIdpDirectoryWriteModelSource
+    ),
     checkApiWorkerSnapshotBoundary(apiWorkerRouteSource, apiWorkerSnapshotReadModelSource),
     checkApiWorkerRateLimitRouteBoundary(
       [
@@ -8988,7 +9116,8 @@ async function main() {
         apiWorkerLmsSyncWriteModelSource,
         apiWorkerApprovalsWriteModelSource,
         apiWorkerCurriculumWriteModelSource,
-        apiWorkerRosterOperationsWriteModelSource
+        apiWorkerRosterOperationsWriteModelSource,
+        apiWorkerIdpDirectoryWriteModelSource
       ].join("\n"),
       apiWorkerTestSource,
       apiWorkerPostgresTransactionSource,
