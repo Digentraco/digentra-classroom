@@ -86,7 +86,7 @@ Out of scope (do not touch during this plan):
 The route layer is done. This plan is exclusively about the **command/query
 layer and the shell**.
 
-### 3a. Current status (2026-07-09, commit `fb93b236` -- Slice S42 landed, Wave 9 helper extraction closed)
+### 3a. Current status (2026-07-09, commit `cdca0e54` -- Slice S43 landed, Wave 10 next)
 
 Per section 2 rule 1, the verifier report is the source of truth; this table
 is a convenience snapshot refreshed at each wave close, not a replacement for
@@ -97,8 +97,9 @@ section 2 rule 2 regardless of this table.
 
 | Metric | Value | Source |
 | --- | --- | --- |
-| `cloudflare/api-worker.ts` lines | 31,565 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
+| `cloudflare/api-worker.ts` lines | 31,345 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
 | Total functions in entrypoint | 710 | `rg -c '^(async )?function '` |
+| Top-level type aliases | 329 total / 0 zero-consumer | identifier reference-count audit + S43 verifier gate |
 | Write commands `*InPostgres` still inline | 0 | `rg -c '^async function \w+InPostgres\('` |
 | Read models `read*FromPostgres` still inline | 0 | `rg -c '^async function read\w+FromPostgres\('` |
 | SQL constants `*Sql` still inline | 87 | `rg -c '^const \w+Sql = '` |
@@ -107,10 +108,10 @@ section 2 rule 2 regardless of this table.
 | Worker behavior tests (contract-scoped) | 181 files / 3,011 tests, all green | `work/cloudflare-api-worker-contract-report.json` |
 | Full repo test suite | 612 files / 5,677 tests, all green | `npm test` |
 | Route migration status | 138 canonical, 138 moved, 0 missing writes | contract report (unchanged — route layer was already done) |
-| `verify:cloudflare-api-worker` checks | 74/74 passing | contract report |
-| Waves closed | 1–9 helper extraction; S43 direct-import cleanup next | this plan + hardening ledger |
+| `verify:cloudflare-api-worker` checks | 75/75 passing | contract report |
+| Waves closed | 1–9 plus S43 bridge cleanup; Wave 10 S44 shell reduction next | this plan + hardening ledger |
 
-Since baseline: entrypoint down 32,489 lines (-50.7%), 631 functions removed,
+Since baseline: entrypoint down 32,709 lines (-51.1%), 631 functions removed,
 97 `*InPostgres` commands and all 40 `read*FromPostgres` models extracted, 195 SQL
 constants moved with their owners before S40, then 3 session/RBAC SQL constants
 moved with the authority boundary and 4 API idempotency SQL constants moved in
@@ -431,6 +432,15 @@ After Wave 9, write models may switch from DI of these helpers to direct
 module imports **in a dedicated slice** (S43), updating verifier fragments
 accordingly — still behavior-preserving.
 
+S43 landed in `cdca0e54` after reviewing that option. Direct imports were not
+forced because session authority and idempotency remain runtime-configured
+through Worker-owned error/rate-limit/time dependencies; duplicating their
+factories inside write models would weaken the single wiring boundary. Instead,
+S43 removed 22 zero-consumer type aliases whose canonical definitions already
+live in the extracted write-model/primitive modules. The new
+`cloudflare-api-worker-shell-dead-type-boundary` requires those canonical
+definitions and prevents duplicate aliases from returning to the shell.
+
 ### Wave 10 — Shell reduction, ratchet finalization, ledger reconciliation
 
 - S44: sweep remaining inline helpers/types that now have zero entrypoint
@@ -492,7 +502,9 @@ against the same fixture/report before deleting any orchestration logic.
   S42 held the same `31600` ceiling (actual: 31,565 lines, commit
   `fb93b236`) because the enqueue helper moved from the already-extracted Fal
   model into a shared module and the Worker gained only explicit Fal/Clerk
-  wiring; raising the ratchet was neither necessary nor permitted.
+  wiring; raising the ratchet was neither necessary nor permitted. S43 then
+  tightened the ratchet to `31400` after dead shell types were removed (actual:
+  31,345 lines, commit `cdca0e54`).
 - Expected trajectory (indicative, not contractual, re-baselined from the
   Wave 4 actual): W5–W6 ≈ 47k, W7 ≈ 40k, W8 ≈ 31k, W9 ≈ 27k, W10 = measured
   floor.

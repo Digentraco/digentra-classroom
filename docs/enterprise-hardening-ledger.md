@@ -32,6 +32,38 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `cdca0e5` completed Slice S43's Wave 10 bridge cleanup
+  (`docs/enterprise-worker-monolith-split-plan.md`) without changing runtime
+  behavior. The planned direct-import conversion was reviewed but deliberately
+  not forced: session-authority and idempotency factories still require the
+  Worker-owned runtime error, rate-limit, and clock dependencies, while the
+  S42 outbox boundary intentionally shares one configured enqueue instance
+  between Fal and Clerk consumers.
+
+  A test-first static ownership gate,
+  `cloudflare-api-worker-shell-dead-type-boundary`, captured RED while duplicate
+  shell aliases remained. An identifier reference-count audit then removed 15
+  initially dead and 7 transitively dead top-level type aliases whose canonical
+  definitions already live in `aiProviderCredentialPrimitives.ts`,
+  `aiOutboxEventPrimitives.ts`, `launchReadinessWriteModel.ts`,
+  `launchWorkOrderWriteModel.ts`, `tenantSettingsWriteModel.ts`, or
+  `dataGovernanceWriteModel.ts`. The repeated audit now measures 329 top-level
+  type aliases with zero single-reference/dead aliases. The verifier requires
+  the canonical definitions and prevents all 22 duplicate aliases from
+  returning to `cloudflare/api-worker.ts`.
+
+  No runtime function, SQL statement, route, import wiring, transaction/RLS
+  boundary, authorization order, or response behavior changed. The monotonic
+  line ratchet was tightened from 31,600 to 31,400 after the entrypoint reached
+  31,345 lines. Local verification passed: the captured RED static gate,
+  repeated transitive reference audits, `npx tsc --noEmit --pretty false`,
+  `npm run verify:cloudflare-api-worker` 75/75 with 181 behavior files / 3,011
+  tests, full `npm test` 612 files / 5,677 tests, `npm audit
+  --audit-level=high`, and diff checks. No Cloudflare publish, protected
+  environment change, credential mutation, or managed PostgreSQL smoke was
+  performed. S44 measured shell decomposition is next; independent exhaustive
+  security review and live production evidence remain pending.
+
 - 2026-07-09: Commit `7f1a2f5` recorded Slice S42 continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the
