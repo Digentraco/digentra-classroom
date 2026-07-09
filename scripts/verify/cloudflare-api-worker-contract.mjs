@@ -1194,6 +1194,18 @@ const apiWorkerSnapshotReadModelPath = path.join(
   "api-worker",
   "snapshotReadModel.ts"
 );
+const apiWorkerOperationalSummaryReadModelPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "operationalSummaryReadModel.ts"
+);
+const apiWorkerOperationalSummaryReadModelTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "operationalSummaryReadModel.test.ts"
+);
 const apiWorkerTestPath = path.join(rootDir, "cloudflare", "api-worker.test.ts");
 const apiWorkerQueueTestPath = path.join(
   rootDir,
@@ -1307,6 +1319,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "launchWorkOrderSlaReviewWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "launchOperationsPolicyWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "operationalReadRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "operationalSummaryReadModel.test.ts"),
   path.join("cloudflare", "api-worker", "organizationUnitCreateWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "organizationUnitUpdateWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "queueReadRoutes.test.ts"),
@@ -8297,19 +8310,238 @@ function checkApiWorkerSnapshotBoundary(apiWorkerSource, snapshotSource) {
   });
 }
 
-function topLevelFunctionSource(source, functionName) {
-  const start = source.indexOf(`async function ${functionName}(`);
+function checkApiWorkerOperationalSummaryReadModelBoundary(
+  apiWorkerSource,
+  operationalSummaryReadModelSource,
+  operationalSummaryReadModelTestSource
+) {
+  const operationalSummaryFunctions = [
+    "readServiceHealthSummaryFromPostgres",
+    "readContinuitySummaryFromPostgres",
+    "readSupportSlaSummaryFromPostgres",
+    "readAccessibilitySummaryFromPostgres",
+    "readLegalPrivacySummaryFromPostgres"
+  ];
+  const requiredWorkerFragments = [
+    "./api-worker/operationalSummaryReadModel",
+    "createOperationalSummaryReadModel<ApiWorkerConfig>",
+    "authorizeWorkerSessionForRoute",
+    "requiredSessionProof: requiredWorkerSessionProof",
+    "tenantExternalKeyToUuid: workerLegacyIdToUuid",
+    ...operationalSummaryFunctions
+  ];
+  const requiredReadModelFragments = [
+    "export function createOperationalSummaryReadModel",
+    "const serviceHealthReadModelSql",
+    "const continuityReadModelSql",
+    "const supportSlaReadModelSql",
+    "const accessibilityReadModelSql",
+    "const legalPrivacyReadModelSql",
+    "const continuityRecordTypes",
+    "service_health_check",
+    "continuity_backup",
+    "restore_drill",
+    "support_case",
+    "accessibility_artifact",
+    "legal_document",
+    "SELECT set_config('app.tenant_id', $1, true)",
+    "permission: \"enterprise.read\"",
+    "withWorkerPostgresTransaction({",
+    "dependencies.requiredSessionProof(input.request)",
+    "dependencies.tenantExternalKeyToUuid(",
+    "service_health_read_model_rollback_failed",
+    "continuity_read_model_rollback_failed",
+    "support_sla_read_model_rollback_failed",
+    "accessibility_read_model_rollback_failed",
+    "legal_privacy_read_model_rollback_failed",
+    "invalid_${input.context}_tenant",
+    "context: \"accessibility_artifact\""
+  ];
+  const requiredTestFragments = [
+    "describe(\"operationalSummaryReadModel\"",
+    "reads service health with tenant RLS before authorization and projection",
+    "reads continuity backups and restore drills with bounded record types",
+    "projects support, accessibility, and legal summaries with tenant authority",
+    "fails closed when an operational record payload belongs to another tenant",
+    "rolls back database failures without logging the connection string",
+    "tenantExternalKeyToUuid",
+    "SELECT set_config('app.tenant_id', $1, true)",
+    "invalid_accessibility_artifact_tenant"
+  ];
+  const forbiddenWorkerFragments = [
+    "const serviceHealthReadModelSql =",
+    "const continuityReadModelSql =",
+    "const supportSlaReadModelSql =",
+    "const accessibilityReadModelSql =",
+    "const legalPrivacyReadModelSql =",
+    "async function readServiceHealthSummaryFromPostgres(input:",
+    "async function readContinuitySummaryFromPostgres(input:",
+    "async function readSupportSlaSummaryFromPostgres(input:",
+    "async function readAccessibilitySummaryFromPostgres(input:",
+    "async function readLegalPrivacySummaryFromPostgres(input:",
+    "function serviceHealthStatus(",
+    "function supportCaseCategory(",
+    "function legalDocumentStatus("
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingReadModelFragments = requiredReadModelFragments.filter(
+    (fragment) => !operationalSummaryReadModelSource.includes(fragment)
+  );
+  const missingTestFragments = requiredTestFragments.filter(
+    (fragment) => !operationalSummaryReadModelTestSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
 
-  if (start === -1) {
+  if (
+    missingWorkerFragments.length ||
+    missingReadModelFragments.length ||
+    missingTestFragments.length ||
+    unsafeWorkerFragments.length
+  ) {
+    return failed("cloudflare-api-worker-operational-summary-read-model-boundary", {
+      missingReadModelFragments,
+      missingTestFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-operational-summary-read-model-boundary", {
+    boundary: path.relative(rootDir, apiWorkerOperationalSummaryReadModelPath),
+    tests: path.relative(rootDir, apiWorkerOperationalSummaryReadModelTestPath)
+  });
+}
+
+function findFunctionClosingBrace(source, openingBraceIndex) {
+  let depth = 0;
+  let quote = "";
+  let escaped = false;
+  let inLineComment = false;
+  let inBlockComment = false;
+
+  for (let index = openingBraceIndex; index < source.length; index += 1) {
+    const character = source[index];
+    const nextCharacter = source[index + 1] ?? "";
+
+    if (inLineComment) {
+      if (character === "\n") {
+        inLineComment = false;
+      }
+      continue;
+    }
+
+    if (inBlockComment) {
+      if (character === "*" && nextCharacter === "/") {
+        inBlockComment = false;
+        index += 1;
+      }
+      continue;
+    }
+
+    if (quote) {
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (character === "\\") {
+        escaped = true;
+        continue;
+      }
+      if (character === quote) {
+        quote = "";
+      }
+      continue;
+    }
+
+    if (character === "/" && nextCharacter === "/") {
+      inLineComment = true;
+      index += 1;
+      continue;
+    }
+
+    if (character === "/" && nextCharacter === "*") {
+      inBlockComment = true;
+      index += 1;
+      continue;
+    }
+
+    if (character === "\"" || character === "'" || character === "`") {
+      quote = character;
+      continue;
+    }
+
+    if (character === "{") {
+      depth += 1;
+      continue;
+    }
+
+    if (character === "}") {
+      depth -= 1;
+
+      if (depth === 0) {
+        return index;
+      }
+    }
+  }
+
+  return -1;
+}
+
+function topLevelFunctionSource(source, functionName) {
+  const signatureMatches = [
+    `async function ${functionName}(`,
+    `const ${functionName} = async (`,
+    `  const ${functionName} = async (`
+  ]
+    .map((signature) => ({
+      index: source.indexOf(signature),
+      signature
+    }))
+    .filter((match) => match.index !== -1)
+    .sort((left, right) => left.index - right.index);
+  const match = signatureMatches[0];
+
+  if (!match) {
     return "";
   }
 
-  const nextAsyncFunction = source.indexOf("\nasync function ", start + 1);
-  const nextFunction = source.indexOf("\nfunction ", start + 1);
-  const endCandidates = [nextAsyncFunction, nextFunction]
-    .filter((index) => index > start)
-    .sort((left, right) => left - right);
-  const end = endCandidates[0] ?? source.length;
+  const start = match.index;
+
+  if (match.signature.startsWith("async function ")) {
+    const endCandidates = [
+      source.indexOf("\nasync function ", start + 1),
+      source.indexOf("\n  async function ", start + 1),
+      source.indexOf("\nfunction ", start + 1),
+      source.indexOf("\n  function ", start + 1)
+    ]
+      .filter((index) => index > start)
+      .sort((left, right) => left - right);
+    const end = endCandidates[0] ?? source.length;
+
+    return source.slice(start, end);
+  }
+
+  const openingBrace = source.indexOf("{", start + match.signature.length);
+
+  if (openingBrace === -1) {
+    return "";
+  }
+
+  const closingBrace = findFunctionClosingBrace(source, openingBrace);
+
+  if (closingBrace === -1) {
+    return "";
+  }
+
+  const semicolonAfterFunction = source.indexOf(";", closingBrace + 1);
+  const end =
+    match.signature.includes("= async") && semicolonAfterFunction !== -1
+      ? semicolonAfterFunction + 1
+      : closingBrace + 1;
 
   return source.slice(start, end);
 }
@@ -9310,6 +9542,8 @@ async function main() {
     apiWorkerGenerateResourcePrimitivesSource,
     apiWorkerGenerateResourcePrimitivesTestSource,
     apiWorkerSnapshotReadModelSource,
+    apiWorkerOperationalSummaryReadModelSource,
+    apiWorkerOperationalSummaryReadModelTestSource,
     apiWorkerTestSource,
     apiWorkerQueueTestSource,
     packageJsonSource
@@ -9514,6 +9748,8 @@ async function main() {
       fs.readFile(apiWorkerGenerateResourcePrimitivesPath, "utf8"),
       fs.readFile(apiWorkerGenerateResourcePrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerSnapshotReadModelPath, "utf8"),
+      fs.readFile(apiWorkerOperationalSummaryReadModelPath, "utf8"),
+      fs.readFile(apiWorkerOperationalSummaryReadModelTestPath, "utf8"),
       fs.readFile(apiWorkerTestPath, "utf8"),
       fs.readFile(apiWorkerQueueTestPath, "utf8"),
       fs.readFile(packageJsonPath, "utf8")
@@ -9667,7 +9903,8 @@ async function main() {
     apiWorkerTenantExportPolicyWriteRoutesSource,
     apiWorkerTenantPlanWriteRoutesSource,
     apiWorkerTenantSecurityPolicyWriteRoutesSource,
-    apiWorkerSnapshotRoutesSource
+    apiWorkerSnapshotRoutesSource,
+    apiWorkerOperationalSummaryReadModelSource
   ].join("\n");
   const checks = [
     checkProductionHostnameGuard(),
@@ -9921,9 +10158,15 @@ async function main() {
       apiWorkerLaunchReadinessWriteModelTestSource
     ),
     checkApiWorkerSnapshotBoundary(apiWorkerRouteSource, apiWorkerSnapshotReadModelSource),
+    checkApiWorkerOperationalSummaryReadModelBoundary(
+      apiWorkerSource,
+      apiWorkerOperationalSummaryReadModelSource,
+      apiWorkerOperationalSummaryReadModelTestSource
+    ),
     checkApiWorkerRateLimitRouteBoundary(
       [
         apiWorkerSource,
+        apiWorkerOperationalSummaryReadModelSource,
         apiWorkerDistrictLaunchUnitActionWriteModelSource,
         apiWorkerClerkWebhookWriteModelSource,
         apiWorkerAiOutboxWriteModelSource,
