@@ -32,6 +32,43 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commits `a7ac746` (refactor) and `54aa098` (plan status)
+  landed Slice S25
+  (`docs/enterprise-worker-monolith-split-plan.md` Wave 7), extracting eight
+  tenant-admin / launch settings write functions -- `updateTenantPlanInPostgres`,
+  `createOrganizationUnitInPostgres`, `updateOrganizationUnitInPostgres`,
+  `updateTenantSecurityPolicyInPostgres`, `updateSchoolBrandingInPostgres`,
+  `updateWorkspaceModeInPostgres`, `updateTenantExportPolicyInPostgres`, and
+  `updateLaunchOperationsPolicyInPostgres` -- from `cloudflare/api-worker.ts`
+  into the new `cloudflare/api-worker/tenantSettingsWriteModel.ts` (1,588 lines),
+  with 8 focused tests in `tenantSettingsWriteModel.test.ts`.
+
+  This slice deliberately kept the shared tenant-plan/security-policy helper
+  family (`tenantPlanForUpdateSql`, `tenantPlanUsageSql`, `tenantPlanUpdateSql`,
+  tenant plan row/audit mappers, `tenantSecurityPolicyForUpdateSql`,
+  `tenantSecurityPolicyUpdateSql`, tenant security policy row/audit mappers, and
+  `organizationUnitForUpdateSql`) injected from the entrypoint instead of moving
+  it, because adoption/launch/readiness, SSO, and other still-inline flows keep
+  non-S25 callers. The new module owns only the S25-exclusive tenant settings SQL,
+  organization-unit mutation helpers, workspace mode mutation helpers, branding /
+  export / launch audit metadata, and the eight extracted mutation functions.
+
+  `scripts/verify/cloudflare-api-worker-contract.mjs` now enforces the
+  `cloudflare-api-worker-tenant-settings-write-model-boundary`, includes
+  `tenantSettingsWriteModel.ts` in the route/rate-limit combined source, and
+  registers `tenantSettingsWriteModel.test.ts` in the behavior suite.
+  Verification passed locally: focused S25 module tests 8/8, focused route+model
+  suite 53/53, `npm run typecheck -- --pretty false`,
+  `npm run verify:cloudflare-api-worker` 57/57 with 164 behavior files / 2,897
+  tests, full `npm test` 595 files / 5,563 tests, and `git diff --check`.
+  The Worker line-budget report now counts `cloudflare/api-worker.ts` at 41,123
+  lines with 8,277 lines of headroom under the 49,400 ratchet.
+
+  No Cloudflare publish, protected GitHub environment mutation, Clerk/KMS
+  credential mutation, managed PostgreSQL smoke, live IdP/provider call, or
+  other remote production state change was performed. This is local regression
+  and static-boundary evidence only; live production evidence gates remain open.
+
 - 2026-07-09: Commits `bec0702` (refactor) and `7479920` (plan status)
   landed Slice S24
   (`docs/enterprise-worker-monolith-split-plan.md` Wave 6), extracting all six
