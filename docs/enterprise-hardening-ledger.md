@@ -32,6 +32,13 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `1e70b7a` recorded Slice S34 continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `a6a4a0f` queue read-model extraction, S34 verifier evidence, ratchet
+  posture, and no-remote-state boundary survive context compaction and satisfy
+  the continuity-ledger gate.
+
 - 2026-07-09: Commit `a6a4a0f` completed Slice S34
   (`docs/enterprise-worker-monolith-split-plan.md` Wave 8), moving the queue
   read-model boundary into `cloudflare/api-worker/queueReadModel.ts` (365
