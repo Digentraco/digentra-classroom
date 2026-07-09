@@ -32,6 +32,36 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `6931129` completed Slice S44d, extracting the distributed
+  PostgreSQL app-rate-limit boundary into
+  `cloudflare/api-worker/appRateLimit.ts` (128 lines). The module owns the
+  counter upsert SQL, bounded identity/request-id sanitization, deterministic
+  tenant+actor scope hashing and windowing, and the 429/503 decisions. Its
+  client contract exposes only `query()`; connection and transaction lifecycle
+  remain outside the module. Session authority continues to call it only after
+  database authority and RBAC authorization.
+
+  `appRateLimit.test.ts` captured RED on the missing module, then added 5
+  focused tests for disabled/no-SQL behavior, exact SQL parameter order plus
+  SHA-256 scope/window values, malformed identity/request-id redaction, 429
+  limit rejection, and malformed-count 503 fail-closed behavior. The new
+  `cloudflare-api-worker-app-rate-limit-boundary` registers the test, requires
+  both existing adapters, prevents SQL/pattern/functions from returning inline,
+  forbids connection/transaction ownership in the module, and includes it in
+  the combined Worker source so the existing snapshot and source security
+  checks follow the moved boundary.
+
+  Local verification passed: focused app-rate-limit/session-authority/snapshot
+  tests 15/15, `npx tsc --noEmit --pretty false`, `npm run
+  verify:cloudflare-api-worker` 79/79 with 185 behavior files / 3,027 tests,
+  full `npm test` 616 files / 5,693 tests, `npm audit --audit-level=high` with 0
+  vulnerabilities, and diff/security-pattern checks. The entrypoint reached
+  31,064 lines and the monotonic ratchet was tightened from 31,200 to 31,100.
+  No Cloudflare publish, protected environment change, credential mutation, or
+  managed PostgreSQL smoke was performed. S44 shell reduction continues;
+  independent exhaustive security review and live production evidence remain
+  pending.
+
 - 2026-07-09: Commit `f6013e5` recorded Slice S44c continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the
