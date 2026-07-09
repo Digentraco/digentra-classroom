@@ -32,7 +32,7 @@ context compaction.
 
 ## Latest Material Update
 
-- 2026-07-09: Commit `63dc541` landed Slice S27a
+- 2026-07-09: Commits `63dc541` and `5c661f9` landed Slice S27a
   (`docs/enterprise-worker-monolith-split-plan.md` Wave 7), extracting the first
   half of the launch readiness mutation chain --
   `hardenLaunchReadinessInPostgres`, `hardenLaunchApprovalInPostgres`, and
