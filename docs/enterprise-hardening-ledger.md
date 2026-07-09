@@ -32,6 +32,50 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `9130116` completed Slice S36
+  (`docs/enterprise-worker-monolith-split-plan.md` Wave 8), moving the AI
+  jobs/media/outbox/budget/model-config read boundary into
+  `cloudflare/api-worker/aiJobsMediaReadModel.ts` (620 lines).
+
+  The Worker shell now wires `readAiGenerationJobsFromPostgres`,
+  `readAiGenerationJobFromPostgres`, `readAiMediaAssetsFromPostgres`,
+  `readAiMediaAssetForAccessFromPostgres`, `readAiOutboxEventsFromPostgres`,
+  `readAiBudgetFromPostgres`, and `readAiModelConfigsFromPostgres` through
+  `createAiJobsMediaReadModel`. The module owns the S36 job, media asset,
+  outbox event, budget, and model-config read SQL. Shared constants are
+  exported back to the Worker shell because AI job submission, fal webhook, AI
+  media lifecycle, AI governance observability, and budget governance callers
+  still consume them outside S36.
+
+  `aiJobsMediaReadModel.test.ts` adds 8 focused tests proving tenant RLS is set
+  with `set_config('app.tenant_id', ...)` before authorization and read SQL,
+  `resource.generate` is required for AI job/media reads, `security.manage` is
+  required for outbox/budget reads, `enterprise.read` is required for model
+  config reads, tenant external keys resolve to server-side tenant UUIDs before
+  query execution, delegated 404/409 authorization errors are preserved,
+  outbox limits stay bounded, budget period/build projection stays delegated,
+  media asset access rejects unavailable assets, and transaction failures roll
+  back without leaking connection strings.
+
+  The Cloudflare contract verifier now includes
+  `cloudflare-api-worker-ai-jobs-media-read-model-boundary`, registers the new
+  behavior test, scans the AI jobs/media read-model source in rate-limit
+  boundaries, and extends media asset, AI outbox event, AI budget, AI model
+  config, and AI job primitive boundary checks to include extracted read-model
+  usage without allowing primitive implementations back into the Worker shell.
+
+  Verification passed locally: RED module-not-found test, focused S36
+  route+model tests 28/28, `npm run typecheck -- --pretty false`,
+  `npm run verify:cloudflare-api-worker` 68/68 with 175 behavior files / 2,966
+  tests, full `npm test` 606 files / 5,632 tests,
+  `npm audit --audit-level=high`, and `git diff --check`. The latest
+  `work/cloudflare-api-worker-contract-report.json` line-budget check reports
+  33,053 lines with 1,047 lines of headroom under the 34,100 ratchet; inline
+  `read*FromPostgres` models dropped 19 -> 12 and inline SQL constants dropped
+  115 -> 107. No Cloudflare publish, protected environment change, Clerk/KMS
+  credential mutation, managed PostgreSQL smoke, or other remote production
+  state mutation was performed.
+
 - 2026-07-09: Commit `c4c5248` recorded Slice S35 continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the
