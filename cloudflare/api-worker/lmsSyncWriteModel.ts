@@ -1,6 +1,9 @@
 import type { QueryResultRow } from "pg";
 import type { PostgresClientLike, WorkerPostgresBeginStatement } from "./postgresTransaction";
 import { withWorkerPostgresTransaction } from "./postgresTransaction";
+import type { WorkerLmsSyncRetryInput } from "./lmsSyncRetryPrimitives";
+
+export type { WorkerLmsSyncRetryInput } from "./lmsSyncRetryPrimitives";
 
 /**
  * Slice S19 (`lmsSyncWriteModel.ts`) extracts three functions that were
@@ -166,10 +169,6 @@ export type OperationalRecordDigestRow = QueryResultRow & {
 
 export type WorkerAssignmentLmsSyncInput = {
   integrationId: string;
-};
-
-export type WorkerLmsSyncRetryInput = {
-  integrationId?: string;
 };
 
 export type WorkerAssignmentLmsSyncResult = {

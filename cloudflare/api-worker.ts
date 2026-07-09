@@ -256,6 +256,7 @@ import {
 } from "./api-worker/sessionPolicyExceptionPrimitives";
 import { createDemoSessionInputFromRequest } from "./api-worker/demoSessionPrimitives";
 import { rosterImportIssueStatusInputFromRequest } from "./api-worker/rosterImportIssuePrimitives";
+import { lmsSyncRetryInputFromRequest } from "./api-worker/lmsSyncRetryPrimitives";
 import {
   WorkerAuthorizationError,
   WorkerIdempotencyAuthorizationError
@@ -3014,10 +3015,6 @@ type WorkerAssignmentDeliveryInput = {
 
 type WorkerAssignmentLmsSyncInput = {
   integrationId: string;
-};
-
-type WorkerLmsSyncRetryInput = {
-  integrationId?: string;
 };
 
 type WorkerTemplateAssignmentClassroom = {
@@ -6945,46 +6942,6 @@ async function assignmentLmsSyncInputFromRequest(
   return {
     integrationId
   };
-}
-
-async function lmsSyncRetryInputFromRequest(request: Request): Promise<WorkerLmsSyncRetryInput> {
-  const contentLength = request.headers.get("Content-Length");
-
-  if (contentLength && Number(contentLength) > 4096) {
-    throw assignmentLmsSyncPayloadError(400, "invalid_request_body");
-  }
-
-  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
-
-  if (contentType && !contentType.includes("application/json")) {
-    throw assignmentLmsSyncPayloadError(400, "invalid_request_body");
-  }
-
-  const rawBody = await request.text();
-
-  if (rawBody.length > 4096) {
-    throw assignmentLmsSyncPayloadError(400, "invalid_request_body");
-  }
-
-  let parsed: unknown;
-
-  try {
-    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
-  } catch {
-    throw assignmentLmsSyncPayloadError(400, "invalid_request_body");
-  }
-
-  if (!isRecord(parsed) || Object.keys(parsed).some((key) => key !== "integrationId")) {
-    throw assignmentLmsSyncPayloadError(400, "invalid_request_body");
-  }
-
-  const integrationId = nonEmptyString(parsed.integrationId);
-
-  if (parsed.integrationId !== undefined && (!integrationId || !workerPathParamPattern.test(integrationId))) {
-    throw assignmentLmsSyncPayloadError(400, "invalid_request_body");
-  }
-
-  return integrationId ? { integrationId } : {};
 }
 
 function optionalLmsReadinessBoolean(value: unknown): boolean | undefined {

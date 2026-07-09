@@ -14,7 +14,7 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Tightened at Slice S44i (2026-07-10): actual 29,789 lines.
+// Revalidated at Slice S44j (2026-07-10): actual 29,746 lines.
 const apiWorkerMaxLines = 29800;
 const enterpriseApiContractPath = path.join(
   rootDir,
@@ -257,6 +257,18 @@ const apiWorkerLmsSyncWriteModelPath = path.join(
   "cloudflare",
   "api-worker",
   "lmsSyncWriteModel.ts"
+);
+const apiWorkerLmsSyncRetryPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "lmsSyncRetryPrimitives.ts"
+);
+const apiWorkerLmsSyncRetryPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "lmsSyncRetryPrimitives.test.ts"
 );
 const apiWorkerApprovalsWriteModelPath = path.join(
   rootDir,
@@ -1489,6 +1501,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "invitationRevokeWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "lmsReadinessHardeningWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "lmsSyncRetryWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "lmsSyncRetryPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "teacherSeatWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "classroomCreateWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "studentCreateWriteRoutes.test.ts"),
@@ -5570,6 +5583,91 @@ function checkApiWorkerLmsSyncWriteModelBoundary(apiWorkerSource, lmsSyncWriteMo
 
   return passed("cloudflare-api-worker-lms-sync-write-model-boundary", {
     boundary: path.relative(rootDir, apiWorkerLmsSyncWriteModelPath)
+  });
+}
+
+function checkApiWorkerLmsSyncRetryPrimitivesBoundary(
+  apiWorkerSource,
+  lmsSyncWriteModelSource,
+  lmsSyncRetryPrimitivesSource,
+  lmsSyncRetryPrimitivesTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/lmsSyncRetryPrimitives",
+    "inputFromRequest: lmsSyncRetryInputFromRequest"
+  ];
+  const forbiddenWorkerFragments = [
+    "type WorkerLmsSyncRetryInput =",
+    "async function lmsSyncRetryInputFromRequest("
+  ];
+  const requiredWriteModelFragments = [
+    "import type { WorkerLmsSyncRetryInput } from \"./lmsSyncRetryPrimitives\"",
+    "export type { WorkerLmsSyncRetryInput } from \"./lmsSyncRetryPrimitives\""
+  ];
+  const forbiddenWriteModelFragments = [
+    "export type WorkerLmsSyncRetryInput ="
+  ];
+  const requiredPrimitivesFragments = [
+    "./requestPrimitives",
+    "./workerErrors",
+    "export type WorkerLmsSyncRetryInput =",
+    "export async function lmsSyncRetryInputFromRequest(",
+    "Number(contentLength) > 4096",
+    "contentType.includes(\"application/json\")",
+    "rawBody.length > 4096",
+    "key !== \"integrationId\"",
+    "nonEmptyString(parsed.integrationId)",
+    "workerPathParamPattern.test(integrationId)",
+    "new WorkerAuthorizationError(400, \"invalid_request_body\")"
+  ];
+  const requiredTestFragments = [
+    "Worker LMS sync retry primitives",
+    "accepts omitted integration selection",
+    "normalizes a path-safe integration identifier",
+    "rejects explicitly blank, null, or path-unsafe integration identifiers",
+    "rejects malformed structures and unknown keys",
+    "enforces JSON content type and request body bounds"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingWriteModelFragments = requiredWriteModelFragments.filter(
+    (fragment) => !lmsSyncWriteModelSource.includes(fragment)
+  );
+  const unsafeWriteModelFragments = forbiddenWriteModelFragments.filter((fragment) =>
+    lmsSyncWriteModelSource.includes(fragment)
+  );
+  const missingPrimitivesFragments = requiredPrimitivesFragments.filter(
+    (fragment) => !lmsSyncRetryPrimitivesSource.includes(fragment)
+  );
+  const missingTestFragments = requiredTestFragments.filter(
+    (fragment) => !lmsSyncRetryPrimitivesTestSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingWriteModelFragments.length ||
+    unsafeWriteModelFragments.length ||
+    missingPrimitivesFragments.length ||
+    missingTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-lms-sync-retry-primitives-boundary", {
+      missingPrimitivesFragments,
+      missingTestFragments,
+      missingWorkerFragments,
+      missingWriteModelFragments,
+      unsafeWorkerFragments,
+      unsafeWriteModelFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-lms-sync-retry-primitives-boundary", {
+    module: path.relative(rootDir, apiWorkerLmsSyncRetryPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerLmsSyncRetryPrimitivesTestPath)
   });
 }
 
@@ -11698,6 +11796,8 @@ async function main() {
     apiWorkerAssignmentWriteModelSource,
     apiWorkerSubmissionWriteModelSource,
     apiWorkerLmsSyncWriteModelSource,
+    apiWorkerLmsSyncRetryPrimitivesSource,
+    apiWorkerLmsSyncRetryPrimitivesTestSource,
     apiWorkerApprovalsWriteModelSource,
     apiWorkerCurriculumWriteModelSource,
     apiWorkerRosterOperationsWriteModelSource,
@@ -11944,6 +12044,8 @@ async function main() {
       fs.readFile(apiWorkerAssignmentWriteModelPath, "utf8"),
       fs.readFile(apiWorkerSubmissionWriteModelPath, "utf8"),
       fs.readFile(apiWorkerLmsSyncWriteModelPath, "utf8"),
+      fs.readFile(apiWorkerLmsSyncRetryPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerLmsSyncRetryPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerApprovalsWriteModelPath, "utf8"),
       fs.readFile(apiWorkerCurriculumWriteModelPath, "utf8"),
       fs.readFile(apiWorkerRosterOperationsWriteModelPath, "utf8"),
@@ -12190,6 +12292,7 @@ async function main() {
     apiWorkerAssignmentWriteModelSource,
     apiWorkerSubmissionWriteModelSource,
     apiWorkerLmsSyncWriteModelSource,
+    apiWorkerLmsSyncRetryPrimitivesSource,
     apiWorkerApprovalsWriteModelSource,
     apiWorkerCurriculumWriteModelSource,
     apiWorkerRosterOperationsWriteModelSource,
@@ -12568,6 +12671,12 @@ async function main() {
     checkApiWorkerLmsSyncWriteModelBoundary(
       apiWorkerSource,
       apiWorkerLmsSyncWriteModelSource
+    ),
+    checkApiWorkerLmsSyncRetryPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerLmsSyncWriteModelSource,
+      apiWorkerLmsSyncRetryPrimitivesSource,
+      apiWorkerLmsSyncRetryPrimitivesTestSource
     ),
     checkApiWorkerApprovalsWriteModelBoundary(
       apiWorkerSource,
