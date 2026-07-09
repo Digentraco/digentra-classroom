@@ -32,6 +32,14 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `7f1a2f5` recorded Slice S42 continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `fb93b23` shared outbox enqueue extraction, existing primitive ownership,
+  Fal/Clerk dual-adapter evidence, unchanged ratchet rationale, and
+  no-remote-state boundary survive context compaction and satisfy the
+  continuity-ledger gate.
+
 - 2026-07-09: Commit `fb93b23` completed Slice S42 and closed Wave 9 shared
   helper extraction (`docs/enterprise-worker-monolith-split-plan.md`), moving
   the generic outbox enqueue SQL and function out of
