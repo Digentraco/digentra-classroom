@@ -14,8 +14,8 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Tightened at Slice S44g (2026-07-09): actual 29,925 lines.
-const apiWorkerMaxLines = 30000;
+// Tightened at Slice S44h (2026-07-10): actual 29,862 lines.
+const apiWorkerMaxLines = 29900;
 const enterpriseApiContractPath = path.join(
   rootDir,
   "src",
@@ -569,6 +569,18 @@ const apiWorkerDemoSessionWriteRoutesPath = path.join(
   "cloudflare",
   "api-worker",
   "demoSessionWriteRoutes.ts"
+);
+const apiWorkerDemoSessionPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "demoSessionPrimitives.ts"
+);
+const apiWorkerDemoSessionPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "demoSessionPrimitives.test.ts"
 );
 const apiWorkerTemplateAssignmentWriteRoutesPath = path.join(
   rootDir,
@@ -1497,6 +1509,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "dataSubjectRequestCreateWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "dataSubjectRequestStatusWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "demoSessionWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "demoSessionPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "templateAssignmentWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "templateGovernanceWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "templatePublishWriteRoutes.test.ts"),
@@ -5062,6 +5075,77 @@ function checkApiWorkerSessionPolicyExceptionPrimitivesBoundary(
   return passed("cloudflare-api-worker-session-policy-exception-primitives-boundary", {
     module: path.relative(rootDir, apiWorkerSessionPolicyExceptionPrimitivesPath),
     tests: path.relative(rootDir, apiWorkerSessionPolicyExceptionPrimitivesTestPath)
+  });
+}
+
+function checkApiWorkerDemoSessionPrimitivesBoundary(
+  apiWorkerSource,
+  demoSessionPrimitivesSource,
+  demoSessionPrimitivesTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/demoSessionPrimitives",
+    "inputFromRequest: createDemoSessionInputFromRequest"
+  ];
+  const forbiddenWorkerFragments = [
+    "type WorkerDemoSessionInput =",
+    "const workerDemoSessionSafeTextPattern =",
+    "async function createDemoSessionInputFromRequest("
+  ];
+  const requiredPrimitivesFragments = [
+    "./requestPrimitives",
+    "./workerErrors",
+    "export type WorkerDemoSessionInput =",
+    "const workerDemoSessionSafeTextPattern =",
+    "export async function createDemoSessionInputFromRequest(",
+    "Number(contentLength) > 2048",
+    "contentType.includes(\"application/json\")",
+    "rawBody.length > 2048",
+    "key !== \"deviceName\" && key !== \"userId\"",
+    "userId.length > 160",
+    "workerPathParamPattern.test(userId)",
+    "deviceName.length > 120",
+    "workerDemoSessionSafeTextPattern.test(deviceName)",
+    "new WorkerAuthorizationError(400, \"invalid_request_body\")"
+  ];
+  const requiredTestFragments = [
+    "Worker demo-session primitives",
+    "normalizes a valid user and managed device name",
+    "rejects missing fields, unknown keys, and non-object bodies",
+    "enforces the user identifier format and length",
+    "enforces bounded control-character-free device names",
+    "rejects malformed, oversized, or non-JSON request envelopes"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingPrimitivesFragments = requiredPrimitivesFragments.filter(
+    (fragment) => !demoSessionPrimitivesSource.includes(fragment)
+  );
+  const missingTestFragments = requiredTestFragments.filter(
+    (fragment) => !demoSessionPrimitivesTestSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingPrimitivesFragments.length ||
+    missingTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-demo-session-primitives-boundary", {
+      missingPrimitivesFragments,
+      missingTestFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-demo-session-primitives-boundary", {
+    module: path.relative(rootDir, apiWorkerDemoSessionPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerDemoSessionPrimitivesTestPath)
   });
 }
 
@@ -11563,6 +11647,8 @@ async function main() {
     apiWorkerDataSubjectRequestCreateWriteRoutesSource,
     apiWorkerDataSubjectRequestStatusWriteRoutesSource,
     apiWorkerDemoSessionWriteRoutesSource,
+    apiWorkerDemoSessionPrimitivesSource,
+    apiWorkerDemoSessionPrimitivesTestSource,
     apiWorkerTemplateAssignmentWriteRoutesSource,
     apiWorkerTemplateGovernanceWriteRoutesSource,
     apiWorkerTemplatePublishWriteRoutesSource,
@@ -11805,6 +11891,8 @@ async function main() {
       fs.readFile(apiWorkerDataSubjectRequestCreateWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerDataSubjectRequestStatusWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerDemoSessionWriteRoutesPath, "utf8"),
+      fs.readFile(apiWorkerDemoSessionPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerDemoSessionPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerTemplateAssignmentWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerTemplateGovernanceWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerTemplatePublishWriteRoutesPath, "utf8"),
@@ -12043,6 +12131,7 @@ async function main() {
     apiWorkerDataSubjectRequestCreateWriteRoutesSource,
     apiWorkerDataSubjectRequestStatusWriteRoutesSource,
     apiWorkerDemoSessionWriteRoutesSource,
+    apiWorkerDemoSessionPrimitivesSource,
     apiWorkerTemplateAssignmentWriteRoutesSource,
     apiWorkerTemplateGovernanceWriteRoutesSource,
     apiWorkerTemplatePublishWriteRoutesSource,
@@ -12343,6 +12432,11 @@ async function main() {
       apiWorkerSessionPolicyExceptionWriteModelSource,
       apiWorkerSessionPolicyExceptionPrimitivesSource,
       apiWorkerSessionPolicyExceptionPrimitivesTestSource
+    ),
+    checkApiWorkerDemoSessionPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerDemoSessionPrimitivesSource,
+      apiWorkerDemoSessionPrimitivesTestSource
     ),
     checkApiWorkerSsoGovernanceWriteModelBoundary(
       apiWorkerSource,
