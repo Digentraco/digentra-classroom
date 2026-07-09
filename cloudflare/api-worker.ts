@@ -241,6 +241,10 @@ import {
   workerAppRateLimitStoreFor
 } from "./api-worker/configPrimitives";
 import {
+  hasForbiddenRuntimeBinding,
+  isAllowedHost
+} from "./api-worker/runtimeGuards";
+import {
   applyEnterpriseHeaders,
   defaultCorsHeaders,
   safeJson
@@ -5253,20 +5257,6 @@ ON CONFLICT (id) DO UPDATE SET
   deleted_at = NULL
 RETURNING id::text AS id
 `;
-const forbiddenRuntimeBindings = [
-  "CLERK_SECRET_KEY",
-  "DATABASE_URL",
-  "DATABASE_MIGRATION_URL",
-  "DATABASE_BACKUP_URL",
-  "DATABASE_BACKUP_ENCRYPTION_KEY",
-  "ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET",
-  "OPENAI_API_KEY",
-  "GEMINI_API_KEY",
-  "GOOGLE_GENERATIVE_AI_API_KEY",
-  "FAL_KEY",
-  "ENTERPRISE_SESSION_TOKEN_SECRET"
-];
-
 const workerRateLimitRequestIdPattern = /^[A-Za-z0-9._:-]{1,120}$/;
 const workerRateLimitIdentityRefPattern = /^[A-Za-z0-9_.:-]{1,160}$/;
 
@@ -5872,20 +5862,6 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     usageReportReadModelEnabled: boolEnabled(env.ENABLE_WORKER_USAGE_REPORT_READ_MODEL, false)
   };
-}
-
-function isAllowedHost(request: Request, config: ApiWorkerConfig): boolean {
-  if (config.allowedHosts.size === 0) {
-    return !config.isProduction;
-  }
-
-  return config.allowedHosts.has(new URL(request.url).host);
-}
-
-function hasForbiddenRuntimeBinding(env: ApiWorkerBindings): boolean {
-  const runtimeEnv = env as Record<string, unknown>;
-
-  return forbiddenRuntimeBindings.some((key) => runtimeEnv[key] !== undefined);
 }
 
 function boundedTextQueryParam(

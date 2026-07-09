@@ -948,6 +948,18 @@ const apiWorkerConfigPrimitivesTestPath = path.join(
   "api-worker",
   "configPrimitives.test.ts"
 );
+const apiWorkerRuntimeGuardsPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "runtimeGuards.ts"
+);
+const apiWorkerRuntimeGuardsTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "runtimeGuards.test.ts"
+);
 const apiWorkerResponsePrimitivesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1487,6 +1499,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "postgresTransaction.test.ts"),
   path.join("cloudflare", "api-worker", "requestPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "configPrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "runtimeGuards.test.ts"),
   path.join("cloudflare", "api-worker", "responsePrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "cryptoPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "secretPrimitives.test.ts"),
@@ -6509,6 +6522,77 @@ function checkApiWorkerConfigPrimitivesBoundary(
   });
 }
 
+function checkApiWorkerRuntimeGuardsBoundary(
+  apiWorkerSource,
+  runtimeGuardsSource,
+  runtimeGuardsTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/runtimeGuards",
+    "isAllowedHost(c.req.raw, config)",
+    "hasForbiddenRuntimeBinding(input.env)"
+  ];
+  const forbiddenWorkerFragments = [
+    "const forbiddenRuntimeBindings = [",
+    "function isAllowedHost(",
+    "function hasForbiddenRuntimeBinding("
+  ];
+  const requiredRuntimeGuardsFragments = [
+    "const forbiddenRuntimeBindings = [",
+    "CLERK_SECRET_KEY",
+    "DATABASE_URL",
+    "ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET",
+    "OPENAI_API_KEY",
+    "GEMINI_API_KEY",
+    "GOOGLE_GENERATIVE_AI_API_KEY",
+    "FAL_KEY",
+    "ENTERPRISE_SESSION_TOKEN_SECRET",
+    "export function isAllowedHost(",
+    "return !config.isProduction;",
+    "new URL(request.url).host",
+    "export function hasForbiddenRuntimeBinding(",
+    "runtimeEnv[key] !== undefined"
+  ];
+  const requiredRuntimeGuardsTestFragments = [
+    "Worker runtime guards",
+    "fails closed for production requests when no host allowlist is configured",
+    "matches the complete request host including an explicit port",
+    "rejects every secret that is forbidden from the Worker runtime",
+    "does not confuse scoped Worker secrets with forbidden server custody"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingRuntimeGuardsFragments = requiredRuntimeGuardsFragments.filter(
+    (fragment) => !runtimeGuardsSource.includes(fragment)
+  );
+  const missingRuntimeGuardsTestFragments = requiredRuntimeGuardsTestFragments.filter(
+    (fragment) => !runtimeGuardsTestSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingRuntimeGuardsFragments.length ||
+    missingRuntimeGuardsTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-runtime-guards-boundary", {
+      missingRuntimeGuardsFragments,
+      missingRuntimeGuardsTestFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-runtime-guards-boundary", {
+    module: path.relative(rootDir, apiWorkerRuntimeGuardsPath),
+    tests: path.relative(rootDir, apiWorkerRuntimeGuardsTestPath)
+  });
+}
+
 function checkApiWorkerResponsePrimitivesBoundary(
   apiWorkerSource,
   responsePrimitivesSource,
@@ -10944,6 +11028,8 @@ async function main() {
     apiWorkerRequestPrimitivesTestSource,
     apiWorkerConfigPrimitivesSource,
     apiWorkerConfigPrimitivesTestSource,
+    apiWorkerRuntimeGuardsSource,
+    apiWorkerRuntimeGuardsTestSource,
     apiWorkerResponsePrimitivesSource,
     apiWorkerResponsePrimitivesTestSource,
     apiWorkerCryptoPrimitivesSource,
@@ -11172,6 +11258,8 @@ async function main() {
       fs.readFile(apiWorkerRequestPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerConfigPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerConfigPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerRuntimeGuardsPath, "utf8"),
+      fs.readFile(apiWorkerRuntimeGuardsTestPath, "utf8"),
       fs.readFile(apiWorkerResponsePrimitivesPath, "utf8"),
       fs.readFile(apiWorkerResponsePrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerCryptoPrimitivesPath, "utf8"),
@@ -11401,7 +11489,8 @@ async function main() {
     apiWorkerReportReadModelSource,
     apiWorkerSessionAuthoritySource,
     apiWorkerIdempotencySource,
-    apiWorkerOutboxEnqueueSource
+    apiWorkerOutboxEnqueueSource,
+    apiWorkerRuntimeGuardsSource
   ].join("\n");
   const checks = [
     checkProductionHostnameGuard(),
@@ -11431,6 +11520,11 @@ async function main() {
       apiWorkerSource,
       apiWorkerConfigPrimitivesSource,
       apiWorkerConfigPrimitivesTestSource
+    ),
+    checkApiWorkerRuntimeGuardsBoundary(
+      apiWorkerSource,
+      apiWorkerRuntimeGuardsSource,
+      apiWorkerRuntimeGuardsTestSource
     ),
     checkApiWorkerResponsePrimitivesBoundary(
       apiWorkerSource,
