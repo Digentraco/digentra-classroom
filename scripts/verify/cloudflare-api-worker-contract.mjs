@@ -14,8 +14,8 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Tightened at Slice S44f (2026-07-09): actual 30,056 lines.
-const apiWorkerMaxLines = 30100;
+// Tightened at Slice S44g (2026-07-09): actual 29,925 lines.
+const apiWorkerMaxLines = 30000;
 const enterpriseApiContractPath = path.join(
   rootDir,
   "src",
@@ -215,6 +215,18 @@ const apiWorkerSessionPolicyExceptionWriteModelPath = path.join(
   "cloudflare",
   "api-worker",
   "sessionPolicyExceptionWriteModel.ts"
+);
+const apiWorkerSessionPolicyExceptionPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "sessionPolicyExceptionPrimitives.ts"
+);
+const apiWorkerSessionPolicyExceptionPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "sessionPolicyExceptionPrimitives.test.ts"
 );
 const apiWorkerSsoGovernanceWriteModelPath = path.join(
   rootDir,
@@ -1545,6 +1557,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "securityReadinessRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "sessionPolicyExceptionApprovalWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "sessionPolicyExceptionStatusWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "sessionPolicyExceptionPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "sessionRevokeWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "ssoClaimMappingWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "ssoClaimsEvaluationWriteRoutes.test.ts"),
@@ -4958,6 +4971,97 @@ function checkApiWorkerSessionPolicyExceptionWriteModelBoundary(
 
   return passed("cloudflare-api-worker-session-policy-exception-write-model-boundary", {
     boundary: path.relative(rootDir, apiWorkerSessionPolicyExceptionWriteModelPath)
+  });
+}
+
+function checkApiWorkerSessionPolicyExceptionPrimitivesBoundary(
+  apiWorkerSource,
+  sessionPolicyExceptionWriteModelSource,
+  sessionPolicyExceptionPrimitivesSource,
+  sessionPolicyExceptionPrimitivesTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/sessionPolicyExceptionPrimitives",
+    "sessionPolicyExceptionApprovalInputFromRequest",
+    "sessionPolicyExceptionStatusInputFromRequest"
+  ];
+  const forbiddenWorkerFragments = [
+    "type SessionPolicyExceptionApprovalStatus =",
+    "type SessionPolicyExceptionStatusInput =",
+    "async function sessionPolicyExceptionApprovalInputFromRequest(",
+    "async function sessionPolicyExceptionStatusInputFromRequest("
+  ];
+  const requiredWriteModelFragments = [
+    "import type { SessionPolicyExceptionApprovalStatus } from \"./sessionPolicyExceptionPrimitives\"",
+    "export type { SessionPolicyExceptionApprovalStatus } from \"./sessionPolicyExceptionPrimitives\""
+  ];
+  const forbiddenWriteModelFragments = [
+    "export type SessionPolicyExceptionApprovalStatus ="
+  ];
+  const requiredPrimitivesFragments = [
+    "./requestPrimitives",
+    "./workerErrors",
+    "export type SessionPolicyExceptionApprovalStatus =",
+    "export type SessionPolicyExceptionApprovalInput =",
+    "export type SessionPolicyExceptionStatusInput =",
+    "export async function sessionPolicyExceptionApprovalInputFromRequest(",
+    "export async function sessionPolicyExceptionStatusInputFromRequest(",
+    "Number(contentLength) > 4096",
+    "contentType.includes(\"application/json\")",
+    "rawBody.length > 4096",
+    "keys.some((key) => key !== \"reviewerNote\")",
+    "parsed.status !== \"approved\" && parsed.status !== \"rejected\"",
+    "reviewerNote.length > 500",
+    "new WorkerAuthorizationError(400, \"invalid_request_body\")"
+  ];
+  const requiredTestFragments = [
+    "Worker session policy exception primitives",
+    "accepts absent or blank approval bodies and normalizes reviewer notes",
+    "rejects invalid approval fields and reviewer notes",
+    "requires an approved or rejected status and normalizes its reviewer note",
+    "rejects missing, pending, or structurally invalid status input",
+    "enforces the shared request envelope and JSON parsing limits"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingWriteModelFragments = requiredWriteModelFragments.filter(
+    (fragment) => !sessionPolicyExceptionWriteModelSource.includes(fragment)
+  );
+  const unsafeWriteModelFragments = forbiddenWriteModelFragments.filter((fragment) =>
+    sessionPolicyExceptionWriteModelSource.includes(fragment)
+  );
+  const missingPrimitivesFragments = requiredPrimitivesFragments.filter(
+    (fragment) => !sessionPolicyExceptionPrimitivesSource.includes(fragment)
+  );
+  const missingTestFragments = requiredTestFragments.filter(
+    (fragment) => !sessionPolicyExceptionPrimitivesTestSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingWriteModelFragments.length ||
+    unsafeWriteModelFragments.length ||
+    missingPrimitivesFragments.length ||
+    missingTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-session-policy-exception-primitives-boundary", {
+      missingPrimitivesFragments,
+      missingTestFragments,
+      missingWorkerFragments,
+      missingWriteModelFragments,
+      unsafeWorkerFragments,
+      unsafeWriteModelFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-session-policy-exception-primitives-boundary", {
+    module: path.relative(rootDir, apiWorkerSessionPolicyExceptionPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerSessionPolicyExceptionPrimitivesTestPath)
   });
 }
 
@@ -11397,6 +11501,8 @@ async function main() {
     apiWorkerAccessReviewWriteModelSource,
     apiWorkerUserAccessControlWriteModelSource,
     apiWorkerSessionPolicyExceptionWriteModelSource,
+    apiWorkerSessionPolicyExceptionPrimitivesSource,
+    apiWorkerSessionPolicyExceptionPrimitivesTestSource,
     apiWorkerSsoGovernanceWriteModelSource,
     apiWorkerTemplateWriteModelSource,
     apiWorkerAssignmentWriteModelSource,
@@ -11637,6 +11743,8 @@ async function main() {
       fs.readFile(apiWorkerAccessReviewWriteModelPath, "utf8"),
       fs.readFile(apiWorkerUserAccessControlWriteModelPath, "utf8"),
       fs.readFile(apiWorkerSessionPolicyExceptionWriteModelPath, "utf8"),
+      fs.readFile(apiWorkerSessionPolicyExceptionPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerSessionPolicyExceptionPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerSsoGovernanceWriteModelPath, "utf8"),
       fs.readFile(apiWorkerTemplateWriteModelPath, "utf8"),
       fs.readFile(apiWorkerAssignmentWriteModelPath, "utf8"),
@@ -11878,6 +11986,7 @@ async function main() {
     apiWorkerAccessReviewWriteModelSource,
     apiWorkerUserAccessControlWriteModelSource,
     apiWorkerSessionPolicyExceptionWriteModelSource,
+    apiWorkerSessionPolicyExceptionPrimitivesSource,
     apiWorkerSsoGovernanceWriteModelSource,
     apiWorkerTemplateWriteModelSource,
     apiWorkerAssignmentWriteModelSource,
@@ -12228,6 +12337,12 @@ async function main() {
     checkApiWorkerSessionPolicyExceptionWriteModelBoundary(
       apiWorkerSource,
       apiWorkerSessionPolicyExceptionWriteModelSource
+    ),
+    checkApiWorkerSessionPolicyExceptionPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerSessionPolicyExceptionWriteModelSource,
+      apiWorkerSessionPolicyExceptionPrimitivesSource,
+      apiWorkerSessionPolicyExceptionPrimitivesTestSource
     ),
     checkApiWorkerSsoGovernanceWriteModelBoundary(
       apiWorkerSource,

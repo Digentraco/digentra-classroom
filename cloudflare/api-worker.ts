@@ -251,6 +251,10 @@ import {
 import { enforceWorkerAppRateLimit } from "./api-worker/appRateLimit";
 import { aiMediaAssetLifecycleInputFromRequest } from "./api-worker/aiMediaLifecyclePrimitives";
 import {
+  sessionPolicyExceptionApprovalInputFromRequest,
+  sessionPolicyExceptionStatusInputFromRequest
+} from "./api-worker/sessionPolicyExceptionPrimitives";
+import {
   WorkerAuthorizationError,
   WorkerIdempotencyAuthorizationError
 } from "./api-worker/workerErrors";
@@ -459,7 +463,6 @@ type WorkerWorkspaceMode = "teacher" | "student" | "school" | "creator";
 type EnterpriseSessionStatus = "active" | "revoked" | "expired";
 type EnterpriseDeviceTrustLevel = "managed" | "trusted" | "untrusted";
 type ApprovalStatus = "pending" | "approved" | "changes_requested" | "rejected";
-type SessionPolicyExceptionApprovalStatus = "pending" | "approved" | "rejected";
 type TemplateVisibility = "private" | "school" | "district";
 type TemplateLifecycleStatus = "published" | "needs_review" | "archived";
 type TemplateGovernanceStatus = "school_safe" | "needs_review" | "blocked";
@@ -2741,11 +2744,6 @@ type EnterpriseSessionRow = QueryResultRow & {
 };
 
 
-type SessionPolicyExceptionStatusInput = {
-  reviewerNote?: string;
-  status: Exclude<SessionPolicyExceptionApprovalStatus, "pending">;
-};
-
 type WorkerApprovalRequest = {
   id: string;
   organizationUnitId?: string;
@@ -4854,70 +4852,6 @@ const defaultApiWorkerDependencies: ApiWorkerDependencies = {
   }
 };
 
-async function sessionPolicyExceptionApprovalInputFromRequest(
-  request: Request
-): Promise<{ reviewerNote?: string }> {
-  const contentLength = request.headers.get("Content-Length");
-
-  if (contentLength && Number(contentLength) > 4096) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (!request.body) {
-    return {};
-  }
-
-  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
-
-  if (contentType && !contentType.includes("application/json")) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const rawBody = await request.text();
-
-  if (!rawBody.trim()) {
-    return {};
-  }
-
-  if (rawBody.length > 4096) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  let parsed: unknown;
-
-  try {
-    parsed = JSON.parse(rawBody) as unknown;
-  } catch {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (!isRecord(parsed)) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const keys = Object.keys(parsed);
-
-  if (keys.some((key) => key !== "reviewerNote")) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (parsed.reviewerNote === undefined || parsed.reviewerNote === null) {
-    return {};
-  }
-
-  if (typeof parsed.reviewerNote !== "string") {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const reviewerNote = parsed.reviewerNote.trim();
-
-  if (reviewerNote.length > 500) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  return reviewerNote ? { reviewerNote } : {};
-}
-
 const workerDemoSessionSafeTextPattern =
   /^[^\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]+$/;
 
@@ -4974,71 +4908,6 @@ async function createDemoSessionInputFromRequest(
   return {
     deviceName,
     userId
-  };
-}
-
-async function sessionPolicyExceptionStatusInputFromRequest(
-  request: Request
-): Promise<SessionPolicyExceptionStatusInput> {
-  const contentLength = request.headers.get("Content-Length");
-
-  if (contentLength && Number(contentLength) > 4096) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
-
-  if (contentType && !contentType.includes("application/json")) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const rawBody = await request.text();
-
-  if (rawBody.length > 4096) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  let parsed: unknown;
-
-  try {
-    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
-  } catch {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (!isRecord(parsed)) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const keys = Object.keys(parsed);
-
-  if (keys.some((key) => key !== "status" && key !== "reviewerNote")) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (parsed.status !== "approved" && parsed.status !== "rejected") {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (parsed.reviewerNote === undefined || parsed.reviewerNote === null) {
-    return {
-      status: parsed.status
-    };
-  }
-
-  if (typeof parsed.reviewerNote !== "string") {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const reviewerNote = parsed.reviewerNote.trim();
-
-  if (reviewerNote.length > 500) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  return {
-    ...(reviewerNote ? { reviewerNote } : {}),
-    status: parsed.status
   };
 }
 

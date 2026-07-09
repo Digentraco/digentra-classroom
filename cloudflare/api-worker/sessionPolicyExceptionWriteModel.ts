@@ -4,6 +4,9 @@ import { sha256Hex } from "./cryptoPrimitives";
 import { buildEnterpriseSessionRiskAssessment } from "../../src/features/enterprise/enterpriseSessionSecurityPolicy";
 import type { PostgresClientLike } from "./postgresTransaction";
 import { withWorkerPostgresTransaction } from "./postgresTransaction";
+import type { SessionPolicyExceptionApprovalStatus } from "./sessionPolicyExceptionPrimitives";
+
+export type { SessionPolicyExceptionApprovalStatus } from "./sessionPolicyExceptionPrimitives";
 
 /**
  * These types are shared with dozens of other still-inline monolith read
@@ -13,13 +16,8 @@ import { withWorkerPostgresTransaction } from "./postgresTransaction";
  * session/authority/operational-record shapes), so this module defines its
  * own structurally-compatible local copies instead of importing the
  * monolith's, per the "shared types stay, new module gets a compatible
- * local copy" rule (established in Slice S2).
- *
- * `SessionPolicyExceptionApprovalStatus` itself also stays in the monolith
- * (it is referenced by `SessionPolicyExceptionStatusInput`, which the
- * still-inline `sessionPolicyExceptionStatusInputFromRequest` parser needs
- * as a return type), so this module's local copy is structurally
- * compatible rather than imported.
+ * local copy" rule (established in Slice S2). The approval status union is
+ * now owned by `sessionPolicyExceptionPrimitives.ts` and imported type-only.
  */
 export type EnterpriseRole =
   | "owner"
@@ -88,7 +86,6 @@ export type OperationalRecordDigestRow = QueryResultRow & {
 
 export type ReviewTaskPriority = "low" | "normal" | "high" | "urgent";
 
-export type SessionPolicyExceptionApprovalStatus = "pending" | "approved" | "rejected";
 export type SessionPolicyExceptionRiskLevel = "medium" | "high" | "critical";
 
 export type SessionPolicyExceptionApproval = {
