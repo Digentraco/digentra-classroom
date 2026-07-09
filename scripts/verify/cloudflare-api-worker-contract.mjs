@@ -14,8 +14,8 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Tightened at Slice S44d (2026-07-09): actual 31,064 lines.
-const apiWorkerMaxLines = 31100;
+// Tightened at Slice S44e (2026-07-09): actual 30,126 lines.
+const apiWorkerMaxLines = 30200;
 const enterpriseApiContractPath = path.join(
   rootDir,
   "src",
@@ -996,6 +996,18 @@ const apiWorkerAppRateLimitTestPath = path.join(
   "api-worker",
   "appRateLimit.test.ts"
 );
+const apiWorkerWorkerConfigPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "workerConfig.ts"
+);
+const apiWorkerWorkerConfigTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "workerConfig.test.ts"
+);
 const apiWorkerResponsePrimitivesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1539,6 +1551,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "workerErrors.test.ts"),
   path.join("cloudflare", "api-worker", "queryPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "appRateLimit.test.ts"),
+  path.join("cloudflare", "api-worker", "workerConfig.test.ts"),
   path.join("cloudflare", "api-worker", "responsePrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "cryptoPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "secretPrimitives.test.ts"),
@@ -6485,9 +6498,11 @@ function checkApiWorkerRequestPrimitivesBoundary(
 
 function checkApiWorkerConfigPrimitivesBoundary(
   apiWorkerSource,
+  workerConfigSource,
   configPrimitivesSource,
   configPrimitivesTestSource
 ) {
+  const configUsageSource = [apiWorkerSource, workerConfigSource].join("\n");
   const requiredWorkerFragments = [
     "./api-worker/configPrimitives",
     "generateResourceTextModelFromEnv(env)",
@@ -6529,10 +6544,10 @@ function checkApiWorkerConfigPrimitivesBoundary(
     "selects safe text-generation provider defaults and rejects invalid model ids"
   ];
   const missingWorkerFragments = requiredWorkerFragments.filter(
-    (fragment) => !apiWorkerSource.includes(fragment)
+    (fragment) => !configUsageSource.includes(fragment)
   );
   const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
-    apiWorkerSource.includes(fragment)
+    configUsageSource.includes(fragment)
   );
   const missingConfigPrimitivesFragments = requiredConfigPrimitivesFragments.filter(
     (fragment) => !configPrimitivesSource.includes(fragment)
@@ -6870,6 +6885,108 @@ function checkApiWorkerAppRateLimitBoundary(
   return passed("cloudflare-api-worker-app-rate-limit-boundary", {
     module: path.relative(rootDir, apiWorkerAppRateLimitPath),
     tests: path.relative(rootDir, apiWorkerAppRateLimitTestPath)
+  });
+}
+
+function checkApiWorkerConfigBoundary(
+  apiWorkerSource,
+  workerConfigSource,
+  workerConfigTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/workerConfig",
+    "loadConfig(input.env)",
+    "loadConfig(c.env)",
+    "Bindings: ApiWorkerBindings",
+    "Variables: ApiWorkerVariables",
+    "config: ApiWorkerConfig"
+  ];
+  const forbiddenWorkerFragments = [
+    "type HyperdriveBinding =",
+    "type ApiWorkerBindings =",
+    "type ApiWorkerVariables =",
+    "type ApiWorkerConfig =",
+    "const securityPolicyFallback =",
+    "function loadConfig("
+  ];
+  const requiredWorkerConfigFragments = [
+    "./aiOutboxQueue",
+    "./aiModelConfigPrimitives",
+    "./configPrimitives",
+    "./requestPrimitives",
+    "export type HyperdriveBinding =",
+    "export type ApiWorkerBindings =",
+    "export type ApiWorkerVariables =",
+    "export type ApiWorkerConfig =",
+    "AI_OUTBOX_DISPATCH_QUEUE?: QueueBindingLike<AiOutboxDispatchQueueMessage>",
+    "CLERK_SECRET_KEY?: string",
+    "HYPERDRIVE?: HyperdriveBinding",
+    "const securityPolicyFallback = \"digentra-cloudflare-enterprise-security-2026-06-19\"",
+    "export function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig",
+    "API_WORKER_SECURITY_POLICY_ID is required for production API Workers.",
+    "sessionTokenAudienceFor(env, isProduction)",
+    "workerAppRateLimitStoreFor(env, isProduction)",
+    "ENABLE_WORKER_AUDIT_LOG_READ_MODEL",
+    "ENABLE_WORKER_AI_JOB_SUBMISSION_WRITE_MODEL",
+    "ENABLE_WORKER_SSO_SESSION_WRITE_MODEL",
+    "ENABLE_WORKER_USAGE_REPORT_READ_MODEL",
+    "tenantDataHyperdriveCacheDisabled: boolEnabled("
+  ];
+  const forbiddenWorkerConfigFragments = ["process.env"];
+  const requiredWorkerConfigTestFragments = [
+    "Worker config",
+    "keeps local defaults explicit and every feature disabled",
+    "maps bounded runtime settings and representative feature flags",
+    "fails closed through every production configuration requirement",
+    "rejects malformed bounded numeric configuration"
+  ];
+  const featureFlagConfigCount = (
+    workerConfigSource.match(/\w+Enabled: boolEnabled\(/g) ?? []
+  ).length;
+  const featureFlagBindingCount = new Set(
+    workerConfigSource.match(/env\.ENABLE_WORKER_[A-Z0-9_]+/g) ?? []
+  ).size;
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingWorkerConfigFragments = requiredWorkerConfigFragments.filter(
+    (fragment) => !workerConfigSource.includes(fragment)
+  );
+  const unsafeWorkerConfigFragments = forbiddenWorkerConfigFragments.filter((fragment) =>
+    workerConfigSource.includes(fragment)
+  );
+  const missingWorkerConfigTestFragments = requiredWorkerConfigTestFragments.filter(
+    (fragment) => !workerConfigTestSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingWorkerConfigFragments.length ||
+    unsafeWorkerConfigFragments.length ||
+    missingWorkerConfigTestFragments.length ||
+    featureFlagConfigCount !== 139 ||
+    featureFlagBindingCount !== 139
+  ) {
+    return failed("cloudflare-api-worker-config-boundary", {
+      featureFlagBindingCount,
+      featureFlagConfigCount,
+      missingWorkerConfigFragments,
+      missingWorkerConfigTestFragments,
+      missingWorkerFragments,
+      unsafeWorkerConfigFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-config-boundary", {
+    featureFlagBindingCount,
+    featureFlagConfigCount,
+    module: path.relative(rootDir, apiWorkerWorkerConfigPath),
+    tests: path.relative(rootDir, apiWorkerWorkerConfigTestPath)
   });
 }
 
@@ -11314,6 +11431,8 @@ async function main() {
     apiWorkerQueryPrimitivesTestSource,
     apiWorkerAppRateLimitSource,
     apiWorkerAppRateLimitTestSource,
+    apiWorkerWorkerConfigSource,
+    apiWorkerWorkerConfigTestSource,
     apiWorkerResponsePrimitivesSource,
     apiWorkerResponsePrimitivesTestSource,
     apiWorkerCryptoPrimitivesSource,
@@ -11550,6 +11669,8 @@ async function main() {
       fs.readFile(apiWorkerQueryPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAppRateLimitPath, "utf8"),
       fs.readFile(apiWorkerAppRateLimitTestPath, "utf8"),
+      fs.readFile(apiWorkerWorkerConfigPath, "utf8"),
+      fs.readFile(apiWorkerWorkerConfigTestPath, "utf8"),
       fs.readFile(apiWorkerResponsePrimitivesPath, "utf8"),
       fs.readFile(apiWorkerResponsePrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerCryptoPrimitivesPath, "utf8"),
@@ -11783,7 +11904,8 @@ async function main() {
     apiWorkerRuntimeGuardsSource,
     apiWorkerWorkerErrorsSource,
     apiWorkerQueryPrimitivesSource,
-    apiWorkerAppRateLimitSource
+    apiWorkerAppRateLimitSource,
+    apiWorkerWorkerConfigSource
   ].join("\n");
   const checks = [
     checkProductionHostnameGuard(),
@@ -11811,6 +11933,7 @@ async function main() {
     ),
     checkApiWorkerConfigPrimitivesBoundary(
       apiWorkerSource,
+      apiWorkerWorkerConfigSource,
       apiWorkerConfigPrimitivesSource,
       apiWorkerConfigPrimitivesTestSource
     ),
@@ -11833,6 +11956,11 @@ async function main() {
       apiWorkerSource,
       apiWorkerAppRateLimitSource,
       apiWorkerAppRateLimitTestSource
+    ),
+    checkApiWorkerConfigBoundary(
+      apiWorkerSource,
+      apiWorkerWorkerConfigSource,
+      apiWorkerWorkerConfigTestSource
     ),
     checkApiWorkerResponsePrimitivesBoundary(
       apiWorkerSource,
