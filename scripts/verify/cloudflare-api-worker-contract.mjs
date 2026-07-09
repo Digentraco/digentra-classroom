@@ -1254,6 +1254,18 @@ const apiWorkerAiGovernanceReadModelTestPath = path.join(
   "api-worker",
   "aiGovernanceReadModel.test.ts"
 );
+const apiWorkerAiJobsMediaReadModelPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiJobsMediaReadModel.ts"
+);
+const apiWorkerAiJobsMediaReadModelTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiJobsMediaReadModel.test.ts"
+);
 const apiWorkerTestPath = path.join(rootDir, "cloudflare", "api-worker.test.ts");
 const apiWorkerQueueTestPath = path.join(
   rootDir,
@@ -1268,6 +1280,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "aiConfigWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "aiGovernanceReadRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "aiGovernanceReadModel.test.ts"),
+  path.join("cloudflare", "api-worker", "aiJobsMediaReadModel.test.ts"),
   path.join("cloudflare", "api-worker", "aiJobSubmissionWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "aiSafetyHardeningWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "aiJobsReadRoutes.test.ts"),
@@ -7080,7 +7093,7 @@ function checkApiWorkerMediaAssetPrimitivesBoundary(
   const requiredWorkerFragments = [
     "./api-worker/mediaAssetPrimitives",
     "mediaAssetFromRow(row as MediaAssetRow, input.tenantExternalKey)",
-    "mediaAssetFromRow(result.rows[0] as MediaAssetRow, input.tenantExternalKey)",
+    "result.rows[0] as MediaAssetRow",
     "type WorkerMediaAsset as EnterpriseMediaAsset",
     "type WorkerMediaAssetRow as MediaAssetRow"
   ];
@@ -7499,7 +7512,7 @@ function checkApiWorkerAiModelConfigPrimitivesBoundary(
   const requiredWorkerFragments = [
     "./api-worker/aiModelConfigPrimitives",
     "aiModelConfigFromRow(",
-    "row as AiModelConfigRow",
+    "row as ModelConfigRow",
     "workerAiModelConfigStatuses.has"
   ];
   const forbiddenWorkerFragments = [
@@ -8901,6 +8914,133 @@ function checkApiWorkerAiGovernanceReadModelBoundary(
   });
 }
 
+function checkApiWorkerAiJobsMediaReadModelBoundary(
+  apiWorkerSource,
+  aiJobsMediaReadModelSource,
+  aiJobsMediaReadModelTestSource
+) {
+  const aiJobsMediaReadFunctions = [
+    "readAiGenerationJobsFromPostgres",
+    "readAiGenerationJobFromPostgres",
+    "readAiMediaAssetsFromPostgres",
+    "readAiMediaAssetForAccessFromPostgres",
+    "readAiOutboxEventsFromPostgres",
+    "readAiBudgetFromPostgres",
+    "readAiModelConfigsFromPostgres"
+  ];
+  const requiredWorkerFragments = [
+    "./api-worker/aiJobsMediaReadModel",
+    "createAiJobsMediaReadModel({",
+    "createAuthorizationError(status, code)",
+    "currentAiBudgetPeriod",
+    "requiredSessionProof: requiredWorkerSessionProof",
+    "tenantExternalKeyToUuid: workerLegacyIdToUuid",
+    ...aiJobsMediaReadFunctions
+  ];
+  const requiredReadModelFragments = [
+    "export function createAiJobsMediaReadModel",
+    "export const aiGenerationJobsReadModelSql",
+    "export const aiGenerationJobReadModelSql",
+    "export const aiMediaAssetsReadModelSql",
+    "export const aiMediaAssetReadModelSql",
+    "export const aiBudgetUsageSql",
+    "export const aiBudgetLimitSql",
+    "export const aiModelConfigsReadModelSql",
+    "export const aiOutboxEventsReadModelSql",
+    "SELECT set_config('app.tenant_id', $1, true)",
+    "permission: \"resource.generate\"",
+    "permission: \"security.manage\"",
+    "permission: \"enterprise.read\"",
+    "withWorkerPostgresTransaction({",
+    "dependencies.requiredSessionProof(input.request)",
+    "dependencies.tenantExternalKeyToUuid(",
+    "dependencies.createAuthorizationError(404, \"not_found\")",
+    "dependencies.createAuthorizationError(404, \"ai_media_asset_not_found\")",
+    "dependencies.createAuthorizationError(409, \"ai_media_asset_not_available\")",
+    "ai_jobs_read_model_rollback_failed",
+    "ai_job_read_model_rollback_failed",
+    "ai_media_assets_read_model_rollback_failed",
+    "ai_media_asset_access_read_model_rollback_failed",
+    "ai_outbox_events_read_model_rollback_failed",
+    "ai_budget_read_model_rollback_failed",
+    "ai_model_configs_read_model_rollback_failed",
+    "ai_jobs_read_model_client_end_failed",
+    "ai_job_read_model_client_end_failed",
+    "ai_media_assets_read_model_client_end_failed",
+    "ai_media_asset_access_read_model_client_end_failed",
+    "ai_outbox_events_read_model_client_end_failed",
+    "ai_budget_read_model_client_end_failed",
+    "ai_model_configs_read_model_client_end_failed",
+    "aiOutboxEventLimit(",
+    "buildAiBudgetSummary",
+    "currentAiBudgetPeriod"
+  ];
+  const requiredTestFragments = [
+    "describe(\"aiJobsMediaReadModel\"",
+    "reads AI generation jobs with tenant RLS before resource.generate authorization",
+    "throws delegated not_found errors for missing AI generation jobs",
+    "reads available media assets for access and blocks unavailable assets",
+    "rejects unavailable media asset access with the delegated conflict error",
+    "reads AI outbox events with security.manage and a bounded limit",
+    "reads AI budget summaries with security.manage and delegated budget period",
+    "reads AI model configs with enterprise.read and explicit provider/modality filters",
+    "rolls back database failures without logging the connection string",
+    "authorize:resource.generate",
+    "authorize:security.manage",
+    "authorize:enterprise.read",
+    "ai_outbox_events_read_model_rollback_failed"
+  ];
+  const forbiddenWorkerFragments = [
+    "const aiGenerationJobsReadModelSql =",
+    "const aiGenerationJobReadModelSql =",
+    "const aiMediaAssetsReadModelSql =",
+    "const aiMediaAssetReadModelSql =",
+    "const aiBudgetUsageSql =",
+    "const aiBudgetLimitSql =",
+    "const aiModelConfigsReadModelSql =",
+    "const aiOutboxEventsReadModelSql =",
+    "function aiOutboxEventLimit(",
+    "async function readAiGenerationJobsFromPostgres(input:",
+    "async function readAiGenerationJobFromPostgres(input:",
+    "async function readAiMediaAssetsFromPostgres(input:",
+    "async function readAiMediaAssetForAccessFromPostgres(input:",
+    "async function readAiOutboxEventsFromPostgres(input:",
+    "async function readAiBudgetFromPostgres(input:",
+    "async function readAiModelConfigsFromPostgres(input:"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingReadModelFragments = requiredReadModelFragments.filter(
+    (fragment) => !aiJobsMediaReadModelSource.includes(fragment)
+  );
+  const missingTestFragments = requiredTestFragments.filter(
+    (fragment) => !aiJobsMediaReadModelTestSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    missingReadModelFragments.length ||
+    missingTestFragments.length ||
+    unsafeWorkerFragments.length
+  ) {
+    return failed("cloudflare-api-worker-ai-jobs-media-read-model-boundary", {
+      missingReadModelFragments,
+      missingTestFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-ai-jobs-media-read-model-boundary", {
+    boundary: path.relative(rootDir, apiWorkerAiJobsMediaReadModelPath),
+    tests: path.relative(rootDir, apiWorkerAiJobsMediaReadModelTestPath)
+  });
+}
+
 function findFunctionClosingBrace(source, openingBraceIndex) {
   let depth = 0;
   let quote = "";
@@ -10037,6 +10177,8 @@ async function main() {
     apiWorkerQueueReadModelTestSource,
     apiWorkerAiGovernanceReadModelSource,
     apiWorkerAiGovernanceReadModelTestSource,
+    apiWorkerAiJobsMediaReadModelSource,
+    apiWorkerAiJobsMediaReadModelTestSource,
     apiWorkerTestSource,
     apiWorkerQueueTestSource,
     packageJsonSource
@@ -10251,6 +10393,8 @@ async function main() {
       fs.readFile(apiWorkerQueueReadModelTestPath, "utf8"),
       fs.readFile(apiWorkerAiGovernanceReadModelPath, "utf8"),
       fs.readFile(apiWorkerAiGovernanceReadModelTestPath, "utf8"),
+      fs.readFile(apiWorkerAiJobsMediaReadModelPath, "utf8"),
+      fs.readFile(apiWorkerAiJobsMediaReadModelTestPath, "utf8"),
       fs.readFile(apiWorkerTestPath, "utf8"),
       fs.readFile(apiWorkerQueueTestPath, "utf8"),
       fs.readFile(packageJsonPath, "utf8")
@@ -10264,6 +10408,7 @@ async function main() {
     apiWorkerAiConfigReadRoutesSource,
     apiWorkerAiConfigWriteRoutesSource,
     apiWorkerAiGovernanceReadRoutesSource,
+    apiWorkerAiJobsMediaReadModelSource,
     apiWorkerAiJobSubmissionWriteRoutesSource,
     apiWorkerAiSafetyHardeningWriteRoutesSource,
     apiWorkerAiJobsReadRoutesSource,
@@ -10484,12 +10629,12 @@ async function main() {
       apiWorkerMediaAssetAccessTestSource
     ),
     checkApiWorkerMediaAssetPrimitivesBoundary(
-      apiWorkerSource,
+      [apiWorkerSource, apiWorkerAiJobsMediaReadModelSource].join("\n"),
       apiWorkerMediaAssetPrimitivesSource,
       apiWorkerMediaAssetPrimitivesTestSource
     ),
     checkApiWorkerAiOutboxEventPrimitivesBoundary(
-      apiWorkerSource,
+      [apiWorkerSource, apiWorkerAiJobsMediaReadModelSource].join("\n"),
       apiWorkerAiOutboxEventPrimitivesSource,
       apiWorkerAiOutboxEventPrimitivesTestSource
     ),
@@ -10507,18 +10652,18 @@ async function main() {
       apiWorkerAiProviderCredentialPrimitivesTestSource
     ),
     checkApiWorkerAiBudgetPrimitivesBoundary(
-      apiWorkerSource,
+      [apiWorkerSource, apiWorkerAiJobsMediaReadModelSource].join("\n"),
       apiWorkerAiBudgetPrimitivesSource,
       apiWorkerAiBudgetPrimitivesTestSource,
       apiWorkerGenerateResourceWriteModelSource
     ),
     checkApiWorkerAiModelConfigPrimitivesBoundary(
-      apiWorkerSource,
+      [apiWorkerSource, apiWorkerAiJobsMediaReadModelSource].join("\n"),
       apiWorkerAiModelConfigPrimitivesSource,
       apiWorkerAiModelConfigPrimitivesTestSource
     ),
     checkApiWorkerAiJobPrimitivesBoundary(
-      apiWorkerSource,
+      [apiWorkerSource, apiWorkerAiJobsMediaReadModelSource].join("\n"),
       apiWorkerAiJobPrimitivesSource,
       apiWorkerAiJobPrimitivesTestSource,
       apiWorkerAiJobSubmissionWriteModelSource
@@ -10690,6 +10835,11 @@ async function main() {
       apiWorkerAiGovernanceReadModelSource,
       apiWorkerAiGovernanceReadModelTestSource
     ),
+    checkApiWorkerAiJobsMediaReadModelBoundary(
+      apiWorkerSource,
+      apiWorkerAiJobsMediaReadModelSource,
+      apiWorkerAiJobsMediaReadModelTestSource
+    ),
     checkApiWorkerRateLimitRouteBoundary(
       [
         apiWorkerSource,
@@ -10698,6 +10848,7 @@ async function main() {
         apiWorkerTrustReadinessReadModelSource,
         apiWorkerQueueReadModelSource,
         apiWorkerAiGovernanceReadModelSource,
+        apiWorkerAiJobsMediaReadModelSource,
         apiWorkerDistrictLaunchUnitActionWriteModelSource,
         apiWorkerClerkWebhookWriteModelSource,
         apiWorkerAiOutboxWriteModelSource,
