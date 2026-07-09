@@ -32,6 +32,13 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `70a6178` recorded Slice S44e continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `b15333e` typed config extraction, 139/139 mapping gate, tightened 30,200
+  ratchet, local verification evidence, and no-remote-state boundary survive
+  context compaction and satisfy the continuity-ledger gate.
+
 - 2026-07-09: Commit `b15333e` completed Slice S44e, extracting the typed
   Worker configuration boundary into `cloudflare/api-worker/workerConfig.ts`
   (957 lines). The module now owns `HyperdriveBinding`, `ApiWorkerBindings`,
