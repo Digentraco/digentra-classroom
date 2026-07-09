@@ -32,6 +32,35 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `1ddb70e` completed Slice S44c, extracting the Worker's
+  bounded GET query parsing into `cloudflare/api-worker/queryPrimitives.ts`
+  (157 lines). The module owns bounded text/integer parameters, AI operations
+  evidence category/status/export-profile filters, AI generation-job/media
+  list limits, and signed media-access expiry. Four other live shell consumers
+  now import the same bounded integer function; evidence enum sets and types
+  moved with the parser instead of being duplicated. Route registration,
+  authorization order, SQL, transactions, tenant/RLS, and response envelopes
+  are unchanged.
+
+  `queryPrimitives.test.ts` captured RED on the missing module, then added 5
+  focused tests for trimming/defaults, duplicate HTTP parameters,
+  blank/malformed/unsafe/out-of-range values, valid and unsupported evidence
+  enums, 1-100 list limits, and 60-3,600 second access-expiry bounds. The new
+  `cloudflare-api-worker-query-primitives-boundary` registers the test,
+  requires existing adapters and remaining generic consumers, prevents all
+  nine moved definitions from returning inline, and includes the module in the
+  combined Worker source surface.
+
+  Local verification passed: focused query/error tests 7/7, `npx tsc --noEmit
+  --pretty false`, `npm run verify:cloudflare-api-worker` 78/78 with 184
+  behavior files / 3,022 tests, full `npm test` 615 files / 5,688 tests, `npm
+  audit --audit-level=high` with 0 vulnerabilities, and diff/security-pattern
+  checks. The entrypoint reached 31,173 lines and the monotonic ratchet was
+  tightened from 31,400 to 31,200. No Cloudflare publish, protected
+  environment change, credential mutation, or managed PostgreSQL smoke was
+  performed. S44 shell reduction continues; independent exhaustive security
+  review and live production evidence remain pending.
+
 - 2026-07-09: Commit `ed83678` recorded Slice S44b continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the
