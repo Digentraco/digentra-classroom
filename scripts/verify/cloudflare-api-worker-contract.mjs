@@ -270,6 +270,12 @@ const apiWorkerTenantSettingsWriteModelPath = path.join(
   "api-worker",
   "tenantSettingsWriteModel.ts"
 );
+const apiWorkerLaunchWorkOrderWriteModelPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "launchWorkOrderWriteModel.ts"
+);
 const apiWorkerInvitationAcceptWriteRoutesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1243,6 +1249,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "launchApprovalWorkOrderWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "tenantLaunchActivationWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "tenantLaunchSignOffWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "launchWorkOrderWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "launchWorkOrderUpdateWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "launchWorkOrderSlaMonitorWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "launchWorkOrderSlaReviewWriteRoutes.test.ts"),
@@ -5650,6 +5657,87 @@ function checkApiWorkerTenantSettingsWriteModelBoundary(
   });
 }
 
+function checkApiWorkerLaunchWorkOrderWriteModelBoundary(
+  apiWorkerSource,
+  launchWorkOrderWriteModelSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/launchWorkOrderWriteModel",
+    "createLaunchWorkOrderWriteModel",
+    "reviewLaunchWorkOrderSlaInPostgres",
+    "runLaunchSlaMonitorInPostgres",
+    "updateLaunchWorkOrderInPostgres"
+  ];
+  const exclusiveModuleFragments = [
+    "export function createLaunchWorkOrderWriteModel",
+    "function launchWorkOrderSlaStateForReview(",
+    "function hasLaunchWorkOrderSlaEventForDueAt(",
+    "function launchWorkOrderSlaReviewId(",
+    "function launchWorkOrderSlaNotificationForReview(",
+    "function applyWorkerLaunchWorkOrderSlaReview(",
+    "function launchWorkOrderSlaReviewChanged(",
+    "function launchWorkOrderSlaReviewAuditMetadata(",
+    "function launchSlaMonitorRecommendedActions(",
+    "function launchSlaMonitorWorkOrderIds(",
+    "function buildWorkerLaunchSlaMonitorDigest(",
+    "function workerLaunchSlaMonitorDigestRecordWrite(",
+    "function launchSlaMonitorRunAuditMetadata(",
+    "function launchWorkOrderScopeIdsForUnit(",
+    "function launchWorkOrderEscalationNotificationForUpdate(",
+    "async function resolveLaunchWorkOrderTargetOwner(",
+    "async function updateLaunchWorkOrderInPostgres(",
+    "async function reviewLaunchWorkOrderSlaInPostgres(",
+    "async function runLaunchSlaMonitorInPostgres(",
+    "launch_work_order_update_write_model_rollback_failed",
+    "launch_work_order_sla_review_write_model_rollback_failed",
+    "launch_sla_monitor_write_model_rollback_failed"
+  ];
+  const sharedDependencyFragments = [
+    "tenantExternalKeyToUuid",
+    "launchWorkOrderForUpdateSql",
+    "launchWorkOrderSlaReviewForUpdateSql",
+    "launchWorkOrderOrganizationUnitsSql",
+    "launchOperationsPolicyReadModelSql",
+    "launchWorkOrderTargetOwnerForUpdateSql",
+    "policyViolationForStatusForUpdateSql",
+    "launchWorkOrderFromRow",
+    "launchWorkOrderRowFromQueryRow",
+    "launchOperationsPolicyFromRow",
+    "buildLaunchWorkOrderQueueSummary",
+    "applyLaunchWorkOrderUpdate",
+    "isLaunchWorkOrderVisibleToAuthority",
+    "canManageAllLaunchWorkOrdersForAuthority",
+    "appendAuditLogEntry",
+    "upsertOperationalRecord"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingModuleFragments = [
+    ...exclusiveModuleFragments,
+    ...sharedDependencyFragments
+  ].filter((fragment) => !launchWorkOrderWriteModelSource.includes(fragment));
+  const unsafeWorkerFragments = exclusiveModuleFragments
+    .filter((fragment) => fragment !== "export function createLaunchWorkOrderWriteModel")
+    .filter((fragment) => apiWorkerSource.includes(fragment));
+
+  if (
+    missingWorkerFragments.length ||
+    missingModuleFragments.length ||
+    unsafeWorkerFragments.length
+  ) {
+    return failed("cloudflare-api-worker-launch-work-order-write-model-boundary", {
+      missingModuleFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-launch-work-order-write-model-boundary", {
+    boundary: path.relative(rootDir, apiWorkerLaunchWorkOrderWriteModelPath)
+  });
+}
+
 function checkApiWorkerRequestPrimitivesBoundary(
   apiWorkerSource,
   requestPrimitivesSource,
@@ -8607,6 +8695,7 @@ async function main() {
     apiWorkerIdpDirectoryWriteModelSource,
     apiWorkerDataGovernanceWriteModelSource,
     apiWorkerTenantSettingsWriteModelSource,
+    apiWorkerLaunchWorkOrderWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -8802,6 +8891,7 @@ async function main() {
       fs.readFile(apiWorkerIdpDirectoryWriteModelPath, "utf8"),
       fs.readFile(apiWorkerDataGovernanceWriteModelPath, "utf8"),
       fs.readFile(apiWorkerTenantSettingsWriteModelPath, "utf8"),
+      fs.readFile(apiWorkerLaunchWorkOrderWriteModelPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteModelPath, "utf8"),
@@ -8998,6 +9088,7 @@ async function main() {
     apiWorkerIdpDirectoryWriteModelSource,
     apiWorkerDataGovernanceWriteModelSource,
     apiWorkerTenantSettingsWriteModelSource,
+    apiWorkerLaunchWorkOrderWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -9327,6 +9418,10 @@ async function main() {
       apiWorkerSource,
       apiWorkerTenantSettingsWriteModelSource
     ),
+    checkApiWorkerLaunchWorkOrderWriteModelBoundary(
+      apiWorkerSource,
+      apiWorkerLaunchWorkOrderWriteModelSource
+    ),
     checkApiWorkerSnapshotBoundary(apiWorkerRouteSource, apiWorkerSnapshotReadModelSource),
     checkApiWorkerRateLimitRouteBoundary(
       [
@@ -9356,7 +9451,8 @@ async function main() {
         apiWorkerRosterOperationsWriteModelSource,
         apiWorkerIdpDirectoryWriteModelSource,
         apiWorkerDataGovernanceWriteModelSource,
-        apiWorkerTenantSettingsWriteModelSource
+        apiWorkerTenantSettingsWriteModelSource,
+        apiWorkerLaunchWorkOrderWriteModelSource
       ].join("\n"),
       apiWorkerTestSource,
       apiWorkerPostgresTransactionSource,
