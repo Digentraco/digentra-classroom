@@ -32,6 +32,13 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `9f48e7b` recorded Slice S37 continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `3363dbf` launch analytics read-model extraction, S37 verifier evidence,
+  shared-SQL dependency-injection boundary, ratchet posture, and no-remote-state
+  boundary survive context compaction and satisfy the continuity-ledger gate.
+
 - 2026-07-09: Commit `3363dbf` completed Slice S37
   (`docs/enterprise-worker-monolith-split-plan.md` Wave 8), moving the launch
   analytics/readiness/evidence read boundary into
