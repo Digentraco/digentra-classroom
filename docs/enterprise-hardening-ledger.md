@@ -32,6 +32,54 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `cf19250` completed Slice S29
+  (`docs/enterprise-worker-monolith-split-plan.md` Wave 7), moving the
+  enterprise incident mutation boundary -- `createEnterpriseIncidentInPostgres`
+  and `updateEnterpriseIncidentInPostgres` -- into
+  `cloudflare/api-worker/incidentWriteModel.ts` (804 lines).
+
+  The Worker shell now wires incident creation and update through explicit
+  dependency injection: session proof extraction, tenant external-key
+  resolution, `implementation.manage` authorization, incident row mappers,
+  queue-summary builders, launch work-order writers, organization-unit row
+  mapping, audit metadata builders, operational-record writers, and digest
+  assertion stay visible at the factory boundary. That is deliberate because
+  the incident read queue, launch work-order domain, and S30+ read-model work
+  still consume shared helpers outside this slice.
+
+  `incidentWriteModel.test.ts` adds 6 focused tests proving tenant RLS is set
+  with `set_config('app.tenant_id', ...)` as the first in-transaction statement,
+  incident creation still writes admin notification, optional launch work order,
+  incident operational record, audit entries, and queue summary, incident
+  updates still assert payload digest and complete linked launch work orders
+  only on resolution, and missing/cross-tenant incident targets roll back before
+  side effects. The Cloudflare contract verifier now includes
+  `cloudflare-api-worker-incident-write-model-boundary`, registers the new
+  behavior test, and scans the module in the combined source and rate-limit
+  boundaries so these functions cannot drift back into `cloudflare/api-worker.ts`.
+
+  Verification passed locally: focused S29 route+model tests 21/21,
+  `npm run typecheck -- --pretty false`,
+  `npm run verify:cloudflare-api-worker` 61/61 with 168 behavior files /
+  2,926 tests, full `npm test` 599 files / 5,592 tests,
+  `npm run verify:enterprise-security-baseline`,
+  `npm run verify:enterprise-continuity-ledger`, and `git diff --check`.
+  Evidence digests: `work/cloudflare-api-worker-contract-report.json`
+  sha256 `49864a3bbc75892da9eeb92e4405425d5acd2c085a8aba4c14d86af04ee8d486`,
+  `work/enterprise-security-baseline-contract-report.json` sha256
+  `c8665a0a4aed0003c8f260626cbb68a9b2bbe76c9517eac314b3ff2a47108483`,
+  and `work/enterprise-continuity-ledger-report.json` sha256
+  `9c9fc058da4866892a251f6141468b78ca8393aff8093b90ac38f9164f5655e4`.
+  The Worker line-budget report now counts `cloudflare/api-worker.ts` at
+  36,390 lines with 13,010 lines of headroom under the 49,400 ratchet; inline
+  `*InPostgres` commands dropped from 3 to 1.
+
+  No Cloudflare publish, protected GitHub environment mutation, Clerk/KMS
+  credential mutation, managed PostgreSQL smoke, live IdP/provider call, or
+  other remote production state mutation was performed. This remains local
+  regression and static-boundary evidence until the protected production gates
+  are run with live reviewer-approved evidence.
+
 - 2026-07-09: Commit `5f0b338` recorded Slice S28 continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the
