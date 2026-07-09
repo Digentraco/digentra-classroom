@@ -14,8 +14,8 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Tightened at Wave 8 close (2026-07-09, Slice S33): actual 34,047 lines.
-const apiWorkerMaxLines = 34100;
+// Tightened at Wave 8 Slice S37 (2026-07-09): actual 32,701 lines.
+const apiWorkerMaxLines = 32800;
 const enterpriseApiContractPath = path.join(
   rootDir,
   "src",
@@ -1266,6 +1266,18 @@ const apiWorkerAiJobsMediaReadModelTestPath = path.join(
   "api-worker",
   "aiJobsMediaReadModel.test.ts"
 );
+const apiWorkerLaunchAnalyticsReadModelPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "launchAnalyticsReadModel.ts"
+);
+const apiWorkerLaunchAnalyticsReadModelTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "launchAnalyticsReadModel.test.ts"
+);
 const apiWorkerTestPath = path.join(rootDir, "cloudflare", "api-worker.test.ts");
 const apiWorkerQueueTestPath = path.join(
   rootDir,
@@ -1281,6 +1293,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "aiGovernanceReadRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "aiGovernanceReadModel.test.ts"),
   path.join("cloudflare", "api-worker", "aiJobsMediaReadModel.test.ts"),
+  path.join("cloudflare", "api-worker", "launchAnalyticsReadModel.test.ts"),
   path.join("cloudflare", "api-worker", "aiJobSubmissionWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "aiSafetyHardeningWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "aiJobsReadRoutes.test.ts"),
@@ -9041,6 +9054,118 @@ function checkApiWorkerAiJobsMediaReadModelBoundary(
   });
 }
 
+function checkApiWorkerLaunchAnalyticsReadModelBoundary(
+  apiWorkerSource,
+  launchAnalyticsReadModelSource,
+  launchAnalyticsReadModelTestSource
+) {
+  const launchAnalyticsReadFunctions = [
+    "readAnalyticsFromPostgres",
+    "readImplementationReadinessFromPostgres",
+    "readLaunchEvidenceFromPostgres",
+    "readDistrictLaunchConsoleFromPostgres",
+    "readRenewalEvidenceFromPostgres"
+  ];
+  const requiredWorkerFragments = [
+    "./api-worker/launchAnalyticsReadModel",
+    "createLaunchAnalyticsReadModel({",
+    "requiredSessionProof: requiredWorkerSessionProof",
+    "tenantExternalKeyToUuid: workerLegacyIdToUuid",
+    "analyticsReadModelSql",
+    "implementationReadinessReadModelSql",
+    "launchEvidenceTenantProfileSql",
+    "districtLaunchOrganizationUnitsSql",
+    "districtLaunchClassroomsSql",
+    "riskRegisterOperationalReadModelSql",
+    "usageReportPlanUsageSql",
+    ...launchAnalyticsReadFunctions
+  ];
+  const requiredReadModelFragments = [
+    "export function createLaunchAnalyticsReadModel",
+    "export type LaunchAnalyticsReadModelDependencies",
+    "SELECT set_config('app.tenant_id', $1, true)",
+    "permission: \"analytics.read\"",
+    "permission: \"implementation.manage\"",
+    "permission: \"reports.export\"",
+    "withWorkerPostgresTransaction({",
+    "dependencies.requiredSessionProof(input.request)",
+    "dependencies.tenantExternalKeyToUuid(",
+    "dependencies.analyticsReadModelSql",
+    "dependencies.implementationReadinessReadModelSql",
+    "dependencies.launchEvidenceTenantProfileSql",
+    "dependencies.districtLaunchOrganizationUnitsSql",
+    "dependencies.districtLaunchClassroomsSql",
+    "dependencies.riskRegisterOperationalReadModelSql",
+    "dependencies.usageReportPlanUsageSql",
+    "analytics_read_model_rollback_failed",
+    "implementation_readiness_read_model_rollback_failed",
+    "launch_evidence_read_model_rollback_failed",
+    "district_launch_console_read_model_rollback_failed",
+    "renewal_evidence_read_model_rollback_failed",
+    "analytics_read_model_client_end_failed",
+    "implementation_readiness_read_model_client_end_failed",
+    "launch_evidence_read_model_client_end_failed",
+    "district_launch_console_read_model_client_end_failed",
+    "renewal_evidence_read_model_client_end_failed",
+    "analytics_read_model_missing",
+    "buildWorkerLaunchEvidencePacket",
+    "buildWorkerDistrictLaunchConsole",
+    "buildWorkerRenewalEvidencePacket",
+    "usageReportFromRows"
+  ];
+  const requiredTestFragments = [
+    "describe(\"launchAnalyticsReadModel\"",
+    "reads analytics with tenant RLS before analytics.read authorization",
+    "fails closed when the analytics snapshot is missing",
+    "builds launch evidence after implementation.manage authorization",
+    "maps district launch assignments through classroom organization-unit ownership",
+    "builds renewal evidence with report-export authorization and period-bounded usage queries",
+    "redacts rollback failures while preserving the underlying read error",
+    "authorize:analytics.read",
+    "authorize:implementation.manage",
+    "permission: \"reports.export\"",
+    "renewal_evidence_read_model_rollback_failed"
+  ];
+  const forbiddenWorkerFragments = [
+    "async function readAnalyticsFromPostgres(input:",
+    "async function readImplementationReadinessFromPostgres(input:",
+    "async function readLaunchEvidenceFromPostgres(input:",
+    "async function readDistrictLaunchConsoleFromPostgres(input:",
+    "async function readRenewalEvidenceFromPostgres(input:"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingReadModelFragments = requiredReadModelFragments.filter(
+    (fragment) => !launchAnalyticsReadModelSource.includes(fragment)
+  );
+  const missingTestFragments = requiredTestFragments.filter(
+    (fragment) => !launchAnalyticsReadModelTestSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    missingReadModelFragments.length ||
+    missingTestFragments.length ||
+    unsafeWorkerFragments.length
+  ) {
+    return failed("cloudflare-api-worker-launch-analytics-read-model-boundary", {
+      missingReadModelFragments,
+      missingTestFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-launch-analytics-read-model-boundary", {
+    boundary: path.relative(rootDir, apiWorkerLaunchAnalyticsReadModelPath),
+    tests: path.relative(rootDir, apiWorkerLaunchAnalyticsReadModelTestPath)
+  });
+}
+
 function findFunctionClosingBrace(source, openingBraceIndex) {
   let depth = 0;
   let quote = "";
@@ -10179,6 +10304,8 @@ async function main() {
     apiWorkerAiGovernanceReadModelTestSource,
     apiWorkerAiJobsMediaReadModelSource,
     apiWorkerAiJobsMediaReadModelTestSource,
+    apiWorkerLaunchAnalyticsReadModelSource,
+    apiWorkerLaunchAnalyticsReadModelTestSource,
     apiWorkerTestSource,
     apiWorkerQueueTestSource,
     packageJsonSource
@@ -10395,6 +10522,8 @@ async function main() {
       fs.readFile(apiWorkerAiGovernanceReadModelTestPath, "utf8"),
       fs.readFile(apiWorkerAiJobsMediaReadModelPath, "utf8"),
       fs.readFile(apiWorkerAiJobsMediaReadModelTestPath, "utf8"),
+      fs.readFile(apiWorkerLaunchAnalyticsReadModelPath, "utf8"),
+      fs.readFile(apiWorkerLaunchAnalyticsReadModelTestPath, "utf8"),
       fs.readFile(apiWorkerTestPath, "utf8"),
       fs.readFile(apiWorkerQueueTestPath, "utf8"),
       fs.readFile(packageJsonPath, "utf8")
@@ -10553,7 +10682,8 @@ async function main() {
     apiWorkerOperationalSummaryReadModelSource,
     apiWorkerAuditReadModelSource,
     apiWorkerQueueReadModelSource,
-    apiWorkerAiGovernanceReadModelSource
+    apiWorkerAiGovernanceReadModelSource,
+    apiWorkerLaunchAnalyticsReadModelSource
   ].join("\n");
   const checks = [
     checkProductionHostnameGuard(),
@@ -10840,6 +10970,11 @@ async function main() {
       apiWorkerAiJobsMediaReadModelSource,
       apiWorkerAiJobsMediaReadModelTestSource
     ),
+    checkApiWorkerLaunchAnalyticsReadModelBoundary(
+      apiWorkerSource,
+      apiWorkerLaunchAnalyticsReadModelSource,
+      apiWorkerLaunchAnalyticsReadModelTestSource
+    ),
     checkApiWorkerRateLimitRouteBoundary(
       [
         apiWorkerSource,
@@ -10849,6 +10984,7 @@ async function main() {
         apiWorkerQueueReadModelSource,
         apiWorkerAiGovernanceReadModelSource,
         apiWorkerAiJobsMediaReadModelSource,
+        apiWorkerLaunchAnalyticsReadModelSource,
         apiWorkerDistrictLaunchUnitActionWriteModelSource,
         apiWorkerClerkWebhookWriteModelSource,
         apiWorkerAiOutboxWriteModelSource,

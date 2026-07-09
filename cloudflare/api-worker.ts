@@ -130,6 +130,7 @@ import {
   aiModelConfigsReadModelSql,
   createAiJobsMediaReadModel
 } from "./api-worker/aiJobsMediaReadModel";
+import { createLaunchAnalyticsReadModel } from "./api-worker/launchAnalyticsReadModel";
 import { generateResourceInputFromRequest } from "./api-worker/generateResourcePrimitives";
 import { registerWorkerCompliancePolicyWriteRoutes } from "./api-worker/compliancePolicyWriteRoutes";
 import { registerWorkerCurriculumStandardWriteRoutes } from "./api-worker/curriculumStandardWriteRoutes";
@@ -28573,425 +28574,6 @@ function tenantPlanUpdatedAuditMetadata(
     studentLimit: plan.studentLimit
   };
 }
-async function readAnalyticsFromPostgres(input: {
-  audience: string;
-  config: ApiWorkerConfig;
-  connectionString: string;
-  createPostgresClient(connectionString: string): PostgresClientLike;
-  now: Date;
-  request: Request;
-  tenantExternalKey: string;
-}) {
-  const sessionProof = requiredWorkerSessionProof(input.request);
-  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  return withWorkerPostgresTransaction({
-    serviceName,
-    clientEndError: "analytics_read_model_client_end_failed",
-    connectionString: input.connectionString,
-    createPostgresClient: input.createPostgresClient,
-    rollbackError: "analytics_read_model_rollback_failed",
-    run: async (client) => {
-      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-      await authorizeWorkerSessionForRoute({
-        audience: input.audience,
-        client,
-        config: input.config,
-        now: input.now,
-        permission: "analytics.read",
-        request: input.request,
-        sessionProof,
-        tenantExternalKey: input.tenantExternalKey,
-        tenantUuid
-      });
-
-      const result = await client.query(analyticsReadModelSql, [tenantUuid]);
-      const row = result.rows[0] ? analyticsRowFromQueryRow(result.rows[0]) : undefined;
-
-      if (!row) {
-        throw new Error("analytics_read_model_missing");
-      }
-
-      return analyticsFromRow(row);
-    }
-  });
-}
-
-async function readImplementationReadinessFromPostgres(input: {
-  audience: string;
-  config: ApiWorkerConfig;
-  connectionString: string;
-  createPostgresClient(connectionString: string): PostgresClientLike;
-  now: Date;
-  request: Request;
-  tenantExternalKey: string;
-}): Promise<LaunchReadinessReport> {
-  const sessionProof = requiredWorkerSessionProof(input.request);
-  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  return withWorkerPostgresTransaction({
-    serviceName,
-    clientEndError: "implementation_readiness_read_model_client_end_failed",
-    connectionString: input.connectionString,
-    createPostgresClient: input.createPostgresClient,
-    rollbackError: "implementation_readiness_read_model_rollback_failed",
-    run: async (client) => {
-      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-      await authorizeWorkerSessionForRoute({
-        audience: input.audience,
-        client,
-        config: input.config,
-        now: input.now,
-        permission: "implementation.manage",
-        request: input.request,
-        sessionProof,
-        tenantExternalKey: input.tenantExternalKey,
-        tenantUuid
-      });
-
-      const result = await client.query(implementationReadinessReadModelSql, [tenantUuid]);
-      const row = result.rows[0]
-        ? implementationReadinessRowFromQueryRow(result.rows[0])
-        : undefined;
-      return implementationReadinessFromRow(row);
-    }
-  });
-}
-
-async function readLaunchEvidenceFromPostgres(input: {
-  audience: string;
-  config: ApiWorkerConfig;
-  connectionString: string;
-  createPostgresClient(connectionString: string): PostgresClientLike;
-  generatedAt: Date;
-  now: Date;
-  request: Request;
-  tenantExternalKey: string;
-}): Promise<WorkerLaunchEvidencePacket> {
-  const sessionProof = requiredWorkerSessionProof(input.request);
-  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  return withWorkerPostgresTransaction({
-    serviceName,
-    clientEndError: "launch_evidence_read_model_client_end_failed",
-    connectionString: input.connectionString,
-    createPostgresClient: input.createPostgresClient,
-    rollbackError: "launch_evidence_read_model_rollback_failed",
-    run: async (client) => {
-      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-      await authorizeWorkerSessionForRoute({
-        audience: input.audience,
-        client,
-        config: input.config,
-        now: input.now,
-        permission: "implementation.manage",
-        request: input.request,
-        sessionProof,
-        tenantExternalKey: input.tenantExternalKey,
-        tenantUuid
-      });
-
-      const tenantProfileResult = await client.query(launchEvidenceTenantProfileSql, [tenantUuid]);
-      const launchPolicyResult = await client.query(launchOperationsPolicyReadModelSql, [tenantUuid]);
-      const readinessResult = await client.query(implementationReadinessReadModelSql, [tenantUuid]);
-      const operationalResult = await client.query(riskRegisterOperationalReadModelSql, [
-        tenantUuid,
-        [...launchEvidenceOperationalRecordTypes]
-      ]);
-      const launchWorkOrderResult = await client.query(launchWorkOrderQueueReadModelSql, [
-        tenantUuid
-      ]);
-      const auditResult = await client.query(auditLogIntegrityReadModelSql, [tenantUuid]);
-      const aiSafetyResult = await client.query(aiSafetyEvaluationsReadModelSql, [tenantUuid]);
-      const generatedAt = input.generatedAt.toISOString();
-      const tenantProfile = launchEvidenceTenantProfileFromRow(
-        tenantProfileResult.rows[0],
-        input.tenantExternalKey
-      );
-      const readiness = await implementationReadinessFromRow(
-        readinessResult.rows[0]
-          ? implementationReadinessRowFromQueryRow(readinessResult.rows[0])
-          : undefined
-      );
-      const operationalRows = await riskRegisterVerifiedOperationalRows(
-        operationalResult.rows,
-        input.tenantExternalKey
-      );
-      const launchWorkOrders = launchWorkOrderResult.rows.map((row) =>
-        launchWorkOrderFromRow(launchWorkOrderRowFromQueryRow(row), input.tenantExternalKey)
-      );
-      const auditIntegrity = await buildAuditIntegrityReportFromRows(
-        auditResult.rows,
-        input.tenantExternalKey
-      );
-      const auditLog = auditLogEntriesFromRows(auditResult.rows, input.tenantExternalKey);
-      const aiSafetyEvaluations = aiSafetyResult.rows.map((row) =>
-        aiSafetyEvaluationFromRow(aiSafetyEvaluationRowFromQueryRow(row), input.tenantExternalKey)
-      );
-      const riskRegister = await buildWorkerRiskRegister({
-        aiSafetyEvaluations,
-        generatedAt,
-        operationalRows,
-        policy: launchOperationsPolicyFromRow(launchPolicyResult.rows[0]),
-        tenantExternalKey: input.tenantExternalKey,
-        tenantProfile
-      });
-      return buildWorkerLaunchEvidencePacket({
-        aiSafetyEvaluations,
-        auditIntegrity,
-        auditLog,
-        generatedAt,
-        launchWorkOrders,
-        operationalRows,
-        readiness,
-        riskRegister,
-        tenantExternalKey: input.tenantExternalKey,
-        tenantProfile
-      });
-    }
-  });
-}
-
-async function readDistrictLaunchConsoleFromPostgres(input: {
-  audience: string;
-  config: ApiWorkerConfig;
-  connectionString: string;
-  createPostgresClient(connectionString: string): PostgresClientLike;
-  generatedAt: Date;
-  now: Date;
-  request: Request;
-  tenantExternalKey: string;
-}): Promise<WorkerDistrictLaunchConsole> {
-  const sessionProof = requiredWorkerSessionProof(input.request);
-  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  return withWorkerPostgresTransaction({
-    serviceName,
-    clientEndError: "district_launch_console_read_model_client_end_failed",
-    connectionString: input.connectionString,
-    createPostgresClient: input.createPostgresClient,
-    rollbackError: "district_launch_console_read_model_rollback_failed",
-    run: async (client) => {
-      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-      await authorizeWorkerSessionForRoute({
-        audience: input.audience,
-        client,
-        config: input.config,
-        now: input.now,
-        permission: "implementation.manage",
-        request: input.request,
-        sessionProof,
-        tenantExternalKey: input.tenantExternalKey,
-        tenantUuid
-      });
-
-      const tenantProfileResult = await client.query(launchEvidenceTenantProfileSql, [tenantUuid]);
-      const readinessResult = await client.query(implementationReadinessReadModelSql, [tenantUuid]);
-      const planUsageResult = await client.query(usageReportPlanUsageSql, [tenantUuid]);
-      const organizationUnitResult = await client.query(districtLaunchOrganizationUnitsSql, [
-        tenantUuid
-      ]);
-      const classroomResult = await client.query(districtLaunchClassroomsSql, [tenantUuid]);
-      const assignmentResult = await client.query(progressAnalyticsAssignmentsReadModelSql, [
-        tenantUuid
-      ]);
-      const reviewTaskResult = await client.query(reviewTaskQueueReadModelSql, [tenantUuid]);
-      const aiSafetyResult = await client.query(aiSafetyEvaluationsReadModelSql, [tenantUuid]);
-      const classrooms = classroomResult.rows.map(districtLaunchClassroomFromRow);
-      const classroomOrganizationUnitById = new Map(
-        classrooms.map((classroom) => [classroom.id, classroom.organizationUnitId])
-      );
-      return buildWorkerDistrictLaunchConsole({
-        aiSafetyEvaluations: aiSafetyResult.rows.map((row) =>
-          aiSafetyEvaluationFromRow(aiSafetyEvaluationRowFromQueryRow(row), input.tenantExternalKey)
-        ),
-        assignments: assignmentResult.rows.map((row) =>
-          districtLaunchAssignmentFromRow(row, classroomOrganizationUnitById)
-        ),
-        classrooms,
-        generatedAt: input.generatedAt.toISOString(),
-        planUsage: await planUsageFromRow(
-          usageOperationalRecordRowFromQueryRow(
-            planUsageResult.rows[0] ?? {},
-            "plan_usage_snapshot"
-          ),
-          input.tenantExternalKey
-        ),
-        readiness: await implementationReadinessFromRow(
-          readinessResult.rows[0]
-            ? implementationReadinessRowFromQueryRow(readinessResult.rows[0])
-            : undefined
-        ),
-        reviewTasks: reviewTaskResult.rows.map((row) =>
-          reviewTaskFromRow(reviewTaskRowFromQueryRow(row), input.tenantExternalKey)
-        ),
-        tenantExternalKey: input.tenantExternalKey,
-        tenantProfile: launchEvidenceTenantProfileFromRow(
-          tenantProfileResult.rows[0],
-          input.tenantExternalKey
-        ),
-        units: organizationUnitResult.rows.map(districtLaunchUnitFromRow)
-      });
-    }
-  });
-}
-
-async function readRenewalEvidenceFromPostgres(input: {
-  audience: string;
-  config: ApiWorkerConfig;
-  connectionString: string;
-  createPostgresClient(connectionString: string): PostgresClientLike;
-  generatedAt: Date;
-  now: Date;
-  periodEnd: string;
-  periodStart: string;
-  request: Request;
-  tenantExternalKey: string;
-}): Promise<WorkerRenewalEvidencePacket> {
-  const sessionProof = requiredWorkerSessionProof(input.request);
-  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  return withWorkerPostgresTransaction({
-    serviceName,
-    clientEndError: "renewal_evidence_read_model_client_end_failed",
-    connectionString: input.connectionString,
-    createPostgresClient: input.createPostgresClient,
-    rollbackError: "renewal_evidence_read_model_rollback_failed",
-    run: async (client) => {
-      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-      await authorizeWorkerSessionForRoute({
-        audience: input.audience,
-        client,
-        config: input.config,
-        now: input.now,
-        permission: "reports.export",
-        request: input.request,
-        sessionProof,
-        tenantExternalKey: input.tenantExternalKey,
-        tenantUuid
-      });
-
-      const periodValues = [tenantUuid, input.periodStart, input.periodEnd] as const;
-      const tenantProfileResult = await client.query(riskRegisterTenantProfileSql, [tenantUuid]);
-      const launchPolicyResult = await client.query(launchOperationsPolicyReadModelSql, [tenantUuid]);
-      const readinessResult = await client.query(implementationReadinessReadModelSql, [tenantUuid]);
-      const analyticsResult = await client.query(analyticsReadModelSql, [tenantUuid]);
-      const planUsageResult = await client.query(usageReportPlanUsageSql, [tenantUuid]);
-      const auditCountResult = await client.query(usageReportAuditCountSql, periodValues);
-      const actionActivityResult = await client.query(
-        usageReportAuditActionActivitySql,
-        periodValues
-      );
-      const roleActivityResult = await client.query(
-        usageReportAuditRoleActivitySql,
-        periodValues
-      );
-      const recentAuditResult = await client.query(usageReportRecentAuditSql, periodValues);
-      const blockedPlanEventsCountResult = await client.query(
-        usageReportBlockedPlanEventsCountSql,
-        periodValues
-      );
-      const planLimitResult = await client.query(
-        usageReportRecentPlanLimitEventsSql,
-        periodValues
-      );
-      const openPolicyViolationsCountResult = await client.query(
-        usageReportOpenPolicyViolationsCountSql,
-        periodValues
-      );
-      const policyViolationResult = await client.query(
-        usageReportRecentPolicyViolationsSql,
-        periodValues
-      );
-      const operationalResult = await client.query(riskRegisterOperationalReadModelSql, [
-        tenantUuid,
-        [...renewalEvidenceOperationalRecordTypes]
-      ]);
-      const launchWorkOrderResult = await client.query(launchWorkOrderQueueReadModelSql, [
-        tenantUuid
-      ]);
-      const customerSuccessPlanResult = await client.query(renewalEvidenceCustomerSuccessPlanSql, [
-        tenantUuid
-      ]);
-      const auditIntegrityResult = await client.query(auditLogIntegrityReadModelSql, [tenantUuid]);
-      const aiSafetyResult = await client.query(aiSafetyEvaluationsReadModelSql, [tenantUuid]);
-      const operationalRows = await riskRegisterVerifiedOperationalRows(
-        operationalResult.rows,
-        input.tenantExternalKey
-      );
-      const readiness = await implementationReadinessFromRow(
-        readinessResult.rows[0]
-          ? implementationReadinessRowFromQueryRow(readinessResult.rows[0])
-          : undefined
-      );
-      const usageReport = await usageReportFromRows({
-        actionActivityRows: actionActivityResult.rows,
-        analyticsRow: analyticsResult.rows[0],
-        auditCountRow: auditCountResult.rows[0],
-        blockedPlanEventsCountRow: blockedPlanEventsCountResult.rows[0],
-        openPolicyViolationsCountRow: openPolicyViolationsCountResult.rows[0],
-        periodEnd: input.periodEnd,
-        periodStart: input.periodStart,
-        planLimitRows: planLimitResult.rows,
-        planUsageRow: planUsageResult.rows[0],
-        policyViolationRows: policyViolationResult.rows,
-        recentAuditRows: recentAuditResult.rows,
-        roleActivityRows: roleActivityResult.rows,
-        tenantExternalKey: input.tenantExternalKey
-      });
-      const launchWorkOrders = launchWorkOrderResult.rows.map((row) =>
-        launchWorkOrderFromRow(row as LaunchWorkOrderRow, input.tenantExternalKey)
-      );
-      const policyViolations = await Promise.all(
-        operationalRows
-          .filter((row) => row.record_type === "policy_violation")
-          .map((row) => policyViolationFromRow(row, input.tenantExternalKey))
-      );
-      const auditLog = auditLogEntriesFromRows(
-        auditIntegrityResult.rows,
-        input.tenantExternalKey
-      );
-      const auditIntegrity = await buildAuditIntegrityReportFromRows(
-        auditIntegrityResult.rows,
-        input.tenantExternalKey
-      );
-      const riskRegister = await buildWorkerRiskRegister({
-        aiSafetyEvaluations: aiSafetyResult.rows.map((row) =>
-          aiSafetyEvaluationFromRow(aiSafetyEvaluationRowFromQueryRow(row), input.tenantExternalKey)
-        ),
-        generatedAt: input.generatedAt.toISOString(),
-        operationalRows,
-        policy: launchOperationsPolicyFromRow(launchPolicyResult.rows[0]),
-        tenantExternalKey: input.tenantExternalKey,
-        tenantProfile: riskRegisterTenantProfileFromRow(
-          tenantProfileResult.rows[0],
-          input.tenantExternalKey
-        )
-      });
-      const customerSuccessPlan = await customerSuccessPlanFromRow(
-        usageOperationalRecordRowFromQueryRow(
-          customerSuccessPlanResult.rows[0] ?? {},
-          "customer_success_plan"
-        ),
-        input.tenantExternalKey
-      );
-      return buildWorkerRenewalEvidencePacket({
-        auditIntegrity,
-        auditLog,
-        customerSuccessPlan,
-        generatedAt: input.generatedAt.toISOString(),
-        launchReadiness: readiness,
-        policyRemediationEvidence: buildWorkerPolicyRemediationEvidence(
-          policyViolations,
-          launchWorkOrders
-        ),
-        riskRegister,
-        tenantExternalKey: input.tenantExternalKey,
-        tenantProfile: riskRegisterTenantProfileFromRow(
-          tenantProfileResult.rows[0],
-          input.tenantExternalKey
-        ),
-        usageReport
-      });
-    }
-  });
-}
-
 async function readGeneratedResourcesFromPostgres(input: {
   audience: string;
   config: ApiWorkerConfig;
@@ -30388,6 +29970,73 @@ const {
   requiredSessionProof: requiredWorkerSessionProof,
   serviceName,
   tenantExternalKeyToUuid: workerLegacyIdToUuid
+});
+
+const {
+  readAnalyticsFromPostgres,
+  readDistrictLaunchConsoleFromPostgres,
+  readImplementationReadinessFromPostgres,
+  readLaunchEvidenceFromPostgres,
+  readRenewalEvidenceFromPostgres
+} = createLaunchAnalyticsReadModel({
+  aiSafetyEvaluationFromRow,
+  aiSafetyEvaluationRowFromQueryRow,
+  aiSafetyEvaluationsReadModelSql,
+  analyticsFromRow,
+  analyticsReadModelSql,
+  analyticsRowFromQueryRow,
+  auditLogEntriesFromRows,
+  auditLogIntegrityReadModelSql,
+  authorizeWorkerSessionForRoute,
+  buildAuditIntegrityReportFromRows,
+  buildWorkerDistrictLaunchConsole,
+  buildWorkerLaunchEvidencePacket,
+  buildWorkerPolicyRemediationEvidence,
+  buildWorkerRenewalEvidencePacket,
+  buildWorkerRiskRegister,
+  customerSuccessPlanFromRow,
+  districtLaunchAssignmentFromRow,
+  districtLaunchClassroomFromRow,
+  districtLaunchClassroomsSql,
+  districtLaunchOrganizationUnitsSql,
+  districtLaunchUnitFromRow,
+  implementationReadinessFromRow,
+  implementationReadinessReadModelSql,
+  implementationReadinessRowFromQueryRow,
+  launchEvidenceOperationalRecordTypes,
+  launchEvidenceTenantProfileFromRow,
+  launchEvidenceTenantProfileSql,
+  launchOperationsPolicyFromRow,
+  launchOperationsPolicyReadModelSql,
+  launchWorkOrderFromRow,
+  launchWorkOrderQueueReadModelSql,
+  launchWorkOrderRowFromQueryRow,
+  planUsageFromRow,
+  policyViolationFromRow,
+  progressAnalyticsAssignmentsReadModelSql,
+  renewalEvidenceCustomerSuccessPlanSql,
+  renewalEvidenceOperationalRecordTypes,
+  requiredSessionProof: requiredWorkerSessionProof,
+  reviewTaskFromRow,
+  reviewTaskQueueReadModelSql,
+  reviewTaskRowFromQueryRow,
+  riskRegisterOperationalReadModelSql,
+  riskRegisterTenantProfileFromRow,
+  riskRegisterTenantProfileSql,
+  riskRegisterVerifiedOperationalRows,
+  serviceName,
+  tenantExternalKeyToUuid: workerLegacyIdToUuid,
+  usageOperationalRecordRowFromQueryRow,
+  usageReportAuditActionActivitySql,
+  usageReportAuditCountSql,
+  usageReportAuditRoleActivitySql,
+  usageReportBlockedPlanEventsCountSql,
+  usageReportFromRows,
+  usageReportOpenPolicyViolationsCountSql,
+  usageReportPlanUsageSql,
+  usageReportRecentAuditSql,
+  usageReportRecentPlanLimitEventsSql,
+  usageReportRecentPolicyViolationsSql
 });
 
 const {
