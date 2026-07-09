@@ -32,6 +32,14 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `a9817ca` recorded Slice S44j continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `129dd4a` LMS retry parser extraction, canonical input ownership, pending
+  empty-object body-limit finding, local verification evidence, and
+  no-remote-state boundary survive context compaction and satisfy the
+  continuity-ledger gate.
+
 - 2026-07-10: Commit `129dd4a` completed Slice S44j by extracting optional LMS
   retry integration selection and `WorkerLmsSyncRetryInput` into
   `cloudflare/api-worker/lmsSyncRetryPrimitives.ts` (52 lines).
