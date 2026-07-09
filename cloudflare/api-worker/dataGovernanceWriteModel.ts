@@ -2,6 +2,16 @@ import type { QueryResultRow } from "pg";
 import { isRecord, isoTimestamp, nonEmptyString } from "./requestPrimitives";
 import type { PostgresClientLike } from "./postgresTransaction";
 import { withWorkerPostgresTransaction } from "./postgresTransaction";
+import {
+  dataSubjectRequestStatuses,
+  type DataSubjectRequestStatus,
+  type WorkerDataSubjectRequestStatusInput
+} from "./dataSubjectRequestPrimitives";
+
+export type {
+  DataSubjectRequestStatus,
+  WorkerDataSubjectRequestStatusInput
+} from "./dataSubjectRequestPrimitives";
 
 /**
  * Slice S24 (`dataGovernanceWriteModel.ts`) extracts the data-governance
@@ -18,7 +28,6 @@ import { withWorkerPostgresTransaction } from "./postgresTransaction";
  */
 
 export type DataSubjectRequestType = "access" | "export" | "correction" | "deletion";
-export type DataSubjectRequestStatus = "open" | "in_review" | "fulfilled" | "rejected";
 export type DataExportScope = "tenant" | "resources" | "students" | "audit";
 export type DataExportFormat = "json" | "csv";
 export type DataExportStatus = "queued" | "completed" | "failed";
@@ -112,10 +121,6 @@ export type WorkerDataSubjectRequestStudent = {
   organizationUnitId?: string;
   status: "active";
   tenantId: string;
-};
-
-export type WorkerDataSubjectRequestStatusInput = {
-  status: DataSubjectRequestStatus;
 };
 
 export type WorkerDataGovernanceHardeningInput = {
@@ -1802,12 +1807,6 @@ export function createDataGovernanceWriteModel<
   };
 }
 
-const dataSubjectRequestStatuses = new Set<DataSubjectRequestStatus>([
-  "open",
-  "in_review",
-  "fulfilled",
-  "rejected"
-]);
 const dataSubjectRequestTypes = new Set<DataSubjectRequestType>([
   "access",
   "export",

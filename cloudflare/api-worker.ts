@@ -270,6 +270,11 @@ import {
   type WorkerAdminNotificationStatus
 } from "./api-worker/adminNotificationPrimitives";
 import {
+  dataSubjectRequestStatuses,
+  dataSubjectRequestStatusInputFromRequest,
+  type DataSubjectRequestStatus
+} from "./api-worker/dataSubjectRequestPrimitives";
+import {
   WorkerAuthorizationError,
   WorkerIdempotencyAuthorizationError
 } from "./api-worker/workerErrors";
@@ -827,7 +832,6 @@ type WorkerPlanLimitMetric =
   | "organization_students";
 type WorkerPlanLimitEventStatus = "warning" | "blocked" | "resolved";
 type DataSubjectRequestType = "access" | "export" | "correction" | "deletion";
-type DataSubjectRequestStatus = "open" | "in_review" | "fulfilled" | "rejected";
 type DataExportScope = "tenant" | "resources" | "students" | "audit";
 type DataExportFormat = "json" | "csv";
 type DataRetentionMode = "dry_run" | "apply";
@@ -2887,10 +2891,6 @@ type WorkerDataSubjectRequestCreateInput = {
   studentId: string;
 };
 
-type WorkerDataSubjectRequestStatusInput = {
-  status: DataSubjectRequestStatus;
-};
-
 type WorkerDataGovernanceHardeningInput = {
   subjectRequestStatus: Extract<DataSubjectRequestStatus, "fulfilled" | "rejected">;
 };
@@ -3472,12 +3472,6 @@ const policyActions = new Set<PolicyAction>([
   "template.publish",
   "student.access",
   "source.import"
-]);
-const dataSubjectRequestStatuses = new Set<DataSubjectRequestStatus>([
-  "open",
-  "in_review",
-  "fulfilled",
-  "rejected"
 ]);
 const dataSubjectRequestTypes = new Set<DataSubjectRequestType>([
   "access",
@@ -5709,54 +5703,6 @@ async function dataRetentionRunInputFromRequest(
 
   return {
     mode: parsed.mode as DataRetentionMode
-  };
-}
-
-async function dataSubjectRequestStatusInputFromRequest(
-  request: Request
-): Promise<WorkerDataSubjectRequestStatusInput> {
-  const contentLength = request.headers.get("Content-Length");
-
-  if (contentLength && Number(contentLength) > 4096) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
-
-  if (contentType && !contentType.includes("application/json")) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const rawBody = await request.text();
-
-  if (rawBody.length > 4096) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  let parsed: unknown;
-
-  try {
-    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
-  } catch {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (!isRecord(parsed)) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const keys = Object.keys(parsed);
-
-  if (keys.some((key) => key !== "status")) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (!dataSubjectRequestStatuses.has(parsed.status as DataSubjectRequestStatus)) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  return {
-    status: parsed.status as DataSubjectRequestStatus
   };
 }
 
@@ -13932,7 +13878,7 @@ async function buildIdpDirectoryReadinessSummaryFromPostgres(input: {
 function rowStatus<T extends string>(
   value: unknown,
   fallback: unknown,
-  allowed: Set<T>,
+  allowed: ReadonlySet<T>,
   defaultValue: T
 ): T {
   const candidate = nonEmptyString(value) ?? nonEmptyString(fallback);
