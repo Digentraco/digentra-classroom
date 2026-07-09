@@ -14,8 +14,8 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Tightened at Wave 4 close (2026-07-08, commit 88ef939a): actual 49,346 lines.
-const apiWorkerMaxLines = 49400;
+// Tightened at Wave 8 close (2026-07-09, Slice S33): actual 34,047 lines.
+const apiWorkerMaxLines = 34100;
 const enterpriseApiContractPath = path.join(
   rootDir,
   "src",
@@ -1218,6 +1218,18 @@ const apiWorkerAuditReadModelTestPath = path.join(
   "api-worker",
   "auditReadModel.test.ts"
 );
+const apiWorkerTrustReadinessReadModelPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "trustReadinessReadModel.ts"
+);
+const apiWorkerTrustReadinessReadModelTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "trustReadinessReadModel.test.ts"
+);
 const apiWorkerTestPath = path.join(rootDir, "cloudflare", "api-worker.test.ts");
 const apiWorkerQueueTestPath = path.join(
   rootDir,
@@ -1333,6 +1345,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "operationalReadRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "operationalSummaryReadModel.test.ts"),
   path.join("cloudflare", "api-worker", "auditReadModel.test.ts"),
+  path.join("cloudflare", "api-worker", "trustReadinessReadModel.test.ts"),
   path.join("cloudflare", "api-worker", "organizationUnitCreateWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "organizationUnitUpdateWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "queueReadRoutes.test.ts"),
@@ -8527,6 +8540,114 @@ function checkApiWorkerAuditReadModelBoundary(
   });
 }
 
+function checkApiWorkerTrustReadinessReadModelBoundary(
+  apiWorkerSource,
+  trustReadinessReadModelSource,
+  trustReadinessReadModelTestSource
+) {
+  const trustReadinessFunctions = [
+    "readProcurementReadinessFromPostgres",
+    "readSsoReadinessFromPostgres",
+    "readIdpDirectoryReadinessFromPostgres",
+    "readTrustEvidenceFromPostgres"
+  ];
+  const requiredWorkerFragments = [
+    "./api-worker/trustReadinessReadModel",
+    "createTrustReadinessReadModel({",
+    "authorizeWorkerSessionForRoute",
+    "requiredSessionProof: requiredWorkerSessionProof",
+    "tenantExternalKeyToUuid: workerLegacyIdToUuid",
+    ...trustReadinessFunctions
+  ];
+  const requiredReadModelFragments = [
+    "export function createTrustReadinessReadModel",
+    "export const procurementTenantProfileSql",
+    "export const procurementOperationalReadModelSql",
+    "export const procurementIdentityCountsSql",
+    "export const ssoReadinessClaimMappingsSql",
+    "export const ssoReadinessActiveStaffSessionsSql",
+    "export const ssoReadinessAuditSignalsSql",
+    "export const idpDirectoryReadinessSql",
+    "export const procurementOperationalRecordTypes",
+    "export const idpDirectoryReadinessRecordTypes",
+    "SELECT set_config('app.tenant_id', $1, true)",
+    "permission: \"enterprise.read\"",
+    "permission: \"reports.export\"",
+    "withWorkerPostgresTransaction({",
+    "dependencies.requiredSessionProof(input.request)",
+    "dependencies.tenantExternalKeyToUuid(",
+    "procurement_readiness_read_model_rollback_failed",
+    "sso_readiness_read_model_rollback_failed",
+    "idp_directory_readiness_read_model_rollback_failed",
+    "trust_evidence_read_model_rollback_failed",
+    "buildProcurementReadinessPacket",
+    "buildSsoReadinessSummaryFromPostgres",
+    "buildIdpDirectoryReadinessSummaryFromPostgres",
+    "buildEnterpriseTrustEvidencePacketFromPostgres",
+    "service_health_check",
+    "sso_claim_mapping",
+    "idp_directory_sync_job"
+  ];
+  const requiredTestFragments = [
+    "describe(\"trustReadinessReadModel\"",
+    "reads procurement readiness with tenant RLS before authorization and trust projections",
+    "reads SSO readiness with enterprise.read and bounded SSO sources",
+    "reads IdP directory readiness with bounded record types",
+    "reads trust evidence with reports.export authority",
+    "rolls back database failures without logging the connection string",
+    "authorize:reports.export",
+    "procurement_readiness_read_model_rollback_failed",
+    "idp_directory_sync_job",
+    "sso_claim_mapping"
+  ];
+  const forbiddenWorkerFragments = [
+    "const procurementTenantProfileSql =",
+    "const procurementOperationalReadModelSql =",
+    "const procurementIdentityCountsSql =",
+    "const ssoReadinessClaimMappingsSql =",
+    "const ssoReadinessActiveStaffSessionsSql =",
+    "const ssoReadinessAuditSignalsSql =",
+    "const idpDirectoryReadinessSql =",
+    "const procurementOperationalRecordTypes =",
+    "const idpDirectoryReadinessRecordTypes =",
+    "async function readProcurementReadinessFromPostgres(input:",
+    "async function readSsoReadinessFromPostgres(input:",
+    "async function readIdpDirectoryReadinessFromPostgres(input:",
+    "async function readTrustEvidenceFromPostgres(input:"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingReadModelFragments = requiredReadModelFragments.filter(
+    (fragment) => !trustReadinessReadModelSource.includes(fragment)
+  );
+  const missingTestFragments = requiredTestFragments.filter(
+    (fragment) => !trustReadinessReadModelTestSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    missingReadModelFragments.length ||
+    missingTestFragments.length ||
+    unsafeWorkerFragments.length
+  ) {
+    return failed("cloudflare-api-worker-trust-readiness-read-model-boundary", {
+      missingReadModelFragments,
+      missingTestFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-trust-readiness-read-model-boundary", {
+    boundary: path.relative(rootDir, apiWorkerTrustReadinessReadModelPath),
+    tests: path.relative(rootDir, apiWorkerTrustReadinessReadModelTestPath)
+  });
+}
+
 function findFunctionClosingBrace(source, openingBraceIndex) {
   let depth = 0;
   let quote = "";
@@ -9657,6 +9778,8 @@ async function main() {
     apiWorkerOperationalSummaryReadModelTestSource,
     apiWorkerAuditReadModelSource,
     apiWorkerAuditReadModelTestSource,
+    apiWorkerTrustReadinessReadModelSource,
+    apiWorkerTrustReadinessReadModelTestSource,
     apiWorkerTestSource,
     apiWorkerQueueTestSource,
     packageJsonSource
@@ -9865,6 +9988,8 @@ async function main() {
       fs.readFile(apiWorkerOperationalSummaryReadModelTestPath, "utf8"),
       fs.readFile(apiWorkerAuditReadModelPath, "utf8"),
       fs.readFile(apiWorkerAuditReadModelTestPath, "utf8"),
+      fs.readFile(apiWorkerTrustReadinessReadModelPath, "utf8"),
+      fs.readFile(apiWorkerTrustReadinessReadModelTestPath, "utf8"),
       fs.readFile(apiWorkerTestPath, "utf8"),
       fs.readFile(apiWorkerQueueTestPath, "utf8"),
       fs.readFile(packageJsonPath, "utf8")
@@ -10284,11 +10409,17 @@ async function main() {
       apiWorkerAuditReadModelSource,
       apiWorkerAuditReadModelTestSource
     ),
+    checkApiWorkerTrustReadinessReadModelBoundary(
+      apiWorkerSource,
+      apiWorkerTrustReadinessReadModelSource,
+      apiWorkerTrustReadinessReadModelTestSource
+    ),
     checkApiWorkerRateLimitRouteBoundary(
       [
         apiWorkerSource,
         apiWorkerOperationalSummaryReadModelSource,
         apiWorkerAuditReadModelSource,
+        apiWorkerTrustReadinessReadModelSource,
         apiWorkerDistrictLaunchUnitActionWriteModelSource,
         apiWorkerClerkWebhookWriteModelSource,
         apiWorkerAiOutboxWriteModelSource,
