@@ -32,6 +32,13 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `182c850` recorded Slice S44f continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `c3105c4` AI media lifecycle parser extraction, single input-type owner,
+  30,100 line ratchet, local verification evidence, and no-remote-state
+  boundary survive context compaction and satisfy the continuity-ledger gate.
+
 - 2026-07-09: Commit `c3105c4` completed Slice S44f, establishing the domain
   request-parser extraction pattern with
   `cloudflare/api-worker/aiMediaLifecyclePrimitives.ts` (72 lines). The module
