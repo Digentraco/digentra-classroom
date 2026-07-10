@@ -5,6 +5,7 @@ import type { WorkerImplementationStepStatus } from "./implementationChecklistPr
 import type { WorkerPolicyReadinessHardeningInput } from "./launchInputPrimitives";
 import type { WorkerLaunchApprovalHardeningInput } from "./launchApprovalHardeningPrimitives";
 import type { WorkerAdoptionReadinessHardeningInput } from "./adoptionReadinessHardeningPrimitives";
+import type { WorkerRenewalReadinessHardeningInput } from "./renewalReadinessHardeningPrimitives";
 import type { WorkerLaunchReadinessHardeningInput } from "./launchReadinessHardeningPrimitives";
 import type { WorkerLaunchApprovalWorkOrdersInput } from "./launchApprovalWorkOrdersPrimitives";
 import type { WorkerPolicyViolationStatusInput } from "./policyViolationStatusPrimitives";
@@ -181,11 +182,6 @@ export type LaunchReadinessReport = JsonObject & {
   ready: boolean;
   requiredSteps: number;
   warnings: number;
-};
-
-type WorkerRenewalReadinessHardeningInput = WorkerAdoptionReadinessHardeningInput & {
-  completeOpenWorkOrders?: boolean;
-  exportFormat?: EnterpriseReportFormat;
 };
 
 export type { WorkerAdoptionReadinessHardeningInput } from "./adoptionReadinessHardeningPrimitives";

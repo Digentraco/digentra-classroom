@@ -16,8 +16,8 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Revalidated at Slice S44ax (2026-07-10): verifier count 26,987 lines.
-const apiWorkerMaxLines = 27000;
+// Revalidated at Slice S44ay (2026-07-10): verifier count 26,870 lines.
+const apiWorkerMaxLines = 26900;
 const enterpriseApiContractPath = path.join(
   rootDir,
   "src",
@@ -1610,6 +1610,18 @@ const apiWorkerAdoptionReadinessHardeningPrimitivesTestPath = path.join(
   "api-worker",
   "adoptionReadinessHardeningPrimitives.test.ts"
 );
+const apiWorkerRenewalReadinessHardeningPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "renewalReadinessHardeningPrimitives.ts"
+);
+const apiWorkerRenewalReadinessHardeningPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "renewalReadinessHardeningPrimitives.test.ts"
+);
 const apiWorkerLaunchReadinessHardeningPrimitivesPath = path.join(
   rootDir,
   "cloudflare",
@@ -2039,6 +2051,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "policyReadinessHardeningWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "launchInputPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "renewalReadinessHardeningWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "renewalReadinessHardeningPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "launchReadinessHardeningWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "launchApprovalHardeningWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "launchApprovalHardeningPrimitives.test.ts"),
@@ -7395,7 +7408,8 @@ function checkApiWorkerLaunchInputPrimitivesBoundary(
   launchInputPrimitivesTestSource,
   launchWorkOrderSlaReviewPrimitivesSource,
   launchApprovalHardeningPrimitivesSource,
-  adoptionReadinessHardeningPrimitivesSource
+  adoptionReadinessHardeningPrimitivesSource,
+  renewalReadinessHardeningPrimitivesSource
 ) {
   const requiredWorkerFragments = [
     "./api-worker/launchInputPrimitives",
@@ -7442,7 +7456,8 @@ function checkApiWorkerLaunchInputPrimitivesBoundary(
       apiWorkerSource,
       launchWorkOrderSlaReviewPrimitivesSource,
       launchApprovalHardeningPrimitivesSource,
-      adoptionReadinessHardeningPrimitivesSource
+      adoptionReadinessHardeningPrimitivesSource,
+      renewalReadinessHardeningPrimitivesSource
     ]
       .join("\n")
       .match(/launchInputSafeText\(/g)?.length ?? 0;
@@ -16966,6 +16981,7 @@ function checkApiWorkerAdoptionReadinessHardeningPrimitivesBoundary(
   launchReadinessWriteModelSource,
   adoptionReadinessHardeningPrimitivesSource,
   adoptionReadinessHardeningPrimitivesTestSource,
+  renewalReadinessHardeningPrimitivesSource,
   behaviorReport
 ) {
   const forbiddenWorkerFragments = [
@@ -17071,6 +17087,13 @@ function checkApiWorkerAdoptionReadinessHardeningPrimitivesBoundary(
     true,
     ts.ScriptKind.TS
   );
+  const renewalPrimitivesAst = ts.createSourceFile(
+    "cloudflare/api-worker/renewalReadinessHardeningPrimitives.ts",
+    renewalReadinessHardeningPrimitivesSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
   const moduleSemanticDigest = semanticTypescriptSourceDigest(
     adoptionReadinessHardeningPrimitivesSource,
     "cloudflare/api-worker/adoptionReadinessHardeningPrimitives.ts"
@@ -17087,7 +17110,7 @@ function checkApiWorkerAdoptionReadinessHardeningPrimitivesBoundary(
       "workerPathParamPattern"
     ].map((binding) => [binding, bindingWriteReferences(primitivesAst, binding)])
   );
-  const shellRenewalTypeUseSite =
+  const renewalPrimitivesTypeUseSite =
     "TypeAliasDeclaration:WorkerRenewalReadinessHardeningInput/IntersectionType";
   const shellDefaultNoteTypeUseSite =
     "FunctionDeclaration:defaultWorkerAdoptionReadinessNote#implementation/Parameter:input/TypeLiteral/PropertySignature:requestBody";
@@ -17097,8 +17120,6 @@ function checkApiWorkerAdoptionReadinessHardeningPrimitivesBoundary(
     "FunctionDeclaration:completeAdoptionReadinessMilestonesInTransaction#implementation/Parameter:input/TypeLiteral/PropertySignature:requestBody";
   const shellPublishAssignmentsTypeUseSite =
     "FunctionDeclaration:publishAdoptionReadinessAssignmentsInTransaction#implementation/Parameter:input/TypeLiteral/PropertySignature:requestBody";
-  const writeModelRenewalTypeUseSite =
-    "TypeAliasDeclaration:WorkerRenewalReadinessHardeningInput/IntersectionType";
   const writeModelCompleteDependencyTypeUseSite =
     "TypeAliasDeclaration:LaunchReadinessWriteModelDependencies/TypeLiteral/MethodSignature:completeAdoptionReadinessMilestonesInTransaction#signature/Parameter:input/IntersectionType/TypeReference";
   const writeModelDefaultNoteTypeUseSite =
@@ -17114,14 +17135,12 @@ function checkApiWorkerAdoptionReadinessHardeningPrimitivesBoundary(
   const writeModelPostgresRequestBodyTypeUseSite =
     "FunctionDeclaration:createLaunchReadinessWriteModel#implementation/Block/FunctionDeclaration:hardenAdoptionReadinessInPostgres#implementation/Parameter:input/TypeLiteral/PropertySignature:requestBody";
   const shellTypeUseSites = [
-    shellRenewalTypeUseSite,
     shellDefaultNoteTypeUseSite,
     shellMilestoneIdsTypeUseSite,
     shellCompleteMilestonesTypeUseSite,
     shellPublishAssignmentsTypeUseSite
   ];
   const writeModelTypeUseSites = [
-    writeModelRenewalTypeUseSite,
     writeModelCompleteDependencyTypeUseSite,
     writeModelDefaultNoteTypeUseSite,
     writeModelPublishDependencyTypeUseSite,
@@ -17139,18 +17158,26 @@ function checkApiWorkerAdoptionReadinessHardeningPrimitivesBoundary(
     consumerTypeUseSites: {
       [path.join("cloudflare", "api-worker.ts")]: shellTypeUseSites,
       [path.join("cloudflare", "api-worker", "launchReadinessWriteModel.ts")]:
-        writeModelTypeUseSites
+        writeModelTypeUseSites,
+      [path.join(
+        "cloudflare",
+        "api-worker",
+        "renewalReadinessHardeningPrimitives.ts"
+      )]: [renewalPrimitivesTypeUseSite]
     },
     typeName: "WorkerAdoptionReadinessHardeningInput",
     wrappedConsumerTypeUseSites: {
-      [path.join("cloudflare", "api-worker.ts")]: [shellRenewalTypeUseSite],
       [path.join("cloudflare", "api-worker", "launchReadinessWriteModel.ts")]: [
-        writeModelRenewalTypeUseSite,
         writeModelCompleteDependencyTypeUseSite,
         writeModelPublishDependencyTypeUseSite,
         writeModelPostgresSignatureTypeUseSite,
         writeModelTransactionSignatureTypeUseSite
-      ]
+      ],
+      [path.join(
+        "cloudflare",
+        "api-worker",
+        "renewalReadinessHardeningPrimitives.ts"
+      )]: [renewalPrimitivesTypeUseSite]
     }
   });
   const helperCallSites = {
@@ -17220,6 +17247,9 @@ function checkApiWorkerAdoptionReadinessHardeningPrimitivesBoundary(
   if (workerAst.parseDiagnostics.length) astFailures.push("worker_parse_diagnostics");
   if (primitivesAst.parseDiagnostics.length) astFailures.push("primitives_parse_diagnostics");
   if (writeModelAst.parseDiagnostics.length) astFailures.push("write_model_parse_diagnostics");
+  if (renewalPrimitivesAst.parseDiagnostics.length) {
+    astFailures.push("renewal_primitives_parse_diagnostics");
+  }
   if (
     moduleSemanticDigest !==
     "b4c76548ae0ddbe3a5f2822a0595e1802e8a3037a98545b7f382f5db9753bd92"
@@ -17276,6 +17306,12 @@ function checkApiWorkerAdoptionReadinessHardeningPrimitivesBoundary(
     "WorkerAdoptionReadinessHardeningInput",
     true
   )) astFailures.push("write_model_type_import_missing");
+  if (!hasNamedImport(
+    renewalPrimitivesAst,
+    "./adoptionReadinessHardeningPrimitives",
+    "WorkerAdoptionReadinessHardeningInput",
+    true
+  )) astFailures.push("renewal_primitives_type_import_missing");
   if (!hasTypeReExport(
     writeModelAst,
     "./adoptionReadinessHardeningPrimitives",
@@ -17401,6 +17437,409 @@ import { adoptionReadinessHardeningInputFromRequest } from "./api-worker/adoptio
       typeOwnershipEvidence.wrappedTypeUseSiteEvidenceSelfTestValidated,
     module: path.relative(rootDir, apiWorkerAdoptionReadinessHardeningPrimitivesPath),
     tests: path.relative(rootDir, apiWorkerAdoptionReadinessHardeningPrimitivesTestPath)
+  });
+}
+
+function checkApiWorkerRenewalReadinessHardeningPrimitivesBoundary(
+  apiWorkerSource,
+  launchReadinessWriteModelSource,
+  renewalReadinessHardeningPrimitivesSource,
+  renewalReadinessHardeningPrimitivesTestSource,
+  behaviorReport
+) {
+  const forbiddenWorkerFragments = [
+    "type WorkerRenewalReadinessHardeningInput =",
+    "async function renewalReadinessHardeningInputFromRequest("
+  ];
+  const requiredWorkerFragments = [
+    "./api-worker/renewalReadinessHardeningPrimitives",
+    "inputFromRequest: renewalReadinessHardeningInputFromRequest"
+  ];
+  const requiredPrimitivesFragments = [
+    "./aiOutboxEventPrimitives",
+    "./adoptionReadinessHardeningPrimitives",
+    "./dataGovernanceWriteModel",
+    "./launchInputPrimitives",
+    "./requestPrimitives",
+    "./workerErrors",
+    "export type WorkerRenewalReadinessHardeningInput =",
+    "export async function renewalReadinessHardeningInputFromRequest(",
+    "Number(contentLength) > 4096",
+    "contentType.includes(\"application/json\")",
+    "rawBody.length > 4096",
+    "key !== \"completeOpenWorkOrders\"",
+    "key !== \"exportFormat\"",
+    "assertNoOutboxSecretFields(",
+    "typeof parsed[key] !== \"boolean\"",
+    "parsed.exportFormat !== \"json\"",
+    "parsed.exportFormat !== \"csv\"",
+    "nonEmptyString(parsed.lmsIntegrationId)",
+    "workerPathParamPattern.test(integrationId)",
+    "launchInputSafeText(parsed.note, 800)",
+    "new WorkerAuthorizationError(400, \"invalid_request_body\")"
+  ];
+  const testSuiteTitle = "Worker renewal readiness hardening primitives";
+  const requiredTestTitles = [
+    "accepts an empty command and preserves every independent boolean switch",
+    "normalizes notes and integration ids while preserving both export formats",
+    "accepts absent, null, and blank notes without materializing them",
+    "rejects invalid readiness switch values",
+    "rejects invalid export formats, integration ids, and notes",
+    "rejects unknown keys, identity injection, and secret fields",
+    "rejects malformed and non-object JSON roots",
+    "rejects non-JSON content and oversized declared or actual bodies",
+    "accepts missing content type and exact declared and actual body boundaries"
+  ];
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWriteModelFragments = [
+    "type WorkerRenewalReadinessHardeningInput ="
+  ].filter((fragment) => launchReadinessWriteModelSource.includes(fragment));
+  const missingPrimitivesFragments = requiredPrimitivesFragments.filter(
+    (fragment) => !renewalReadinessHardeningPrimitivesSource.includes(fragment)
+  );
+  const testFilePath = path.join(
+    "cloudflare",
+    "api-worker",
+    "renewalReadinessHardeningPrimitives.test.ts"
+  );
+  const testDeclarationEvidence = executableVitestTestDeclarationEvidence({
+    expectedSemanticDigest:
+      "c93f11bfb3157e4c63625374f7e80ca039cb33ef6527e0e27f3a21763bb1c635",
+    parserModulePath: "./renewalReadinessHardeningPrimitives",
+    parserName: "renewalReadinessHardeningInputFromRequest",
+    suiteTitle: testSuiteTitle,
+    testFilePath,
+    testSource: renewalReadinessHardeningPrimitivesTestSource,
+    testTitles: requiredTestTitles
+  });
+  const testExecutionEvidence = executedVitestTestCaseEvidence(behaviorReport, {
+    suiteTitle: testSuiteTitle,
+    testFilePath,
+    testTitles: requiredTestTitles
+  });
+  const workerAst = ts.createSourceFile(
+    "cloudflare/api-worker.ts",
+    apiWorkerSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const primitivesAst = ts.createSourceFile(
+    "cloudflare/api-worker/renewalReadinessHardeningPrimitives.ts",
+    renewalReadinessHardeningPrimitivesSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const writeModelAst = ts.createSourceFile(
+    "cloudflare/api-worker/launchReadinessWriteModel.ts",
+    launchReadinessWriteModelSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const moduleSemanticDigest = semanticTypescriptSourceDigest(
+    renewalReadinessHardeningPrimitivesSource,
+    "cloudflare/api-worker/renewalReadinessHardeningPrimitives.ts"
+  );
+  const parserBindingWriteReferences = bindingWriteReferences(
+    primitivesAst,
+    "renewalReadinessHardeningInputFromRequest"
+  );
+  const importedBindingWriteReferences = Object.fromEntries(
+    [
+      "assertNoOutboxSecretFields",
+      "launchInputSafeText",
+      "nonEmptyString",
+      "workerPathParamPattern"
+    ].map((binding) => [binding, bindingWriteReferences(primitivesAst, binding)])
+  );
+  const writeModelSignatureTypeUseSite =
+    "FunctionDeclaration:createLaunchReadinessWriteModel#implementation/TypeLiteral/MethodSignature:hardenRenewalReadinessInPostgres#signature/Parameter:input/TypeReference";
+  const writeModelDefaultNoteTypeUseSite =
+    "FunctionDeclaration:createLaunchReadinessWriteModel#implementation/Block/FunctionDeclaration:defaultWorkerRenewalReadinessNote#implementation/Parameter:input/TypeLiteral/PropertySignature:requestBody";
+  const writeModelCompleteWorkOrdersTypeUseSite =
+    "FunctionDeclaration:createLaunchReadinessWriteModel#implementation/Block/FunctionDeclaration:completeRenewalOpenWorkOrdersInTransaction#implementation/Parameter:input/TypeLiteral/PropertySignature:requestBody";
+  const writeModelPostgresRequestBodyTypeUseSite =
+    "FunctionDeclaration:createLaunchReadinessWriteModel#implementation/Block/FunctionDeclaration:hardenRenewalReadinessInPostgres#implementation/Parameter:input/TypeLiteral/PropertySignature:requestBody";
+  const writeModelTypeUseSites = [
+    writeModelSignatureTypeUseSite,
+    writeModelDefaultNoteTypeUseSite,
+    writeModelCompleteWorkOrdersTypeUseSite,
+    writeModelPostgresRequestBodyTypeUseSite
+  ];
+  const typeOwnershipEvidence = canonicalCloudflareTypeOwnershipEvidence({
+    canonicalModulePath: path.join(
+      "cloudflare",
+      "api-worker",
+      "renewalReadinessHardeningPrimitives.ts"
+    ),
+    consumerTypeUseSites: {
+      [path.join("cloudflare", "api-worker", "launchReadinessWriteModel.ts")]:
+        writeModelTypeUseSites
+    },
+    typeName: "WorkerRenewalReadinessHardeningInput",
+    wrappedConsumerTypeUseSites: {
+      [path.join("cloudflare", "api-worker", "launchReadinessWriteModel.ts")]: [
+        writeModelSignatureTypeUseSite
+      ]
+    }
+  });
+  const helperCallSites = {
+    assertNoOutboxSecretFields: [],
+    launchInputSafeText: [],
+    nonEmptyString: []
+  };
+  const pathPatternTestSites = [];
+  const astFailures = [];
+
+  function hasNamedImport(ast, modulePath, binding, typeOnly) {
+    return ast.statements.some(
+      (statement) =>
+        ts.isImportDeclaration(statement) &&
+        ts.isStringLiteral(statement.moduleSpecifier) &&
+        statement.moduleSpecifier.text === modulePath &&
+        statement.importClause?.namedBindings &&
+        ts.isNamedImports(statement.importClause.namedBindings) &&
+        statement.importClause.namedBindings.elements.some(
+          (element) =>
+            (statement.importClause.isTypeOnly || element.isTypeOnly) === typeOnly &&
+            !element.propertyName &&
+            element.name.text === binding
+        )
+    );
+  }
+
+  function hasTypeReExport(ast, modulePath, binding) {
+    return ast.statements.some(
+      (statement) =>
+        ts.isExportDeclaration(statement) &&
+        statement.moduleSpecifier &&
+        ts.isStringLiteral(statement.moduleSpecifier) &&
+        statement.moduleSpecifier.text === modulePath &&
+        statement.exportClause &&
+        ts.isNamedExports(statement.exportClause) &&
+        statement.exportClause.elements.some(
+          (element) =>
+            (statement.isTypeOnly || element.isTypeOnly) &&
+            !element.propertyName &&
+            element.name.text === binding
+        )
+    );
+  }
+
+  function collectHelperCallSites(node) {
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      Object.prototype.hasOwnProperty.call(helperCallSites, node.expression.text)
+    ) {
+      helperCallSites[node.expression.text].push(node.parent.getText());
+    }
+    if (
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === "test" &&
+      ts.isIdentifier(node.expression.expression) &&
+      node.expression.expression.text === "workerPathParamPattern"
+    ) {
+      pathPatternTestSites.push(node.parent.getText());
+    }
+    ts.forEachChild(node, collectHelperCallSites);
+  }
+  collectHelperCallSites(primitivesAst);
+
+  if (workerAst.parseDiagnostics.length) astFailures.push("worker_parse_diagnostics");
+  if (primitivesAst.parseDiagnostics.length) astFailures.push("primitives_parse_diagnostics");
+  if (writeModelAst.parseDiagnostics.length) astFailures.push("write_model_parse_diagnostics");
+  if (
+    moduleSemanticDigest !==
+    "f76850c209fe38452720e530cbe77330b2be9554a30e93969e59691c32fbfbe8"
+  ) astFailures.push("primitive_module_semantic_digest_mismatch");
+  if (parserBindingWriteReferences.length) astFailures.push("parser_binding_write_detected");
+  for (const [binding, references] of Object.entries(importedBindingWriteReferences)) {
+    if (references.length) astFailures.push(`imported_binding_write_detected:${binding}`);
+  }
+  if (!bindingWriteReferencesSelfTest()) {
+    astFailures.push("binding_write_reference_self_test_failed");
+  }
+  if (!typeOwnershipEvidence.valid) {
+    astFailures.push("canonical_type_ownership_invalid");
+  }
+  if (!vitestTestCaseEvidenceSelfTest()) {
+    astFailures.push("vitest_test_case_evidence_self_test_failed");
+  }
+  for (const [helperName, callSites] of Object.entries(helperCallSites)) {
+    if (callSites.length !== 1) {
+      astFailures.push(`helper_call_sites_invalid:${helperName}:${JSON.stringify(callSites)}`);
+    }
+  }
+  if (pathPatternTestSites.length !== 1) {
+    astFailures.push(`path_pattern_test_sites_invalid:${JSON.stringify(pathPatternTestSites)}`);
+  }
+  if (!hasNamedImport(
+    workerAst,
+    "./api-worker/renewalReadinessHardeningPrimitives",
+    "renewalReadinessHardeningInputFromRequest",
+    false
+  )) astFailures.push("worker_runtime_import_missing");
+  if (hasNamedImport(
+    workerAst,
+    "./api-worker/renewalReadinessHardeningPrimitives",
+    "WorkerRenewalReadinessHardeningInput",
+    true
+  )) astFailures.push("worker_stale_type_import_present");
+  for (const [modulePath, binding, typeOnly] of [
+    ["./aiOutboxEventPrimitives", "assertNoOutboxSecretFields", false],
+    ["./adoptionReadinessHardeningPrimitives", "WorkerAdoptionReadinessHardeningInput", true],
+    ["./dataGovernanceWriteModel", "EnterpriseReportFormat", true],
+    ["./launchInputPrimitives", "launchInputSafeText", false],
+    ["./requestPrimitives", "isRecord", false],
+    ["./requestPrimitives", "nonEmptyString", false],
+    ["./requestPrimitives", "workerPathParamPattern", false],
+    ["./workerErrors", "WorkerAuthorizationError", false]
+  ]) {
+    if (!hasNamedImport(primitivesAst, modulePath, binding, typeOnly)) {
+      astFailures.push(`primitives_import_missing:${modulePath}:${binding}:${typeOnly}`);
+    }
+  }
+  if (
+    hasNamedImport(primitivesAst, "./dataGovernanceWriteModel", "EnterpriseReportFormat", false)
+  ) astFailures.push("report_format_runtime_import_present");
+  if (!hasNamedImport(
+    writeModelAst,
+    "./renewalReadinessHardeningPrimitives",
+    "WorkerRenewalReadinessHardeningInput",
+    true
+  )) astFailures.push("write_model_type_import_missing");
+  if (hasTypeReExport(
+    writeModelAst,
+    "./renewalReadinessHardeningPrimitives",
+    "WorkerRenewalReadinessHardeningInput"
+  )) astFailures.push("write_model_unexpected_type_reexport");
+
+  const expectedDeclarationDigests = {
+    WorkerRenewalReadinessHardeningInput:
+      "77a7e3a2344f76423803d80d2efb626395875fea94ed689381e8952e485336f5",
+    renewalReadinessHardeningInputFromRequest:
+      "e0886648f170370a6fcb91d0da47f67b0189345479dfa895c232320279aad2dd"
+  };
+  const printer = ts.createPrinter({
+    newLine: ts.NewLineKind.LineFeed,
+    removeComments: true
+  });
+
+  function declarationDigest(name) {
+    const declaration = primitivesAst.statements.find(
+      (statement) =>
+        (ts.isFunctionDeclaration(statement) || ts.isTypeAliasDeclaration(statement)) &&
+        statement.name?.text === name
+    );
+    if (!declaration) return undefined;
+    const normalized = printer
+      .printNode(ts.EmitHint.Unspecified, declaration, primitivesAst)
+      .replace(/^export /, "");
+    return createHash("sha256").update(normalized).digest("hex");
+  }
+  for (const [name, expectedDigest] of Object.entries(expectedDeclarationDigests)) {
+    if (declarationDigest(name) !== expectedDigest) {
+      astFailures.push(`declaration_digest_mismatch:${name}`);
+    }
+  }
+
+  const routeWiringInput = {
+    optionName: "inputFromRequest",
+    parserModulePath: "./api-worker/renewalReadinessHardeningPrimitives",
+    parserName: "renewalReadinessHardeningInputFromRequest",
+    registrarModulePath: "./api-worker/renewalReadinessHardeningWriteRoutes",
+    registrarName: "registerWorkerRenewalReadinessHardeningWriteRoutes"
+  };
+  if (!hasExactWorkerRouteParserWiring(apiWorkerSource, routeWiringInput)) {
+    astFailures.push("route_wiring_missing");
+  }
+
+  const fixtureImports = `import { registerWorkerRenewalReadinessHardeningWriteRoutes } from "./api-worker/renewalReadinessHardeningWriteRoutes";
+import { renewalReadinessHardeningInputFromRequest } from "./api-worker/renewalReadinessHardeningPrimitives";`;
+  const invalidRouteFixtures = [
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerRenewalReadinessHardeningWriteRoutes(app, { inputFromRequest: wrongParser }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerRenewalReadinessHardeningWriteRoutes(app, { inputFromRequest: renewalReadinessHardeningInputFromRequest }); registerWorkerRenewalReadinessHardeningWriteRoutes(app, { inputFromRequest: renewalReadinessHardeningInputFromRequest }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerRenewalReadinessHardeningWriteRoutes(app, { inputFromRequest: renewalReadinessHardeningInputFromRequest, ...{ inputFromRequest: wrongParser } }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerRenewalReadinessHardeningWriteRoutes(app, { inputFromRequest: renewalReadinessHardeningInputFromRequest, ["inputFrom" + "Request"]: wrongParser }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerRenewalReadinessHardeningWriteRoutes(app, { inputFromRequest }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerRenewalReadinessHardeningWriteRoutes(app, { inputFromRequest(request) { return renewalReadinessHardeningInputFromRequest(request); } }); return app; }`,
+    `import * as routes from "./api-worker/renewalReadinessHardeningWriteRoutes";\nimport * as parsers from "./api-worker/renewalReadinessHardeningPrimitives";\nfunction createApiWorkerApp() { const app = {}; routes.registerWorkerRenewalReadinessHardeningWriteRoutes(app, { inputFromRequest: parsers.renewalReadinessHardeningInputFromRequest }); return app; }`,
+    `async function createApiWorkerApp() { const app = {}; const routes = await import("./api-worker/renewalReadinessHardeningWriteRoutes"); const parsers = await import("./api-worker/renewalReadinessHardeningPrimitives"); routes.registerWorkerRenewalReadinessHardeningWriteRoutes(app, { inputFromRequest: parsers.renewalReadinessHardeningInputFromRequest }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; if (Math.random()) return app; registerWorkerRenewalReadinessHardeningWriteRoutes(app, { inputFromRequest: renewalReadinessHardeningInputFromRequest }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; return app; registerWorkerRenewalReadinessHardeningWriteRoutes(app, { inputFromRequest: renewalReadinessHardeningInputFromRequest }); }`
+  ];
+  for (const source of invalidRouteFixtures) {
+    if (hasExactWorkerRouteParserWiring(source, routeWiringInput)) {
+      astFailures.push("route_wiring_negative_fixture_false_positive");
+    }
+  }
+
+  const registrarCallGraph = routeRegistrarCallGraphEvidence({
+    registrarExportName: "registerWorkerRenewalReadinessHardeningWriteRoutes",
+    registrarModuleFileName: "renewalReadinessHardeningWriteRoutes.ts"
+  });
+  if (!registrarCallGraph.valid) {
+    astFailures.push(
+      `registrar_call_graph_invalid:${registrarCallGraph.callSites.length}:${registrarCallGraph.valueReferences.length}:${registrarCallGraph.moduleReferences.length}:${registrarCallGraph.unexpectedModuleReferences.length}:${registrarCallGraph.dynamicModuleAccesses.length}:${registrarCallGraph.forbiddenRequireReferences.length}`
+    );
+  }
+
+  if (
+    astFailures.length ||
+    missingPrimitivesFragments.length ||
+    missingWorkerFragments.length ||
+    !testDeclarationEvidence.valid ||
+    !testExecutionEvidence.valid ||
+    unsafeWorkerFragments.length ||
+    unsafeWriteModelFragments.length
+  ) {
+    return failed("cloudflare-api-worker-renewal-readiness-hardening-primitives-boundary", {
+      astFailures,
+      helperCallSites,
+      importedBindingWriteReferences,
+      missingPrimitivesFragments,
+      missingWorkerFragments,
+      moduleSemanticDigest,
+      parserBindingWriteReferences,
+      pathPatternTestSites,
+      testDeclarationEvidence,
+      testExecutionEvidence,
+      typeOwnershipEvidence,
+      unsafeWorkerFragments,
+      unsafeWriteModelFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-renewal-readiness-hardening-primitives-boundary", {
+    astValidated: true,
+    bindingWriteSelfTestValidated: bindingWriteReferencesSelfTest(),
+    declarationDigests: Object.keys(expectedDeclarationDigests).length,
+    dynamicModuleClassifierValidated: registrarCallGraph.dynamicModuleClassifierValidated,
+    esmOnlyRequirePolicyValidated: registrarCallGraph.esmOnlyRequirePolicyValidated,
+    helperCallSitesValidated:
+      Object.values(helperCallSites).flat().length + pathPatternTestSites.length,
+    moduleSemanticDigest,
+    registrarCallSites: registrarCallGraph.callSites.length,
+    registrarModuleReferences: registrarCallGraph.moduleReferences.length,
+    registrarValueReferences: registrarCallGraph.valueReferences.length,
+    testCasesValidated: testExecutionEvidence.executedTestCount,
+    testEvidenceSelfTestValidated: vitestTestCaseEvidenceSelfTest(),
+    typeReferencesValidated: typeOwnershipEvidence.canonicalReferenceCount,
+    wrappedTypeReferencesValidated:
+      typeOwnershipEvidence.wrappedCanonicalTypeUseSites.length,
+    wrappedTypeUseSiteEvidenceSelfTestValidated:
+      typeOwnershipEvidence.wrappedTypeUseSiteEvidenceSelfTestValidated,
+    module: path.relative(rootDir, apiWorkerRenewalReadinessHardeningPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerRenewalReadinessHardeningPrimitivesTestPath)
   });
 }
 
@@ -25393,6 +25832,8 @@ async function main() {
     apiWorkerLaunchApprovalHardeningPrimitivesTestSource,
     apiWorkerAdoptionReadinessHardeningPrimitivesSource,
     apiWorkerAdoptionReadinessHardeningPrimitivesTestSource,
+    apiWorkerRenewalReadinessHardeningPrimitivesSource,
+    apiWorkerRenewalReadinessHardeningPrimitivesTestSource,
     apiWorkerLaunchReadinessHardeningPrimitivesSource,
     apiWorkerLaunchReadinessHardeningPrimitivesTestSource,
     apiWorkerAccessReviewCreationPrimitivesSource,
@@ -25717,6 +26158,8 @@ async function main() {
       fs.readFile(apiWorkerLaunchApprovalHardeningPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAdoptionReadinessHardeningPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerAdoptionReadinessHardeningPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerRenewalReadinessHardeningPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerRenewalReadinessHardeningPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerLaunchReadinessHardeningPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerLaunchReadinessHardeningPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAccessReviewCreationPrimitivesPath, "utf8"),
@@ -25823,6 +26266,7 @@ async function main() {
     apiWorkerLaunchOperationsPolicyPrimitivesSource,
     apiWorkerLaunchApprovalHardeningPrimitivesSource,
     apiWorkerAdoptionReadinessHardeningPrimitivesSource,
+    apiWorkerRenewalReadinessHardeningPrimitivesSource,
     apiWorkerLaunchReadinessHardeningPrimitivesSource,
     apiWorkerAccessReviewCreationPrimitivesSource,
     apiWorkerAccessReviewHardeningPrimitivesSource,
@@ -26239,6 +26683,14 @@ async function main() {
       apiWorkerLaunchReadinessWriteModelSource,
       apiWorkerAdoptionReadinessHardeningPrimitivesSource,
       apiWorkerAdoptionReadinessHardeningPrimitivesTestSource,
+      apiWorkerRenewalReadinessHardeningPrimitivesSource,
+      behaviorReport
+    ),
+    checkApiWorkerRenewalReadinessHardeningPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerLaunchReadinessWriteModelSource,
+      apiWorkerRenewalReadinessHardeningPrimitivesSource,
+      apiWorkerRenewalReadinessHardeningPrimitivesTestSource,
       behaviorReport
     ),
     checkApiWorkerLaunchReadinessHardeningPrimitivesBoundary(
@@ -26495,7 +26947,8 @@ async function main() {
       apiWorkerLaunchInputPrimitivesTestSource,
       apiWorkerLaunchWorkOrderSlaReviewPrimitivesSource,
       apiWorkerLaunchApprovalHardeningPrimitivesSource,
-      apiWorkerAdoptionReadinessHardeningPrimitivesSource
+      apiWorkerAdoptionReadinessHardeningPrimitivesSource,
+      apiWorkerRenewalReadinessHardeningPrimitivesSource
     ),
     checkApiWorkerLaunchApprovalWorkOrdersPrimitivesBoundary(
       apiWorkerSource,
