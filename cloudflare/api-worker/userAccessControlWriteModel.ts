@@ -5,8 +5,10 @@ import { assertNoOutboxSecretFields } from "./aiOutboxEventPrimitives";
 import type { PostgresClientLike } from "./postgresTransaction";
 import { withWorkerPostgresTransaction } from "./postgresTransaction";
 import type { WorkerDeprovisionUserInput } from "./userDeprovisionPrimitives";
+import type { WorkerUserRolesInput } from "./userRolesPrimitives";
 
 export type { WorkerDeprovisionUserInput } from "./userDeprovisionPrimitives";
+export type { WorkerUserRolesInput } from "./userRolesPrimitives";
 
 /**
  * These types are shared with dozens of other still-inline monolith read
@@ -99,10 +101,6 @@ export type WorkerRolePermission = {
 
 export type WorkerRolePermissionsInput = {
   permissions: string[];
-};
-
-export type WorkerUserRolesInput = {
-  roles: EnterpriseRole[];
 };
 
 export type WorkerUserRoleAccount = {

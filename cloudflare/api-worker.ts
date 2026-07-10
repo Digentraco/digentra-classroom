@@ -10,6 +10,7 @@ import { accessReviewCreationInputFromRequest } from "./api-worker/accessReviewC
 import { accessReviewHardeningInputFromRequest } from "./api-worker/accessReviewHardeningPrimitives";
 import { registerWorkerAccessReviewHardeningWriteRoutes } from "./api-worker/accessReviewHardeningWriteRoutes";
 import { registerWorkerAccessControlWriteRoutes } from "./api-worker/accessControlWriteRoutes";
+import { userRolesInputFromRequest } from "./api-worker/userRolesPrimitives";
 import { registerWorkerAdoptionReadinessHardeningWriteRoutes } from "./api-worker/adoptionReadinessHardeningWriteRoutes";
 import { registerWorkerAiConfigReadRoutes } from "./api-worker/aiConfigReadRoutes";
 import { registerWorkerAiConfigWriteRoutes } from "./api-worker/aiConfigWriteRoutes";
@@ -1308,9 +1309,6 @@ type WorkerCurriculumStandardInput = {
 };
 type WorkerRolePermissionsInput = {
   permissions: EnterprisePermission[];
-};
-type WorkerUserRolesInput = {
-  roles: EnterpriseRole[];
 };
 type WorkerCurriculumCoverageReport = {
   assessedStandards: number;
@@ -9065,58 +9063,6 @@ async function rolePermissionsInputFromRequest(
 
   return {
     permissions: normalized
-  };
-}
-
-async function userRolesInputFromRequest(
-  request: Request
-): Promise<WorkerUserRolesInput> {
-  const contentLength = request.headers.get("Content-Length");
-
-  if (contentLength && Number(contentLength) > 4096) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
-
-  if (contentType && !contentType.includes("application/json")) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const rawBody = await request.text();
-
-  if (rawBody.length > 4096) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  let parsed: unknown;
-
-  try {
-    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
-  } catch {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (!isRecord(parsed) || Object.keys(parsed).some((key) => key !== "roles")) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (!Array.isArray(parsed.roles) || parsed.roles.length < 1 || parsed.roles.length > 6) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const roles = parsed.roles.map((role) => {
-    const candidate = nonEmptyString(role);
-
-    if (!candidate || !enterpriseRoles.has(candidate as EnterpriseRole)) {
-      throw new WorkerAuthorizationError(400, "invalid_request_body");
-    }
-
-    return candidate as EnterpriseRole;
-  });
-
-  return {
-    roles
   };
 }
 
@@ -25936,7 +25882,7 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     serviceName,
     updateRolePermissions: updateRolePermissionsInPostgres,
     updateUserRoles: updateUserRolesInPostgres,
-    userRolesInputFromRequest
+    userRolesInputFromRequest: userRolesInputFromRequest
   });
 
   registerWorkerUserDeprovisionWriteRoutes(app, {
