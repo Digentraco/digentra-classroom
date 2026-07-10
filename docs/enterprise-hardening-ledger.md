@@ -32,6 +32,43 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `bffca3fe` completed Slice S44ar by extracting the
+  bounded access-review completion parser and canonical
+  `WorkerAccessReviewCompletionInput` into
+  `cloudflare/api-worker/accessReviewCompletionPrimitives.ts` (84 lines). The
+  shell imports only the parser for the existing completion registrar;
+  `accessReviewWriteModel.ts` type-imports and re-exports the canonical input.
+  Normalized TypeScript AST SHA-256 values for the type
+  (`154e059a...75db`) and parser (`0b1fc092...ca80`) match both pre-split
+  declarations exactly.
+
+  `accessReviewCompletionPrimitives.test.ts` captured a missing-module RED
+  state and then added eight direct cases covering trimmed and exact 3/800-
+  character completion notes, omitted findings, stable ID deduplication,
+  exact 140-character IDs, empty and exact 200-item finding lists, invalid
+  collection and identifier types, exact keys and identity or secret
+  injection, malformed/non-JSON input, missing Content-Type, and exact/
+  oversized declared and actual 65,536-character envelopes. The S44ar gate
+  pins both declaration digests, complete primitive (`c442341f...0640`) and
+  test (`2a605d87...62b1`) semantic digests, eight canonical type references
+  including one exact wrapped return-type use, parser binding-write safety,
+  one reachable canonical registrar, robust negative route-wiring fixtures,
+  and executed eight-test identity.
+
+  Local verification passed: focused completion parser/route/write-model plus
+  Worker tests 1,031/1,031, `npm run typecheck`,
+  `npm run verify:cloudflare-api-worker` 119/119 with 223 Worker test files /
+  3,310 test cases, full `npm test` with 654 test files / 5,976 test cases,
+  `npm run lint`, route-auth 138/138, object-auth 55/55, route side-effect
+  policy 13/13, SAST/SARIF with zero findings/warnings/secrets, audit with zero
+  vulnerabilities, exact AST parity, zero dead aliases, and `git diff
+  --check`. The shell reached 27,441 report-counted lines and the ratchet
+  tightened from 27,600 to 27,500. Route/response behavior, access-review SQL,
+  session proof, tenant UUID resolution/RLS, object authorization,
+  transaction/mutation ordering, evidence, audit, credentials, Cloudflare
+  state, managed PostgreSQL, and production deployment did not change. Live
+  production evidence remains pending.
+
 - 2026-07-10: Commit `92e5d373` recorded Slice S44aq continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger. The record
