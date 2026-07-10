@@ -214,6 +214,7 @@ import { registerWorkerTemplateRollbackWriteRoutes } from "./api-worker/template
 import { registerWorkerTemplateUseWriteRoutes } from "./api-worker/templateUseWriteRoutes";
 import { registerWorkerTemplateVersionWriteRoutes } from "./api-worker/templateVersionWriteRoutes";
 import { registerWorkerUserDeprovisionWriteRoutes } from "./api-worker/userDeprovisionWriteRoutes";
+import { userDeprovisionInputFromRequest } from "./api-worker/userDeprovisionPrimitives";
 import { registerWorkerWorkspaceModeWriteRoutes } from "./api-worker/workspaceModeWriteRoutes";
 import {
   boundedNumber,
@@ -1315,11 +1316,6 @@ type WorkerRolePermissionsInput = {
 type WorkerUserRolesInput = {
   roles: EnterpriseRole[];
 };
-type WorkerDeprovisionUserInput = {
-  reason: string;
-  userType: "teacher" | "student";
-};
-
 type WorkerCurriculumCoverageReport = {
   assessedStandards: number;
   coverageRate: number;
@@ -9249,58 +9245,6 @@ async function userRolesInputFromRequest(
 
   return {
     roles
-  };
-}
-
-async function userDeprovisionInputFromRequest(
-  request: Request
-): Promise<WorkerDeprovisionUserInput> {
-  const contentLength = request.headers.get("Content-Length");
-
-  if (contentLength && Number(contentLength) > 4096) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
-
-  if (contentType && !contentType.includes("application/json")) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const rawBody = await request.text();
-
-  if (rawBody.length > 4096) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  let parsed: unknown;
-
-  try {
-    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
-  } catch {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (
-    !isRecord(parsed) ||
-    Object.keys(parsed).some((key) => key !== "reason" && key !== "userType")
-  ) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const reason = nonEmptyString(parsed.reason);
-
-  if (!reason || reason.length < 3 || reason.length > 500) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (parsed.userType !== "teacher" && parsed.userType !== "student") {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  return {
-    reason,
-    userType: parsed.userType
   };
 }
 

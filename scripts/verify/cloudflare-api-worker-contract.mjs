@@ -16,7 +16,7 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Revalidated at Slice S44al (2026-07-10): verifier count 27,838 lines.
+// Revalidated at Slice S44am (2026-07-10): verifier count 27,782 lines.
 const apiWorkerMaxLines = 28000;
 const enterpriseApiContractPath = path.join(
   rootDir,
@@ -1538,6 +1538,18 @@ const apiWorkerPolicyViolationWorkOrderPrimitivesTestPath = path.join(
   "api-worker",
   "policyViolationWorkOrderPrimitives.test.ts"
 );
+const apiWorkerUserDeprovisionPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "userDeprovisionPrimitives.ts"
+);
+const apiWorkerUserDeprovisionPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "userDeprovisionPrimitives.test.ts"
+);
 const apiWorkerAssignmentSubmissionPrimitivesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1969,6 +1981,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "lmsReadinessPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "policyViolationStatusPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "policyViolationWorkOrderPrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "userDeprovisionPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "assignmentSubmissionPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "assignmentSubmissionReviewPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "templateAssignmentPrimitives.test.ts"),
@@ -14758,6 +14771,325 @@ import { policyViolationWorkOrdersInputFromRequest } from "./api-worker/policyVi
   });
 }
 
+function checkApiWorkerUserDeprovisionPrimitivesBoundary(
+  apiWorkerSource,
+  userAccessControlWriteModelSource,
+  userDeprovisionPrimitivesSource,
+  userDeprovisionPrimitivesTestSource,
+  behaviorReport
+) {
+  const forbiddenWorkerFragments = [
+    "type WorkerDeprovisionUserInput =",
+    "async function userDeprovisionInputFromRequest("
+  ];
+  const requiredWorkerFragments = [
+    "./api-worker/userDeprovisionPrimitives",
+    "inputFromRequest: userDeprovisionInputFromRequest"
+  ];
+  const requiredPrimitivesFragments = [
+    "./requestPrimitives",
+    "./workerErrors",
+    "export type WorkerDeprovisionUserInput =",
+    "export async function userDeprovisionInputFromRequest(",
+    "Number(contentLength) > 4096",
+    "contentType.includes(\"application/json\")",
+    "rawBody.length > 4096",
+    "key !== \"reason\"",
+    "key !== \"userType\"",
+    "nonEmptyString(parsed.reason)",
+    "reason.length < 3",
+    "reason.length > 500",
+    "parsed.userType !== \"teacher\"",
+    "parsed.userType !== \"student\"",
+    "new WorkerAuthorizationError(400, \"invalid_request_body\")"
+  ];
+  const testSuiteTitle = "Worker user deprovision primitives";
+  const requiredTestTitles = [
+    "normalizes teacher and student deprovision commands",
+    "accepts reasons at the exact 3 and 500 character boundaries",
+    "rejects missing, non-string, blank, short, and oversized reasons",
+    "rejects missing or unsupported user types",
+    "rejects unknown keys, identity injection, arrays, and malformed JSON",
+    "rejects non-JSON content and oversized declared or actual bodies",
+    "accepts missing content type and exactly 4096 body characters",
+    "accepts the exact declared content length boundary"
+  ];
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingWorkerFragments = requiredWorkerFragments.filter((fragment) =>
+    !apiWorkerSource.includes(fragment)
+  );
+  const missingPrimitivesFragments = requiredPrimitivesFragments.filter(
+    (fragment) => !userDeprovisionPrimitivesSource.includes(fragment)
+  );
+  const testFilePath = path.join(
+    "cloudflare",
+    "api-worker",
+    "userDeprovisionPrimitives.test.ts"
+  );
+  const testDeclarationEvidence = executableVitestTestDeclarationEvidence({
+    expectedSemanticDigest:
+      "9cfea10b8868f104b9a1ca9f197a9f8a3997593310e1283d524e1c52e8e50b76",
+    parserModulePath: "./userDeprovisionPrimitives",
+    parserName: "userDeprovisionInputFromRequest",
+    suiteTitle: testSuiteTitle,
+    testFilePath,
+    testSource: userDeprovisionPrimitivesTestSource,
+    testTitles: requiredTestTitles
+  });
+  const testExecutionEvidence = executedVitestTestCaseEvidence(behaviorReport, {
+    suiteTitle: testSuiteTitle,
+    testFilePath,
+    testTitles: requiredTestTitles
+  });
+  const unsafeWriteModelFragments = ["export type WorkerDeprovisionUserInput ="]
+    .filter((fragment) => userAccessControlWriteModelSource.includes(fragment));
+  const workerAst = ts.createSourceFile(
+    "cloudflare/api-worker.ts",
+    apiWorkerSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const primitivesAst = ts.createSourceFile(
+    "cloudflare/api-worker/userDeprovisionPrimitives.ts",
+    userDeprovisionPrimitivesSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const moduleSemanticDigest = semanticTypescriptSourceDigest(
+    userDeprovisionPrimitivesSource,
+    "cloudflare/api-worker/userDeprovisionPrimitives.ts"
+  );
+  const parserBindingWriteReferences = bindingWriteReferences(
+    primitivesAst,
+    "userDeprovisionInputFromRequest"
+  );
+  const writeModelAst = ts.createSourceFile(
+    "cloudflare/api-worker/userAccessControlWriteModel.ts",
+    userAccessControlWriteModelSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const typeOwnershipEvidence = canonicalCloudflareTypeOwnershipEvidence({
+    canonicalModulePath: path.join(
+      "cloudflare",
+      "api-worker",
+      "userDeprovisionPrimitives.ts"
+    ),
+    consumerTypeUseSites: {
+      [path.join("cloudflare", "api-worker", "userAccessControlWriteModel.ts")]: [
+        "FunctionDeclaration:createUserAccessControlWriteModel#implementation/TypeLiteral/MethodSignature:deprovisionEnterpriseUserInPostgres#signature/Parameter:input/TypeLiteral/PropertySignature:requestBody",
+        "FunctionDeclaration:createUserAccessControlWriteModel#implementation/Block/FunctionDeclaration:assertUserDeprovisionTargetAllowed#implementation/Parameter:input/TypeLiteral/PropertySignature:request",
+        "FunctionDeclaration:createUserAccessControlWriteModel#implementation/Block/FunctionDeclaration:deprovisionEnterpriseUserInPostgres#implementation/Parameter:input/TypeLiteral/PropertySignature:requestBody"
+      ]
+    },
+    typeName: "WorkerDeprovisionUserInput"
+  });
+  const astFailures = [];
+
+  function hasNamedImport(ast, modulePath, binding, typeOnly) {
+    return ast.statements.some(
+      (statement) =>
+        ts.isImportDeclaration(statement) &&
+        ts.isStringLiteral(statement.moduleSpecifier) &&
+        statement.moduleSpecifier.text === modulePath &&
+        statement.importClause?.namedBindings &&
+        ts.isNamedImports(statement.importClause.namedBindings) &&
+        statement.importClause.namedBindings.elements.some(
+          (element) =>
+            (statement.importClause.isTypeOnly || element.isTypeOnly) === typeOnly &&
+            !element.propertyName &&
+            element.name.text === binding
+        )
+    );
+  }
+
+  function hasTypeReExport(ast, modulePath, binding) {
+    return ast.statements.some(
+      (statement) =>
+        ts.isExportDeclaration(statement) &&
+        statement.moduleSpecifier &&
+        ts.isStringLiteral(statement.moduleSpecifier) &&
+        statement.moduleSpecifier.text === modulePath &&
+        statement.exportClause &&
+        ts.isNamedExports(statement.exportClause) &&
+        statement.exportClause.elements.some(
+          (element) =>
+            (statement.isTypeOnly || element.isTypeOnly) &&
+            !element.propertyName &&
+            element.name.text === binding
+        )
+    );
+  }
+
+  if (workerAst.parseDiagnostics.length) astFailures.push("worker_parse_diagnostics");
+  if (primitivesAst.parseDiagnostics.length) astFailures.push("primitives_parse_diagnostics");
+  if (
+    moduleSemanticDigest !==
+    "db2715160e01340f8fe81d7e8daebaa3cca38b035aec32690b92481efcb26374"
+  ) astFailures.push("primitive_module_semantic_digest_mismatch");
+  if (parserBindingWriteReferences.length) {
+    astFailures.push("parser_binding_write_detected");
+  }
+  if (!bindingWriteReferencesSelfTest()) {
+    astFailures.push("binding_write_reference_self_test_failed");
+  }
+  if (writeModelAst.parseDiagnostics.length) astFailures.push("write_model_parse_diagnostics");
+  if (!typeOwnershipEvidence.valid) {
+    astFailures.push("canonical_type_ownership_invalid");
+  }
+  if (!vitestTestCaseEvidenceSelfTest()) {
+    astFailures.push("vitest_test_case_evidence_self_test_failed");
+  }
+  if (!hasNamedImport(
+    workerAst,
+    "./api-worker/userDeprovisionPrimitives",
+    "userDeprovisionInputFromRequest",
+    false
+  )) astFailures.push("worker_runtime_import_missing");
+  if (hasNamedImport(
+    workerAst,
+    "./api-worker/userDeprovisionPrimitives",
+    "WorkerDeprovisionUserInput",
+    true
+  )) astFailures.push("worker_unused_type_import_present");
+  for (const [modulePath, binding] of [
+    ["./requestPrimitives", "isRecord"],
+    ["./requestPrimitives", "nonEmptyString"],
+    ["./workerErrors", "WorkerAuthorizationError"]
+  ]) {
+    if (!hasNamedImport(primitivesAst, modulePath, binding, false)) {
+      astFailures.push(`primitives_runtime_import_missing:${modulePath}:${binding}`);
+    }
+  }
+  if (!hasNamedImport(
+    writeModelAst,
+    "./userDeprovisionPrimitives",
+    "WorkerDeprovisionUserInput",
+    true
+  )) astFailures.push("write_model_type_import_missing");
+  if (!hasTypeReExport(
+    writeModelAst,
+    "./userDeprovisionPrimitives",
+    "WorkerDeprovisionUserInput"
+  )) astFailures.push("write_model_type_reexport_missing");
+
+  const expectedDeclarationDigests = {
+    WorkerDeprovisionUserInput:
+      "d02d75317e99dc4cc8f0daa586cbe70cedcaed40b86618e7347230202b86bb4f",
+    userDeprovisionInputFromRequest:
+      "fee9847b98c33e2c6f9049e11bbb1b54d95cb875e50626979f6ff04a6f8884d4"
+  };
+  const printer = ts.createPrinter({
+    newLine: ts.NewLineKind.LineFeed,
+    removeComments: true
+  });
+
+  function declarationDigest(name) {
+    const declaration = primitivesAst.statements.find(
+      (statement) =>
+        (ts.isFunctionDeclaration(statement) || ts.isTypeAliasDeclaration(statement)) &&
+        statement.name?.text === name
+    );
+    if (!declaration) return undefined;
+    const normalized = printer
+      .printNode(ts.EmitHint.Unspecified, declaration, primitivesAst)
+      .replace(/^export /, "");
+    return createHash("sha256").update(normalized).digest("hex");
+  }
+  for (const [name, expectedDigest] of Object.entries(expectedDeclarationDigests)) {
+    if (declarationDigest(name) !== expectedDigest) {
+      astFailures.push(`declaration_digest_mismatch:${name}`);
+    }
+  }
+
+  const routeWiringInput = {
+    optionName: "inputFromRequest",
+    parserModulePath: "./api-worker/userDeprovisionPrimitives",
+    parserName: "userDeprovisionInputFromRequest",
+    registrarModulePath: "./api-worker/userDeprovisionWriteRoutes",
+    registrarName: "registerWorkerUserDeprovisionWriteRoutes"
+  };
+  if (!hasExactWorkerRouteParserWiring(apiWorkerSource, routeWiringInput)) {
+    astFailures.push("route_wiring_missing");
+  }
+
+  const fixtureImports = `import { registerWorkerUserDeprovisionWriteRoutes } from "./api-worker/userDeprovisionWriteRoutes";
+import { userDeprovisionInputFromRequest } from "./api-worker/userDeprovisionPrimitives";`;
+  const invalidRouteFixtures = [
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerUserDeprovisionWriteRoutes(app, { inputFromRequest: wrongParser }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerUserDeprovisionWriteRoutes(app, { inputFromRequest: userDeprovisionInputFromRequest }); registerWorkerUserDeprovisionWriteRoutes(app, { inputFromRequest: userDeprovisionInputFromRequest }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerUserDeprovisionWriteRoutes(app, { inputFromRequest: userDeprovisionInputFromRequest, ...{ inputFromRequest: wrongParser } }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerUserDeprovisionWriteRoutes(app, { inputFromRequest: userDeprovisionInputFromRequest, ["inputFrom" + "Request"]: wrongParser }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; const inputFromRequest = userDeprovisionInputFromRequest; registerWorkerUserDeprovisionWriteRoutes(app, { inputFromRequest }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerUserDeprovisionWriteRoutes(app, { inputFromRequest() { return userDeprovisionInputFromRequest(new Request("https://example.test")); } }); return app; }`,
+    `import * as routes from "./api-worker/userDeprovisionWriteRoutes";\nimport * as parsers from "./api-worker/userDeprovisionPrimitives";\nfunction createApiWorkerApp() { const app = {}; routes.registerWorkerUserDeprovisionWriteRoutes(app, { inputFromRequest: parsers.userDeprovisionInputFromRequest }); return app; }`,
+    `async function createApiWorkerApp() { const app = {}; const routes = await import("./api-worker/userDeprovisionWriteRoutes"); const parsers = await import("./api-worker/userDeprovisionPrimitives"); routes.registerWorkerUserDeprovisionWriteRoutes(app, { inputFromRequest: parsers.userDeprovisionInputFromRequest }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; if (Math.random()) return app; registerWorkerUserDeprovisionWriteRoutes(app, { inputFromRequest: userDeprovisionInputFromRequest }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; return app; registerWorkerUserDeprovisionWriteRoutes(app, { inputFromRequest: userDeprovisionInputFromRequest }); }`
+  ];
+  for (const source of invalidRouteFixtures) {
+    if (hasExactWorkerRouteParserWiring(source, routeWiringInput)) {
+      astFailures.push("route_wiring_negative_fixture_false_positive");
+    }
+  }
+
+  const registrarCallGraph = routeRegistrarCallGraphEvidence({
+    registrarExportName: "registerWorkerUserDeprovisionWriteRoutes",
+    registrarModuleFileName: "userDeprovisionWriteRoutes.ts"
+  });
+  if (!registrarCallGraph.valid) {
+    astFailures.push(
+      `registrar_call_graph_invalid:${registrarCallGraph.callSites.length}:${registrarCallGraph.valueReferences.length}:${registrarCallGraph.moduleReferences.length}:${registrarCallGraph.unexpectedModuleReferences.length}:${registrarCallGraph.dynamicModuleAccesses.length}:${registrarCallGraph.forbiddenRequireReferences.length}`
+    );
+  }
+
+  if (
+    astFailures.length ||
+    missingWorkerFragments.length ||
+    missingPrimitivesFragments.length ||
+    !testDeclarationEvidence.valid ||
+    !testExecutionEvidence.valid ||
+    unsafeWorkerFragments.length ||
+    unsafeWriteModelFragments.length
+  ) {
+    return failed("cloudflare-api-worker-user-deprovision-primitives-boundary", {
+      astFailures,
+      missingPrimitivesFragments,
+      missingWorkerFragments,
+      moduleSemanticDigest,
+      parserBindingWriteReferences,
+      testDeclarationEvidence,
+      testExecutionEvidence,
+      typeOwnershipEvidence,
+      unsafeWorkerFragments,
+      unsafeWriteModelFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-user-deprovision-primitives-boundary", {
+    astValidated: true,
+    bindingWriteSelfTestValidated: bindingWriteReferencesSelfTest(),
+    declarationDigests: Object.keys(expectedDeclarationDigests).length,
+    dynamicModuleClassifierValidated: registrarCallGraph.dynamicModuleClassifierValidated,
+    esmOnlyRequirePolicyValidated: registrarCallGraph.esmOnlyRequirePolicyValidated,
+    moduleSemanticDigest,
+    registrarCallSites: registrarCallGraph.callSites.length,
+    registrarModuleReferences: registrarCallGraph.moduleReferences.length,
+    registrarValueReferences: registrarCallGraph.valueReferences.length,
+    testCasesValidated: testExecutionEvidence.executedTestCount,
+    testEvidenceSelfTestValidated: vitestTestCaseEvidenceSelfTest(),
+    typeReferencesValidated: typeOwnershipEvidence.canonicalReferenceCount,
+    module: path.relative(rootDir, apiWorkerUserDeprovisionPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerUserDeprovisionPrimitivesTestPath)
+  });
+}
+
+
 function checkApiWorkerAssignmentSubmissionPrimitivesBoundary(
   apiWorkerSource,
   submissionWriteModelSource,
@@ -20491,6 +20823,8 @@ async function main() {
     apiWorkerPolicyViolationStatusPrimitivesTestSource,
     apiWorkerPolicyViolationWorkOrderPrimitivesSource,
     apiWorkerPolicyViolationWorkOrderPrimitivesTestSource,
+    apiWorkerUserDeprovisionPrimitivesSource,
+    apiWorkerUserDeprovisionPrimitivesTestSource,
     apiWorkerAssignmentSubmissionPrimitivesSource,
     apiWorkerAssignmentSubmissionPrimitivesTestSource,
     apiWorkerAssignmentSubmissionReviewPrimitivesSource,
@@ -20791,6 +21125,8 @@ async function main() {
       fs.readFile(apiWorkerPolicyViolationStatusPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerPolicyViolationWorkOrderPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerPolicyViolationWorkOrderPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerUserDeprovisionPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerUserDeprovisionPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAssignmentSubmissionPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerAssignmentSubmissionPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAssignmentSubmissionReviewPrimitivesPath, "utf8"),
@@ -20879,6 +21215,7 @@ async function main() {
     apiWorkerLmsReadinessPrimitivesSource,
     apiWorkerPolicyViolationStatusPrimitivesSource,
     apiWorkerPolicyViolationWorkOrderPrimitivesSource,
+    apiWorkerUserDeprovisionPrimitivesSource,
     apiWorkerAssignmentSubmissionPrimitivesSource,
     apiWorkerAssignmentSubmissionReviewPrimitivesSource,
     apiWorkerTemplateAssignmentPrimitivesSource,
@@ -21245,6 +21582,13 @@ async function main() {
       apiWorkerCustomerComplianceWriteModelSource,
       apiWorkerPolicyViolationWorkOrderPrimitivesSource,
       apiWorkerPolicyViolationWorkOrderPrimitivesTestSource,
+      behaviorReport
+    ),
+    checkApiWorkerUserDeprovisionPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerUserAccessControlWriteModelSource,
+      apiWorkerUserDeprovisionPrimitivesSource,
+      apiWorkerUserDeprovisionPrimitivesTestSource,
       behaviorReport
     ),
     checkApiWorkerAssignmentSubmissionPrimitivesBoundary(

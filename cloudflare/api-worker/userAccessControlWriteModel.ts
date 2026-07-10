@@ -4,6 +4,9 @@ import { sha256Hex } from "./cryptoPrimitives";
 import { assertNoOutboxSecretFields } from "./aiOutboxEventPrimitives";
 import type { PostgresClientLike } from "./postgresTransaction";
 import { withWorkerPostgresTransaction } from "./postgresTransaction";
+import type { WorkerDeprovisionUserInput } from "./userDeprovisionPrimitives";
+
+export type { WorkerDeprovisionUserInput } from "./userDeprovisionPrimitives";
 
 /**
  * These types are shared with dozens of other still-inline monolith read
@@ -116,11 +119,6 @@ export type WorkerUserRoleAccount = {
 };
 
 export type WorkerUserRoleAccountResponse = Omit<WorkerUserRoleAccount, "userUuid">;
-
-export type WorkerDeprovisionUserInput = {
-  reason: string;
-  userType: "teacher" | "student";
-};
 
 export type WorkerDeprovisionTargetAccount = {
   classroomId?: string;
