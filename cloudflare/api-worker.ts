@@ -249,6 +249,7 @@ import {
   boundedIntegerQueryParam
 } from "./api-worker/queryPrimitives";
 import { usageReportPeriodFromRequest } from "./api-worker/usageReportQueryPrimitives";
+import { templateUseInputFromRequest } from "./api-worker/templateUsePrimitives";
 import { enforceWorkerAppRateLimit } from "./api-worker/appRateLimit";
 import { aiMediaAssetLifecycleInputFromRequest } from "./api-worker/aiMediaLifecyclePrimitives";
 import { aiSafetyHardeningInputFromRequest } from "./api-worker/aiSafetyHardeningPrimitives";
@@ -507,7 +508,6 @@ type EnterpriseDeviceTrustLevel = "managed" | "trusted" | "untrusted";
 type TemplateVisibility = "private" | "school" | "district";
 type TemplateLifecycleStatus = "published" | "needs_review" | "archived";
 type TemplateGovernanceStatus = "school_safe" | "needs_review" | "blocked";
-type TemplateUseContext = "preview" | "resource_creation" | "assignment" | "export";
 type AssignmentStatus = "draft" | "assigned" | "in_progress" | "submitted" | "reviewed" | "closed";
 type AssignmentDeliveryStatus = "not_ready" | "ready" | "delivered" | "closed" | "blocked";
 type AssignmentLmsSyncStatus = "not_synced" | "synced" | "failed";
@@ -2941,10 +2941,6 @@ type WorkerTemplatePublishInput = {
   visibility: TemplateVisibility;
 };
 
-type WorkerTemplateUseInput = {
-  useContext: TemplateUseContext;
-};
-
 type WorkerTemplateVersionCreationInput = {
   changeSummary: string;
   governanceNote?: string;
@@ -3140,12 +3136,6 @@ const templateGovernanceStatuses = new Set<TemplateGovernanceStatus>([
   "school_safe",
   "needs_review",
   "blocked"
-]);
-const templateUseContexts = new Set<TemplateUseContext>([
-  "preview",
-  "resource_creation",
-  "assignment",
-  "export"
 ]);
 const assignmentStatuses = new Set<AssignmentStatus>([
   "draft",
@@ -5811,54 +5801,6 @@ async function templatePublishInputFromRequest(
       value: parsed.title
     }),
     visibility: visibility as TemplateVisibility
-  };
-}
-
-async function templateUseInputFromRequest(request: Request): Promise<WorkerTemplateUseInput> {
-  const contentLength = request.headers.get("Content-Length");
-
-  if (contentLength && Number(contentLength) > 1024) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
-
-  if (contentType && !contentType.includes("application/json")) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const rawBody = await request.text();
-
-  if (rawBody.length > 1024) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  let parsed: unknown;
-
-  try {
-    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
-  } catch {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (!isRecord(parsed)) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const keys = Object.keys(parsed);
-
-  if (keys.some((key) => key !== "useContext")) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const useContext = parsed.useContext ?? "preview";
-
-  if (!templateUseContexts.has(useContext as TemplateUseContext)) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  return {
-    useContext: useContext as TemplateUseContext
   };
 }
 

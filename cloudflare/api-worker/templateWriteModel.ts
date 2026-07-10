@@ -4,8 +4,13 @@ import type { PostgresClientLike } from "./postgresTransaction";
 import { withWorkerPostgresTransaction } from "./postgresTransaction";
 import type { GeneratedResource } from "./approvalSubmissionPrimitives";
 import type { WorkerAdminNotificationStatus } from "./adminNotificationPrimitives";
+import type { WorkerTemplateUseInput } from "./templateUsePrimitives";
 
 export type { WorkerAdminNotificationStatus } from "./adminNotificationPrimitives";
+export type {
+  TemplateUseContext,
+  WorkerTemplateUseInput
+} from "./templateUsePrimitives";
 
 /**
  * `timestampMs` is a tiny pure helper still defined only inline in the
@@ -24,16 +29,15 @@ function timestampMs(value: unknown): number | undefined {
  * `EnterpriseRole`, `WorkerSessionAuthority`, `WorkerOperationalRecordWrite`,
  * `WorkerApprovalRequest`, `PolicyDecision`, `WorkerAdminNotification`,
  * `ReviewTask`, `WorkerTemplateLibraryItem`, `WorkerTemplateVersionSnapshot`,
- * and the five request-body input types are shared with dozens of other
+ * and the remaining request-body input types are shared with dozens of other
  * still-inline monolith read routes and flows (the approval-submission
  * pipeline, the template-assignment write command that will become Slice
  * S17, and several read models all reuse the same shapes), so this module
  * defines its own structurally-compatible local copies instead of
  * importing the monolith's, per the "shared types stay, new module gets a
  * compatible local copy" rule (established in Slice S2). `GeneratedResource`
- * is the one exception: it is imported directly from the already-extracted
- * `approvalSubmissionPrimitives.ts` (Slice S5's `generateResourceWriteModel`
- * neighbor), matching the monolith's own import.
+ * and the template-use request types are exceptions imported directly from
+ * their already-extracted primitive owners.
  *
  * The claim-and-approval pipeline (`approvalRequestFromOperationalRow`,
  * `insertPolicyDecision`), the template read/authorization primitives
@@ -203,8 +207,6 @@ export type ReviewTask = {
 export type TemplateVisibility = "private" | "school" | "district";
 export type TemplateLifecycleStatus = "published" | "needs_review" | "archived";
 export type TemplateGovernanceStatus = "school_safe" | "needs_review" | "blocked";
-export type TemplateUseContext = "preview" | "resource_creation" | "assignment" | "export";
-
 export type WorkerTemplateVersionSnapshot = {
   approvalId?: string;
   approvalStatus?: string;
@@ -303,10 +305,6 @@ export type WorkerTemplateGovernanceInput = {
   reviewDueAt?: string;
   tags?: string[];
   visibility?: TemplateVisibility;
-};
-
-export type WorkerTemplateUseInput = {
-  useContext: TemplateUseContext;
 };
 
 export type WorkerTemplateVersionCreationInput = {

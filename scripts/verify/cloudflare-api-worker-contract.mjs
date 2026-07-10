@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
+import ts from "typescript";
 
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "cloudflare-api-worker-contract-report.json");
@@ -14,7 +15,7 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Revalidated at Slice S44z (2026-07-10): actual 28,965 lines.
+// Revalidated at Slice S44aa (2026-07-10): actual 28,907 lines.
 const apiWorkerMaxLines = 29000;
 const enterpriseApiContractPath = path.join(
   rootDir,
@@ -1464,6 +1465,18 @@ const apiWorkerApprovalStatusPrimitivesTestPath = path.join(
   "api-worker",
   "approvalStatusPrimitives.test.ts"
 );
+const apiWorkerTemplateUsePrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "templateUsePrimitives.ts"
+);
+const apiWorkerTemplateUsePrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "templateUsePrimitives.test.ts"
+);
 const apiWorkerFalWebhookPayloadPrimitivesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1829,6 +1842,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "aiProviderObservabilityPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "approvalSubmissionPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "approvalStatusPrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "templateUsePrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "falWebhookPayloadPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "generateResourcePrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "generateResourceWriteModel.test.ts"),
@@ -10626,6 +10640,261 @@ function checkApiWorkerApprovalStatusPrimitivesBoundary(
   });
 }
 
+function checkApiWorkerTemplateUsePrimitivesBoundary(
+  apiWorkerSource,
+  templateWriteModelSource,
+  templateUsePrimitivesSource,
+  templateUsePrimitivesTestSource
+) {
+  const requiredWorkerFragments = [];
+  const forbiddenWorkerFragments = [
+    "type TemplateUseContext =",
+    "type WorkerTemplateUseInput =",
+    "const templateUseContexts =",
+    "async function templateUseInputFromRequest("
+  ];
+  const requiredWriteModelFragments = ["requestBody: WorkerTemplateUseInput;"];
+  const forbiddenWriteModelFragments = [
+    "export type TemplateUseContext =",
+    "export type WorkerTemplateUseInput =",
+    "the five request-body input types"
+  ];
+  const requiredPrimitivesFragments = [
+    "./requestPrimitives",
+    "./workerErrors",
+    "export type TemplateUseContext =",
+    "export type WorkerTemplateUseInput =",
+    "export const templateUseContexts: ReadonlySet<TemplateUseContext>",
+    "\"preview\"",
+    "\"resource_creation\"",
+    "\"assignment\"",
+    "\"export\"",
+    "export async function templateUseInputFromRequest(",
+    "Number(contentLength) > 1024",
+    "contentType.includes(\"application/json\")",
+    "rawBody.length > 1024",
+    "key !== \"useContext\"",
+    "parsed.useContext ?? \"preview\"",
+    "templateUseContexts.has(useContext as TemplateUseContext)",
+    "new WorkerAuthorizationError(400, \"invalid_request_body\")"
+  ];
+  const requiredTestFragments = [
+    "Worker template use primitives",
+    "owns the complete read-only template use context vocabulary",
+    "defaults absent bodies, omitted fields, and null contexts to preview",
+    "accepts every supported template use context",
+    "rejects unsupported, non-string, non-object, and unknown fields",
+    "tenantId: \"spoofed\"",
+    "useContext: \"   \"",
+    "rejects malformed and non-JSON requests",
+    "accepts Content-Length 1024 and rejects larger declarations",
+    "accepts exactly 1024 body characters and rejects larger bodies"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingWriteModelFragments = requiredWriteModelFragments.filter(
+    (fragment) => !templateWriteModelSource.includes(fragment)
+  );
+  const unsafeWriteModelFragments = forbiddenWriteModelFragments.filter((fragment) =>
+    templateWriteModelSource.includes(fragment)
+  );
+  const missingPrimitivesFragments = requiredPrimitivesFragments.filter(
+    (fragment) => !templateUsePrimitivesSource.includes(fragment)
+  );
+  const missingTestFragments = requiredTestFragments.filter(
+    (fragment) => !templateUsePrimitivesTestSource.includes(fragment)
+  );
+  const workerAst = ts.createSourceFile(
+    "cloudflare/api-worker.ts",
+    apiWorkerSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const templateWriteModelAst = ts.createSourceFile(
+    "cloudflare/api-worker/templateWriteModel.ts",
+    templateWriteModelSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const typeOnlyRuntimeImportFixtureAst = ts.createSourceFile(
+    "template-use-type-only-import-fixture.ts",
+    'import { type templateUseInputFromRequest } from "./api-worker/templateUsePrimitives";',
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const swappedTypeReExportFixtureAst = ts.createSourceFile(
+    "template-use-swapped-reexport-fixture.ts",
+    `export type {
+  WorkerTemplateUseInput as TemplateUseContext,
+  TemplateUseContext as WorkerTemplateUseInput
+} from "./templateUsePrimitives";`,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const astFailures = [];
+
+  function hasNamedImport(input) {
+    return input.ast.statements.some((statement) => {
+      if (
+        !ts.isImportDeclaration(statement) ||
+        !ts.isStringLiteral(statement.moduleSpecifier) ||
+        statement.moduleSpecifier.text !== input.modulePath ||
+        !statement.importClause ||
+        !statement.importClause.namedBindings ||
+        !ts.isNamedImports(statement.importClause.namedBindings)
+      ) {
+        return false;
+      }
+
+      return statement.importClause.namedBindings.elements.some(
+        (element) =>
+          (statement.importClause.isTypeOnly || element.isTypeOnly) === input.typeOnly &&
+          element.name.text === input.binding &&
+          (element.propertyName?.text ?? element.name.text) === input.exported
+      );
+    });
+  }
+
+  function hasTypeReExports(ast, modulePath, names) {
+    return ast.statements.some((statement) => {
+      if (
+        !ts.isExportDeclaration(statement) ||
+        !statement.exportClause ||
+        !ts.isNamedExports(statement.exportClause) ||
+        !statement.moduleSpecifier ||
+        !ts.isStringLiteral(statement.moduleSpecifier) ||
+        statement.moduleSpecifier.text !== modulePath
+      ) {
+        return false;
+      }
+
+      return names.every((name) =>
+        statement.exportClause.elements.some(
+          (element) =>
+            (statement.isTypeOnly || element.isTypeOnly) &&
+            element.name.text === name &&
+            (element.propertyName?.text ?? element.name.text) === name
+        )
+      );
+    });
+  }
+
+  function hasTemplateUseRouteWiring(ast) {
+    let wired = false;
+
+    function visit(node) {
+      if (
+        ts.isCallExpression(node) &&
+        ts.isIdentifier(node.expression) &&
+        node.expression.text === "registerWorkerTemplateUseWriteRoutes" &&
+        node.arguments.length >= 2 &&
+        ts.isObjectLiteralExpression(node.arguments[1])
+      ) {
+        wired = node.arguments[1].properties.some(
+          (property) =>
+            ts.isPropertyAssignment(property) &&
+            ((ts.isIdentifier(property.name) && property.name.text === "inputFromRequest") ||
+              (ts.isStringLiteral(property.name) && property.name.text === "inputFromRequest")) &&
+            ts.isIdentifier(property.initializer) &&
+            property.initializer.text === "templateUseInputFromRequest"
+        );
+      }
+
+      if (!wired) {
+        ts.forEachChild(node, visit);
+      }
+    }
+
+    visit(ast);
+    return wired;
+  }
+
+  if (workerAst.parseDiagnostics.length) {
+    astFailures.push("worker_parse_diagnostics");
+  }
+  if (templateWriteModelAst.parseDiagnostics.length) {
+    astFailures.push("template_write_model_parse_diagnostics");
+  }
+  if (!hasNamedImport({
+    ast: workerAst,
+    binding: "templateUseInputFromRequest",
+    exported: "templateUseInputFromRequest",
+    modulePath: "./api-worker/templateUsePrimitives",
+    typeOnly: false
+  })) {
+    astFailures.push("runtime_import_missing");
+  }
+  if (!hasTemplateUseRouteWiring(workerAst)) {
+    astFailures.push("route_wiring_missing");
+  }
+  if (!hasNamedImport({
+    ast: templateWriteModelAst,
+    binding: "WorkerTemplateUseInput",
+    exported: "WorkerTemplateUseInput",
+    modulePath: "./templateUsePrimitives",
+    typeOnly: true
+  })) {
+    astFailures.push("write_model_type_import_missing");
+  }
+  if (!hasTypeReExports(
+    templateWriteModelAst,
+    "./templateUsePrimitives",
+    ["TemplateUseContext", "WorkerTemplateUseInput"]
+  )) {
+    astFailures.push("write_model_type_reexport_missing");
+  }
+  if (hasNamedImport({
+    ast: typeOnlyRuntimeImportFixtureAst,
+    binding: "templateUseInputFromRequest",
+    exported: "templateUseInputFromRequest",
+    modulePath: "./api-worker/templateUsePrimitives",
+    typeOnly: false
+  })) {
+    astFailures.push("runtime_import_type_only_false_positive");
+  }
+  if (hasTypeReExports(
+    swappedTypeReExportFixtureAst,
+    "./templateUsePrimitives",
+    ["TemplateUseContext", "WorkerTemplateUseInput"]
+  )) {
+    astFailures.push("type_reexport_alias_false_positive");
+  }
+
+  if (
+    astFailures.length ||
+    missingWorkerFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingWriteModelFragments.length ||
+    unsafeWriteModelFragments.length ||
+    missingPrimitivesFragments.length ||
+    missingTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-template-use-primitives-boundary", {
+      astFailures,
+      missingPrimitivesFragments,
+      missingTestFragments,
+      missingWorkerFragments,
+      missingWriteModelFragments,
+      unsafeWorkerFragments,
+      unsafeWriteModelFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-template-use-primitives-boundary", {
+    astValidated: true,
+    module: path.relative(rootDir, apiWorkerTemplateUsePrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerTemplateUsePrimitivesTestPath)
+  });
+}
+
 function checkApiWorkerFalWebhookPayloadPrimitivesBoundary(
   apiWorkerSource,
   falWebhookPayloadPrimitivesSource,
@@ -13603,6 +13872,8 @@ async function main() {
     apiWorkerApprovalSubmissionPrimitivesTestSource,
     apiWorkerApprovalStatusPrimitivesSource,
     apiWorkerApprovalStatusPrimitivesTestSource,
+    apiWorkerTemplateUsePrimitivesSource,
+    apiWorkerTemplateUsePrimitivesTestSource,
     apiWorkerFalWebhookPayloadPrimitivesSource,
     apiWorkerFalWebhookPayloadPrimitivesTestSource,
     apiWorkerGenerateResourcePrimitivesSource,
@@ -13881,6 +14152,8 @@ async function main() {
       fs.readFile(apiWorkerApprovalSubmissionPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerApprovalStatusPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerApprovalStatusPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerTemplateUsePrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerTemplateUsePrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookPayloadPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookPayloadPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerGenerateResourcePrimitivesPath, "utf8"),
@@ -13953,6 +14226,7 @@ async function main() {
     apiWorkerSessionPolicyExceptionPrimitivesSource,
     apiWorkerSsoGovernanceWriteModelSource,
     apiWorkerTemplateWriteModelSource,
+    apiWorkerTemplateUsePrimitivesSource,
     apiWorkerAssignmentWriteModelSource,
     apiWorkerSubmissionWriteModelSource,
     apiWorkerLmsSyncWriteModelSource,
@@ -14275,6 +14549,12 @@ async function main() {
       apiWorkerSource,
       apiWorkerApprovalStatusPrimitivesSource,
       apiWorkerApprovalStatusPrimitivesTestSource
+    ),
+    checkApiWorkerTemplateUsePrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerTemplateWriteModelSource,
+      apiWorkerTemplateUsePrimitivesSource,
+      apiWorkerTemplateUsePrimitivesTestSource
     ),
     checkApiWorkerFalWebhookPayloadPrimitivesBoundary(
       apiWorkerSource,
