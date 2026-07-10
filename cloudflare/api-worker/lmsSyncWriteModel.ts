@@ -1,8 +1,10 @@
 import type { QueryResultRow } from "pg";
+import type { WorkerAssignmentLmsSyncInput } from "./assignmentLmsSyncPrimitives";
 import type { PostgresClientLike, WorkerPostgresBeginStatement } from "./postgresTransaction";
 import { withWorkerPostgresTransaction } from "./postgresTransaction";
 import type { WorkerLmsSyncRetryInput } from "./lmsSyncRetryPrimitives";
 
+export type { WorkerAssignmentLmsSyncInput } from "./assignmentLmsSyncPrimitives";
 export type { WorkerLmsSyncRetryInput } from "./lmsSyncRetryPrimitives";
 
 /**
@@ -165,10 +167,6 @@ export type OperationalRecordDigestRow = QueryResultRow & {
   payload_integrity_version: string | null;
   payload_sha256: string | null;
   record_type: string | null;
-};
-
-export type WorkerAssignmentLmsSyncInput = {
-  integrationId: string;
 };
 
 export type WorkerAssignmentLmsSyncResult = {

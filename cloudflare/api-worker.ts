@@ -254,6 +254,7 @@ import {
   optionalAssignmentDeliveryNote,
   type WorkerAssignmentDeliveryInput
 } from "./api-worker/assignmentDeliveryPrimitives";
+import { assignmentLmsSyncInputFromRequest } from "./api-worker/assignmentLmsSyncPrimitives";
 import { assignmentSubmissionInputFromRequest } from "./api-worker/assignmentSubmissionPrimitives";
 import { assignmentSubmissionReviewInputFromRequest } from "./api-worker/assignmentSubmissionReviewPrimitives";
 import {
@@ -2932,10 +2933,6 @@ type WorkerAssignmentCreationInput = {
   resource: GeneratedResource;
   resourceType: string;
   title: string;
-};
-
-type WorkerAssignmentLmsSyncInput = {
-  integrationId: string;
 };
 
 type WorkerTemplateAssignmentClassroom = {
@@ -5885,50 +5882,6 @@ async function assignmentCreationInputFromRequest(
     resource: assignmentCreationResource(parsed.resource, resourceType),
     resourceType,
     title: requiredTemplateAssignmentText(parsed.title, 120)
-  };
-}
-
-async function assignmentLmsSyncInputFromRequest(
-  request: Request
-): Promise<WorkerAssignmentLmsSyncInput> {
-  const contentLength = request.headers.get("Content-Length");
-
-  if (contentLength && Number(contentLength) > 4096) {
-    throw assignmentDeliveryPayloadError(400, "invalid_request_body");
-  }
-
-  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
-
-  if (contentType && !contentType.includes("application/json")) {
-    throw assignmentDeliveryPayloadError(400, "invalid_request_body");
-  }
-
-  const rawBody = await request.text();
-
-  if (rawBody.length > 4096) {
-    throw assignmentDeliveryPayloadError(400, "invalid_request_body");
-  }
-
-  let parsed: unknown;
-
-  try {
-    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
-  } catch {
-    throw assignmentLmsSyncPayloadError(400, "invalid_request_body");
-  }
-
-  if (!isRecord(parsed) || Object.keys(parsed).some((key) => key !== "integrationId")) {
-    throw assignmentLmsSyncPayloadError(400, "invalid_request_body");
-  }
-
-  const integrationId = nonEmptyString(parsed.integrationId);
-
-  if (!integrationId || !workerPathParamPattern.test(integrationId)) {
-    throw assignmentLmsSyncPayloadError(400, "invalid_request_body");
-  }
-
-  return {
-    integrationId
   };
 }
 

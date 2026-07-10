@@ -17,7 +17,7 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
 // Revalidated at Slice S44ag (2026-07-10): verifier count 28,195 lines.
-const apiWorkerMaxLines = 28200;
+const apiWorkerMaxLines = 28100;
 const enterpriseApiContractPath = path.join(
   rootDir,
   "src",
@@ -1490,6 +1490,18 @@ const apiWorkerAssignmentDeliveryPrimitivesTestPath = path.join(
   "api-worker",
   "assignmentDeliveryPrimitives.test.ts"
 );
+const apiWorkerAssignmentLmsSyncPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "assignmentLmsSyncPrimitives.ts"
+);
+const apiWorkerAssignmentLmsSyncPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "assignmentLmsSyncPrimitives.test.ts"
+);
 const apiWorkerAssignmentSubmissionPrimitivesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1917,6 +1929,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "approvalStatusPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "assignmentRubricPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "assignmentDeliveryPrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "assignmentLmsSyncPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "assignmentSubmissionPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "assignmentSubmissionReviewPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "templateAssignmentPrimitives.test.ts"),
@@ -11067,6 +11080,1215 @@ registerWorkerAssignmentDeliveryWriteRoutes(app, {
   });
 }
 
+function staticStringExpressionValue(node) {
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+    return node.text;
+  }
+  if (ts.isParenthesizedExpression(node)) {
+    return staticStringExpressionValue(node.expression);
+  }
+  if (
+    ts.isAsExpression(node) ||
+    ts.isSatisfiesExpression(node) ||
+    ts.isNonNullExpression(node) ||
+    ts.isTypeAssertionExpression(node)
+  ) return staticStringExpressionValue(node.expression);
+  if (
+    ts.isBinaryExpression(node) &&
+    node.operatorToken.kind === ts.SyntaxKind.PlusToken
+  ) {
+    const left = staticStringExpressionValue(node.left);
+    const right = staticStringExpressionValue(node.right);
+    return left === undefined || right === undefined ? undefined : left + right;
+  }
+  if (ts.isTemplateExpression(node)) {
+    let value = node.head.text;
+    for (const span of node.templateSpans) {
+      const expression = staticStringExpressionValue(span.expression);
+      if (expression === undefined) return undefined;
+      value += expression + span.literal.text;
+    }
+    return value;
+  }
+  return undefined;
+}
+
+function staticPropertyNamesForExpression(checker, node) {
+  const syntaxValue = staticStringExpressionValue(node);
+  if (syntaxValue !== undefined) return [syntaxValue];
+
+  const type = checker.getTypeAtLocation(node);
+  const candidates = type.isUnion() ? type.types : [type];
+  return [
+    ...new Set(
+      candidates
+        .filter((candidate) => candidate.isStringLiteral())
+        .map((candidate) => candidate.value)
+    )
+  ];
+}
+
+function assignmentLmsSyncStaticPropertyNameSelfTest() {
+  const fileName = path.resolve(rootDir, "assignment-lms-sync-property-key-fixture.ts");
+  const source = `declare const condition: boolean;
+declare const routes: Record<string, unknown>;
+const registrarKey = "registerWorkerAssignmentLmsSyncWriteRoutes" as const;
+const conditionalKey = condition
+  ? "registerWorkerAssignmentLmsSyncWriteRoutes" as const
+  : "other" as const;
+routes[registrarKey];
+routes[conditionalKey];`;
+  const options = {
+    module: ts.ModuleKind.ESNext,
+    noLib: true,
+    noResolve: true,
+    target: ts.ScriptTarget.Latest
+  };
+  const host = ts.createCompilerHost(options, true);
+  host.fileExists = (candidate) => path.resolve(candidate) === fileName;
+  host.readFile = (candidate) =>
+    path.resolve(candidate) === fileName ? source : undefined;
+  host.getSourceFile = (candidate, languageVersion) =>
+    path.resolve(candidate) === fileName
+      ? ts.createSourceFile(candidate, source, languageVersion, true, ts.ScriptKind.TS)
+      : undefined;
+  host.writeFile = () => {};
+  const program = ts.createProgram([fileName], options, host);
+  const sourceFile = program.getSourceFile(fileName);
+  if (!sourceFile || program.getSyntacticDiagnostics(sourceFile).length) return false;
+  const checker = program.getTypeChecker();
+  const propertyNameSets = [];
+  function visit(node) {
+    if (ts.isElementAccessExpression(node) && node.argumentExpression) {
+      propertyNameSets.push(
+        staticPropertyNamesForExpression(checker, node.argumentExpression)
+      );
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(sourceFile);
+  return (
+    propertyNameSets.length === 2 &&
+    propertyNameSets[0].length === 1 &&
+    propertyNameSets[0][0] === "registerWorkerAssignmentLmsSyncWriteRoutes" &&
+    propertyNameSets[1].includes("registerWorkerAssignmentLmsSyncWriteRoutes") &&
+    propertyNameSets[1].includes("other")
+  );
+}
+
+function assignmentLmsSyncRegistrarCallGraphEvidence() {
+  try {
+    const tsConfigPath = path.join(rootDir, "tsconfig.json");
+    const configFile = ts.readConfigFile(tsConfigPath, ts.sys.readFile);
+    if (configFile.error) return { callSites: [], valid: false };
+    const parsedConfig = ts.parseJsonConfigFileContent(
+      configFile.config,
+      ts.sys,
+      rootDir
+    );
+    const cloudflareRoot = path.join(rootDir, "cloudflare");
+    const rootNames = ts.sys
+      .readDirectory(cloudflareRoot, [".ts"], undefined, ["**/*.ts"])
+      .filter((filePath) => !filePath.endsWith(".test.ts"));
+    const program = ts.createProgram(rootNames, {
+      ...parsedConfig.options,
+      noEmit: true,
+      skipLibCheck: true
+    });
+    const checker = program.getTypeChecker();
+    const registrarModulePath = path.join(
+      cloudflareRoot,
+      "api-worker",
+      "assignmentLmsSyncWriteRoutes.ts"
+    );
+    const registrarModule = program.getSourceFile(registrarModulePath);
+    const registrarModuleSymbol = registrarModule
+      ? checker.getSymbolAtLocation(registrarModule)
+      : undefined;
+    const registrarExport = registrarModuleSymbol
+      ? checker
+          .getExportsOfModule(registrarModuleSymbol)
+          .find((symbol) => symbol.name === "registerWorkerAssignmentLmsSyncWriteRoutes")
+      : undefined;
+    if (!registrarExport) {
+      return {
+        callSites: [],
+        dynamicModuleAccesses: [],
+        moduleReferences: [],
+        unexpectedModuleReferences: [],
+        unexpectedReferences: [],
+        valid: false,
+        valueReferences: []
+      };
+    }
+
+    function unaliasedSymbol(symbol) {
+      let current = symbol;
+      const seen = new Set();
+      while (current && (current.flags & ts.SymbolFlags.Alias) !== 0) {
+        if (seen.has(current)) return undefined;
+        seen.add(current);
+        const next = checker.getAliasedSymbol(current);
+        if (!next || next === current) break;
+        current = next;
+      }
+      return current;
+    }
+
+    const callSites = [];
+    const dynamicModuleAccesses = [];
+    const moduleReferences = [];
+    const unexpectedModuleReferences = [];
+    const unexpectedReferences = [];
+    const valueReferences = [];
+    const cloudflarePrefix = path.resolve(cloudflareRoot) + path.sep;
+    const apiWorkerPath = path.resolve(cloudflareRoot, "api-worker.ts");
+    const resolvedRegistrarModulePath = path.resolve(registrarModulePath);
+
+    function resolvedModuleIdentity(specifier, containingFile) {
+      const resolved = ts.resolveModuleName(
+        specifier,
+        containingFile,
+        parsedConfig.options,
+        ts.sys
+      ).resolvedModule?.resolvedFileName;
+      return resolved ? path.normalize(resolved) : undefined;
+    }
+
+    for (const sourceFile of program.getSourceFiles()) {
+      const resolvedSourcePath = path.resolve(sourceFile.fileName);
+      if (
+        !resolvedSourcePath.startsWith(cloudflarePrefix) ||
+        sourceFile.fileName.endsWith(".test.ts")
+      ) continue;
+
+      function referenceAt(node) {
+        const position = sourceFile.getLineAndCharacterOfPosition(
+          node.getStart(sourceFile)
+        );
+        return {
+          file: path.relative(rootDir, sourceFile.fileName),
+          line: position.line + 1
+        };
+      }
+
+      function recordModuleReference(node, moduleSpecifier) {
+        if (
+          !ts.isStringLiteral(moduleSpecifier) ||
+          resolvedModuleIdentity(moduleSpecifier.text, sourceFile.fileName) !==
+            path.normalize(registrarModulePath)
+        ) return;
+        const reference = referenceAt(node);
+        moduleReferences.push(reference);
+
+        const importClause = ts.isImportDeclaration(node)
+          ? node.importClause
+          : undefined;
+        const isCanonicalWorkerImport =
+          resolvedSourcePath === apiWorkerPath &&
+          ts.isImportDeclaration(node) &&
+          moduleSpecifier.text === "./api-worker/assignmentLmsSyncWriteRoutes" &&
+          importClause &&
+          !importClause.isTypeOnly &&
+          !importClause.name &&
+          importClause.namedBindings &&
+          ts.isNamedImports(importClause.namedBindings) &&
+          importClause.namedBindings.elements.length === 1 &&
+          !importClause.namedBindings.elements[0].isTypeOnly &&
+          !importClause.namedBindings.elements[0].propertyName &&
+          importClause.namedBindings.elements[0].name.text ===
+            "registerWorkerAssignmentLmsSyncWriteRoutes";
+        if (!isCanonicalWorkerImport) unexpectedModuleReferences.push(reference);
+      }
+
+      function recordValueReference(node, symbol) {
+        if (unaliasedSymbol(symbol) !== registrarExport) return;
+        const position = sourceFile.getLineAndCharacterOfPosition(
+          node.getStart(sourceFile)
+        );
+        const reference = {
+          file: path.relative(rootDir, sourceFile.fileName),
+          line: position.line + 1
+        };
+        valueReferences.push(reference);
+
+        const isCanonicalDefinition =
+          resolvedSourcePath === resolvedRegistrarModulePath &&
+          ts.isIdentifier(node) &&
+          ts.isFunctionDeclaration(node.parent) &&
+          node.parent.name === node &&
+          node.text === "registerWorkerAssignmentLmsSyncWriteRoutes";
+        const isCanonicalWorkerImport =
+          resolvedSourcePath === apiWorkerPath &&
+          ts.isIdentifier(node) &&
+          ts.isImportSpecifier(node.parent) &&
+          node.parent.name === node &&
+          !node.parent.propertyName &&
+          node.text === "registerWorkerAssignmentLmsSyncWriteRoutes";
+        const isCanonicalWorkerCall =
+          resolvedSourcePath === apiWorkerPath &&
+          ts.isIdentifier(node) &&
+          ts.isCallExpression(node.parent) &&
+          node.parent.expression === node &&
+          node.text === "registerWorkerAssignmentLmsSyncWriteRoutes";
+
+        if (
+          !isCanonicalDefinition &&
+          !isCanonicalWorkerImport &&
+          !isCanonicalWorkerCall
+        ) unexpectedReferences.push(reference);
+      }
+
+      function visit(node) {
+        if (ts.isImportDeclaration(node)) {
+          recordModuleReference(node, node.moduleSpecifier);
+        } else if (ts.isExportDeclaration(node) && node.moduleSpecifier) {
+          recordModuleReference(node, node.moduleSpecifier);
+        }
+        if (
+          ts.isCallExpression(node) &&
+          (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+            (ts.isIdentifier(node.expression) && node.expression.text === "require"))
+        ) {
+          dynamicModuleAccesses.push(referenceAt(node));
+        }
+        if (ts.isCallExpression(node)) {
+          let symbol = checker.getSymbolAtLocation(node.expression);
+          if (!symbol && ts.isPropertyAccessExpression(node.expression)) {
+            symbol = checker.getSymbolAtLocation(node.expression.name);
+          }
+          if (
+            !symbol &&
+            ts.isElementAccessExpression(node.expression) &&
+            node.expression.argumentExpression
+          ) {
+            const namespaceType = checker.getTypeAtLocation(node.expression.expression);
+            for (const propertyName of staticPropertyNamesForExpression(
+              checker,
+              node.expression.argumentExpression
+            )) {
+              symbol = namespaceType.getProperty(propertyName);
+              if (symbol) break;
+            }
+          }
+          if (unaliasedSymbol(symbol) === registrarExport) {
+            const position = sourceFile.getLineAndCharacterOfPosition(
+              node.getStart(sourceFile)
+            );
+            callSites.push({
+              file: path.relative(rootDir, sourceFile.fileName),
+              line: position.line + 1
+            });
+          }
+        } else if (ts.isIdentifier(node)) {
+          recordValueReference(node, checker.getSymbolAtLocation(node));
+        } else if (
+          ts.isElementAccessExpression(node) &&
+          node.argumentExpression
+        ) {
+          const namespaceType = checker.getTypeAtLocation(node.expression);
+          for (const propertyName of staticPropertyNamesForExpression(
+            checker,
+            node.argumentExpression
+          )) {
+            recordValueReference(
+              node.argumentExpression,
+              namespaceType.getProperty(propertyName)
+            );
+          }
+        }
+        ts.forEachChild(node, visit);
+      }
+      visit(sourceFile);
+    }
+
+    return {
+      callSites,
+      dynamicModuleAccesses,
+      moduleReferences,
+      unexpectedModuleReferences,
+      unexpectedReferences,
+      valid:
+        callSites.length === 1 &&
+        callSites[0].file === path.join("cloudflare", "api-worker.ts") &&
+        dynamicModuleAccesses.length === 0 &&
+        moduleReferences.length === 1 &&
+        unexpectedModuleReferences.length === 0 &&
+        unexpectedReferences.length === 0,
+      valueReferences
+    };
+  } catch {
+      return {
+        callSites: [],
+        dynamicModuleAccesses: [],
+        moduleReferences: [],
+        unexpectedModuleReferences: [],
+        unexpectedReferences: [],
+      valid: false,
+      valueReferences: []
+    };
+  }
+}
+
+function checkApiWorkerAssignmentLmsSyncPrimitivesBoundary(
+  apiWorkerSource,
+  lmsSyncWriteModelSource,
+  assignmentLmsSyncPrimitivesSource,
+  assignmentLmsSyncPrimitivesTestSource
+) {
+  const forbiddenWorkerFragments = [
+    "type WorkerAssignmentLmsSyncInput =",
+    "async function assignmentLmsSyncInputFromRequest("
+  ];
+  const requiredPrimitivesFragments = [
+    "./assignmentDeliveryPrimitives",
+    "./requestPrimitives",
+    "export type WorkerAssignmentLmsSyncInput =",
+    "export async function assignmentLmsSyncInputFromRequest("
+  ];
+  const requiredTestFragments = [
+    "Worker assignment LMS sync primitives",
+    "normalizes a valid integration identifier",
+    "accepts the exact 160-character identifier boundary",
+    "rejects missing, blank, and non-string identifiers",
+    "rejects malformed and oversized identifiers",
+    "rejects unknown keys, malformed JSON, non-object bodies, and non-JSON content",
+    "accepts Content-Length 4096 and rejects larger declarations",
+    "accepts exactly 4096 body characters and rejects larger bodies"
+  ];
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const unsafeWriteModelFragments = ["export type WorkerAssignmentLmsSyncInput ="]
+    .filter((fragment) => lmsSyncWriteModelSource.includes(fragment));
+  const missingPrimitivesFragments = requiredPrimitivesFragments.filter(
+    (fragment) => !assignmentLmsSyncPrimitivesSource.includes(fragment)
+  );
+  const missingTestFragments = requiredTestFragments.filter(
+    (fragment) => !assignmentLmsSyncPrimitivesTestSource.includes(fragment)
+  );
+  const workerAst = ts.createSourceFile(
+    "cloudflare/api-worker.ts",
+    apiWorkerSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const writeModelAst = ts.createSourceFile(
+    "cloudflare/api-worker/lmsSyncWriteModel.ts",
+    lmsSyncWriteModelSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const primitivesAst = ts.createSourceFile(
+    "cloudflare/api-worker/assignmentLmsSyncPrimitives.ts",
+    assignmentLmsSyncPrimitivesSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const typeOnlyRuntimeFixtureAst = ts.createSourceFile(
+    "assignment-lms-sync-type-only-runtime-fixture.ts",
+    'import { type assignmentLmsSyncInputFromRequest } from "./api-worker/assignmentLmsSyncPrimitives";',
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const routeFixtureImports = `import { registerWorkerAssignmentLmsSyncWriteRoutes } from "./api-worker/assignmentLmsSyncWriteRoutes";
+import { assignmentLmsSyncInputFromRequest } from "./api-worker/assignmentLmsSyncPrimitives";`;
+  const wrongRouteFixtureAst = ts.createSourceFile(
+    "assignment-lms-sync-wrong-route-fixture.ts",
+    `${routeFixtureImports}
+function createApiWorkerApp() {
+  const app = {};
+  registerWorkerAssignmentLmsSyncWriteRoutes(app, {
+    inputFromRequest: assignmentDeliveryInputFromRequest
+  });
+  return app;
+}`,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const duplicateRouteFixtureAst = ts.createSourceFile(
+    "assignment-lms-sync-duplicate-route-fixture.ts",
+    `${routeFixtureImports}
+function createApiWorkerApp() {
+  const app = {};
+  registerWorkerAssignmentLmsSyncWriteRoutes(app, {
+    inputFromRequest: assignmentLmsSyncInputFromRequest
+  });
+  registerWorkerAssignmentLmsSyncWriteRoutes(app, {
+    inputFromRequest: assignmentDeliveryInputFromRequest
+  });
+  return app;
+}`,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const spreadOverrideRouteFixtureAst = ts.createSourceFile(
+    "assignment-lms-sync-spread-override-route-fixture.ts",
+    `${routeFixtureImports}
+function createApiWorkerApp() {
+  const app = {};
+  registerWorkerAssignmentLmsSyncWriteRoutes(app, {
+    inputFromRequest: assignmentLmsSyncInputFromRequest,
+    ...{ inputFromRequest: assignmentDeliveryInputFromRequest }
+  });
+  return app;
+}`,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const computedOverrideRouteFixtureAst = ts.createSourceFile(
+    "assignment-lms-sync-computed-override-route-fixture.ts",
+    `${routeFixtureImports}
+function createApiWorkerApp() {
+  const app = {};
+  registerWorkerAssignmentLmsSyncWriteRoutes(app, {
+    inputFromRequest: assignmentLmsSyncInputFromRequest,
+    ["inputFrom" + "Request"]: assignmentDeliveryInputFromRequest
+  });
+  return app;
+}`,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const duplicatePropertyRouteFixtureAst = ts.createSourceFile(
+    "assignment-lms-sync-duplicate-property-route-fixture.ts",
+    `${routeFixtureImports}
+function createApiWorkerApp() {
+  const app = {};
+  registerWorkerAssignmentLmsSyncWriteRoutes(app, {
+    inputFromRequest: assignmentLmsSyncInputFromRequest,
+    "inputFromRequest": assignmentDeliveryInputFromRequest
+  });
+  return app;
+}`,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const shorthandRouteFixtureAst = ts.createSourceFile(
+    "assignment-lms-sync-shorthand-route-fixture.ts",
+    `${routeFixtureImports}
+function createApiWorkerApp() {
+  const app = {};
+  registerWorkerAssignmentLmsSyncWriteRoutes(app, {
+    inputFromRequest
+  });
+  return app;
+}`,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const methodRouteFixtureAst = ts.createSourceFile(
+    "assignment-lms-sync-method-route-fixture.ts",
+    `${routeFixtureImports}
+function createApiWorkerApp() {
+  const app = {};
+  registerWorkerAssignmentLmsSyncWriteRoutes(app, {
+    inputFromRequest(request) { return assignmentLmsSyncInputFromRequest(request); }
+  });
+  return app;
+}`,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const shadowedParserRouteFixtureAst = ts.createSourceFile(
+    "assignment-lms-sync-shadowed-parser-route-fixture.ts",
+    `${routeFixtureImports}
+function createApiWorkerApp() {
+  const app = {};
+  const assignmentLmsSyncInputFromRequest = assignmentDeliveryInputFromRequest;
+  registerWorkerAssignmentLmsSyncWriteRoutes(app, {
+    inputFromRequest: assignmentLmsSyncInputFromRequest
+  });
+  return app;
+}`,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const deadBlockAliasRouteFixtureAst = ts.createSourceFile(
+    "assignment-lms-sync-dead-block-alias-route-fixture.ts",
+    `${routeFixtureImports}
+function createApiWorkerApp() {
+  const app = {};
+  if (false) {
+    registerWorkerAssignmentLmsSyncWriteRoutes(app, {
+      inputFromRequest: assignmentLmsSyncInputFromRequest
+    });
+  }
+  const registerAlias = registerWorkerAssignmentLmsSyncWriteRoutes;
+  registerAlias(app, { inputFromRequest: assignmentDeliveryInputFromRequest });
+  return app;
+}`,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const unreachableRouteFixtureAst = ts.createSourceFile(
+    "assignment-lms-sync-unreachable-route-fixture.ts",
+    `${routeFixtureImports}
+function createApiWorkerApp() {
+  const app = {};
+  return app;
+  registerWorkerAssignmentLmsSyncWriteRoutes(app, {
+    inputFromRequest: assignmentLmsSyncInputFromRequest
+  });
+}`,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const namespaceRouteFixtureAst = ts.createSourceFile(
+    "assignment-lms-sync-namespace-route-fixture.ts",
+    `${routeFixtureImports}
+import * as lmsSyncRoutes from "./api-worker/assignmentLmsSyncWriteRoutes";
+function createApiWorkerApp() {
+  const app = {};
+  lmsSyncRoutes["registerWorkerAssignmentLmsSyncWriteRoutes"](app, {
+    inputFromRequest: assignmentDeliveryInputFromRequest
+  });
+  registerWorkerAssignmentLmsSyncWriteRoutes(app, {
+    inputFromRequest: assignmentLmsSyncInputFromRequest
+  });
+  return app;
+}`,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const defaultImportRouteFixtureAst = ts.createSourceFile(
+    "assignment-lms-sync-default-import-route-fixture.ts",
+    `${routeFixtureImports}
+import lmsSyncRoutesDefault from "./api-worker/assignmentLmsSyncWriteRoutes";
+function createApiWorkerApp() {
+  const app = {};
+  lmsSyncRoutesDefault["registerWorkerAssignmentLmsSyncWriteRoutes"](app, {
+    inputFromRequest: assignmentDeliveryInputFromRequest
+  });
+  registerWorkerAssignmentLmsSyncWriteRoutes(app, {
+    inputFromRequest: assignmentLmsSyncInputFromRequest
+  });
+  return app;
+}`,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const dynamicImportRouteFixtureAst = ts.createSourceFile(
+    "assignment-lms-sync-dynamic-import-route-fixture.ts",
+    `${routeFixtureImports}
+function createApiWorkerApp() {
+  const app = {};
+  void import("./api-worker/assignmentLmsSyncWriteRoutes").then((routes) =>
+    routes.registerWorkerAssignmentLmsSyncWriteRoutes(app, {
+      inputFromRequest: assignmentDeliveryInputFromRequest
+    })
+  );
+  registerWorkerAssignmentLmsSyncWriteRoutes(app, {
+    inputFromRequest: assignmentLmsSyncInputFromRequest
+  });
+  return app;
+}`,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const erasureWrappedDynamicImportFixtures = [
+    ["as_const", '("./api-worker/assignmentLmsSyncWriteRoutes" as const)'],
+    ["as_string", '("./api-worker/assignmentLmsSyncWriteRoutes" as string)'],
+    ["satisfies", '("./api-worker/assignmentLmsSyncWriteRoutes" satisfies string)'],
+    ["non_null", '("./api-worker/assignmentLmsSyncWriteRoutes"!)'],
+    ["type_assertion", '(<string>"./api-worker/assignmentLmsSyncWriteRoutes")']
+  ].map(([name, importExpression]) => ({
+    ast: ts.createSourceFile(
+      `assignment-lms-sync-${name}-dynamic-import-fixture.ts`,
+      `${routeFixtureImports}
+function createApiWorkerApp() {
+  const app = {};
+  void import(${importExpression}).then((routes) =>
+    routes.registerWorkerAssignmentLmsSyncWriteRoutes(app, {
+      inputFromRequest: assignmentDeliveryInputFromRequest
+    })
+  );
+  registerWorkerAssignmentLmsSyncWriteRoutes(app, {
+    inputFromRequest: assignmentLmsSyncInputFromRequest
+  });
+  return app;
+}`,
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.TS
+    ),
+    name
+  }));
+  const staticElementAccessFixtureAst = ts.createSourceFile(
+    "assignment-lms-sync-static-element-access-fixture.ts",
+    `const asConstAlias = routes[("registerWorkerAssignmentLmsSyncWriteRoutes" as const)];
+const satisfiesAlias = routes[("registerWorkerAssignmentLmsSyncWriteRoutes" satisfies string)];
+const templateAlias = routes[\`registerWorker${"AssignmentLmsSync"}WriteRoutes\`];`,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const alternatePathRouteFixtureAst = ts.createSourceFile(
+    "assignment-lms-sync-alternate-path-route-fixture.ts",
+    `${routeFixtureImports}
+import * as hiddenRoutes from "./api-worker/./assignmentLmsSyncWriteRoutes";
+function createApiWorkerApp() {
+  const app = {};
+  hiddenRoutes["registerWorkerAssignmentLmsSyncWriteRoutes"](app, {
+    inputFromRequest: assignmentDeliveryInputFromRequest
+  });
+  registerWorkerAssignmentLmsSyncWriteRoutes(app, {
+    inputFromRequest: assignmentLmsSyncInputFromRequest
+  });
+  return app;
+}`,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const templateImportRouteFixtureAst = ts.createSourceFile(
+    "assignment-lms-sync-template-import-route-fixture.ts",
+    `${routeFixtureImports}
+function createApiWorkerApp() {
+  const app = {};
+  void import(\`./api-worker/assignmentLmsSyncWriteRoutes\`).then((routes) =>
+    routes.registerWorkerAssignmentLmsSyncWriteRoutes(app, {
+      inputFromRequest: assignmentDeliveryInputFromRequest
+    })
+  );
+  registerWorkerAssignmentLmsSyncWriteRoutes(app, {
+    inputFromRequest: assignmentLmsSyncInputFromRequest
+  });
+  return app;
+}`,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const concatenatedImportRouteFixtureAst = ts.createSourceFile(
+    "assignment-lms-sync-concatenated-import-route-fixture.ts",
+    `${routeFixtureImports}
+function createApiWorkerApp() {
+  const app = {};
+  void import("./api-worker/" + "assignmentLmsSyncWriteRoutes").then((routes) =>
+    routes.registerWorkerAssignmentLmsSyncWriteRoutes(app, {
+      inputFromRequest: assignmentDeliveryInputFromRequest
+    })
+  );
+  registerWorkerAssignmentLmsSyncWriteRoutes(app, {
+    inputFromRequest: assignmentLmsSyncInputFromRequest
+  });
+  return app;
+}`,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const conditionalReturnRouteFixtureAst = ts.createSourceFile(
+    "assignment-lms-sync-conditional-return-route-fixture.ts",
+    `${routeFixtureImports}
+function createApiWorkerApp() {
+  const app = {};
+  if (true) return app;
+  registerWorkerAssignmentLmsSyncWriteRoutes(app, {
+    inputFromRequest: assignmentLmsSyncInputFromRequest
+  });
+  return app;
+}`,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const nestedThrowRouteFixtureAst = ts.createSourceFile(
+    "assignment-lms-sync-nested-throw-route-fixture.ts",
+    `${routeFixtureImports}
+function createApiWorkerApp() {
+  const app = {};
+  { throw new Error("blocked"); }
+  registerWorkerAssignmentLmsSyncWriteRoutes(app, {
+    inputFromRequest: assignmentLmsSyncInputFromRequest
+  });
+  return app;
+}`,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const postRouteThrowFixtureAst = ts.createSourceFile(
+    "assignment-lms-sync-post-route-throw-fixture.ts",
+    `${routeFixtureImports}
+function createApiWorkerApp() {
+  const app = {};
+  registerWorkerAssignmentLmsSyncWriteRoutes(app, {
+    inputFromRequest: assignmentLmsSyncInputFromRequest
+  });
+  throw new Error("blocked");
+  return app;
+}`,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const aliasedReExportFixtureAst = ts.createSourceFile(
+    "assignment-lms-sync-aliased-reexport-fixture.ts",
+    'export type { OtherInput as WorkerAssignmentLmsSyncInput } from "./assignmentLmsSyncPrimitives";',
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const mutatedDeclarationFixtureAst = ts.createSourceFile(
+    "assignment-lms-sync-mutated-declaration-fixture.ts",
+    `export async function assignmentLmsSyncInputFromRequest(request: Request) {
+  return { integrationId: await request.text() };
+}`,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const astFailures = [];
+
+  function hasNamedImport(ast, modulePath, binding, typeOnly) {
+    return ast.statements.some((statement) =>
+      ts.isImportDeclaration(statement) &&
+      ts.isStringLiteral(statement.moduleSpecifier) &&
+      statement.moduleSpecifier.text === modulePath &&
+      statement.importClause?.namedBindings &&
+      ts.isNamedImports(statement.importClause.namedBindings) &&
+      statement.importClause.namedBindings.elements.some((element) =>
+        (statement.importClause.isTypeOnly || element.isTypeOnly) === typeOnly &&
+        element.name.text === binding &&
+        (element.propertyName?.text ?? element.name.text) === binding
+      )
+    );
+  }
+
+  function hasTypeReExport(ast, modulePath, name) {
+    return ast.statements.some((statement) =>
+      ts.isExportDeclaration(statement) &&
+      statement.exportClause &&
+      ts.isNamedExports(statement.exportClause) &&
+      statement.moduleSpecifier &&
+      ts.isStringLiteral(statement.moduleSpecifier) &&
+      statement.moduleSpecifier.text === modulePath &&
+      statement.exportClause.elements.some((element) =>
+        (statement.isTypeOnly || element.isTypeOnly) &&
+        element.name.text === name &&
+        (element.propertyName?.text ?? element.name.text) === name
+      )
+    );
+  }
+
+  function hasExactRouteWiring(ast, parserName) {
+    const registrarName = "registerWorkerAssignmentLmsSyncWriteRoutes";
+    const sourceText = ast.getFullText();
+    const fileName = path.resolve(rootDir, "cloudflare", "api-worker.ts");
+    const compilerOptions = {
+      module: ts.ModuleKind.ESNext,
+      moduleResolution: ts.ModuleResolutionKind.Bundler,
+      noLib: true,
+      noResolve: true,
+      target: ts.ScriptTarget.Latest
+    };
+    const compilerHost = ts.createCompilerHost(compilerOptions, true);
+    compilerHost.fileExists = (candidate) => path.resolve(candidate) === fileName;
+    compilerHost.readFile = (candidate) =>
+      path.resolve(candidate) === fileName ? sourceText : undefined;
+    compilerHost.getSourceFile = (candidate, languageVersion) =>
+      path.resolve(candidate) === fileName
+        ? ts.createSourceFile(candidate, sourceText, languageVersion, true, ts.ScriptKind.TS)
+        : undefined;
+    compilerHost.writeFile = () => {};
+    const program = ts.createProgram([fileName], compilerOptions, compilerHost);
+    const boundSource = program.getSourceFile(fileName);
+    if (!boundSource || program.getSyntacticDiagnostics(boundSource).length) return false;
+    const checker = program.getTypeChecker();
+
+    function resolvedModuleIdentity(specifier) {
+      const resolved = ts.resolveModuleName(
+        specifier,
+        fileName,
+        compilerOptions,
+        ts.sys
+      ).resolvedModule?.resolvedFileName;
+      if (resolved) return path.normalize(resolved);
+      if (!specifier.startsWith(".")) return undefined;
+      return path.normalize(
+        path.resolve(
+          path.dirname(fileName),
+          specifier.replace(/\.(?:[cm]?[jt]s)$/, "")
+        )
+      );
+    }
+
+    let hasDynamicModuleAccess = false;
+
+    function collectModuleReferences() {
+      const references = [];
+      function addReference(kind, node, expression) {
+        const specifier = staticStringExpressionValue(expression);
+        if (specifier === undefined) return;
+        references.push({
+          identity: resolvedModuleIdentity(specifier),
+          kind,
+          node,
+          specifier
+        });
+      }
+      function visit(node) {
+        if (
+          ts.isImportDeclaration(node) ||
+          (ts.isExportDeclaration(node) && node.moduleSpecifier)
+        ) {
+          addReference("declaration", node, node.moduleSpecifier);
+        } else if (
+          ts.isCallExpression(node) &&
+          node.arguments.length >= 1 &&
+          (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+            (ts.isIdentifier(node.expression) && node.expression.text === "require"))
+        ) {
+          hasDynamicModuleAccess = true;
+          addReference("dynamic", node, node.arguments[0]);
+        } else if (
+          ts.isImportTypeNode(node) &&
+          ts.isLiteralTypeNode(node.argument)
+        ) {
+          addReference("import_type", node, node.argument.literal);
+        }
+        ts.forEachChild(node, visit);
+      }
+      visit(boundSource);
+      return references;
+    }
+
+    const moduleReferences = collectModuleReferences();
+    if (hasDynamicModuleAccess) return false;
+
+    function exactRuntimeImport(modulePath, binding) {
+      const expectedIdentity = resolvedModuleIdentity(modulePath);
+      const references = moduleReferences.filter(
+        (reference) => reference.identity === expectedIdentity
+      );
+      if (
+        !expectedIdentity ||
+        references.length !== 1 ||
+        references[0].kind !== "declaration" ||
+        !ts.isImportDeclaration(references[0].node) ||
+        references[0].specifier !== modulePath
+      ) return undefined;
+      const importClause = references[0].node.importClause;
+      if (
+        !importClause ||
+        importClause.isTypeOnly ||
+        importClause.name ||
+        !importClause.namedBindings ||
+        !ts.isNamedImports(importClause.namedBindings) ||
+        importClause.namedBindings.elements.length !== 1
+      ) return undefined;
+      const specifier = importClause.namedBindings.elements[0];
+      if (
+        specifier.isTypeOnly ||
+        specifier.propertyName ||
+        specifier.name.text !== binding
+      ) return undefined;
+      return specifier;
+    }
+
+    const registrarImport = exactRuntimeImport(
+      "./api-worker/assignmentLmsSyncWriteRoutes",
+      registrarName
+    );
+    const parserImport = exactRuntimeImport(
+      "./api-worker/assignmentLmsSyncPrimitives",
+      parserName
+    );
+    if (!registrarImport || !parserImport) return false;
+
+    const factories = boundSource.statements.filter((statement) =>
+      ts.isFunctionDeclaration(statement) &&
+      statement.name?.text === "createApiWorkerApp" &&
+      statement.body
+    );
+    if (factories.length !== 1) return false;
+
+    const factory = factories[0];
+    const appSetup = factory.body.statements[0];
+    if (
+      factory.body.statements.length < 3 ||
+      !ts.isVariableStatement(appSetup) ||
+      (appSetup.declarationList.flags & ts.NodeFlags.Const) === 0 ||
+      appSetup.declarationList.declarations.length !== 1 ||
+      !ts.isIdentifier(appSetup.declarationList.declarations[0].name) ||
+      appSetup.declarationList.declarations[0].name.text !== "app" ||
+      !appSetup.declarationList.declarations[0].initializer ||
+      factory.body.statements
+        .slice(1, -1)
+        .some((statement) => !ts.isExpressionStatement(statement)) ||
+      !ts.isReturnStatement(factory.body.statements.at(-1))
+    ) return false;
+    const routeStatements = factory.body.statements.filter((statement) =>
+      ts.isExpressionStatement(statement) &&
+      ts.isCallExpression(statement.expression) &&
+      ts.isIdentifier(statement.expression.expression) &&
+      statement.expression.expression.text === registrarName
+    );
+    if (routeStatements.length !== 1) return false;
+
+    const routeCall = routeStatements[0].expression;
+    const routeStatementIndex = factory.body.statements.indexOf(routeStatements[0]);
+    const finalReturn = factory.body.statements.at(-1);
+    if (
+      !ts.isReturnStatement(finalReturn) ||
+      !finalReturn.expression ||
+      !ts.isIdentifier(finalReturn.expression) ||
+      finalReturn.expression.text !== "app" ||
+      routeStatementIndex <= 0 ||
+      routeStatementIndex >= factory.body.statements.length - 1
+    ) return false;
+    if (
+      routeCall.arguments.length !== 2 ||
+      !ts.isIdentifier(routeCall.arguments[0]) ||
+      routeCall.arguments[0].text !== "app" ||
+      !ts.isObjectLiteralExpression(routeCall.arguments[1])
+    ) return false;
+
+    const properties = routeCall.arguments[1].properties;
+    const hasSpread = properties.some(ts.isSpreadAssignment);
+    const hasComputedProperty = properties.some((property) =>
+      "name" in property &&
+      property.name !== undefined &&
+      ts.isComputedPropertyName(property.name)
+    );
+    const inputProperties = properties.filter((property) =>
+      "name" in property &&
+      property.name !== undefined &&
+      ((ts.isIdentifier(property.name) && property.name.text === "inputFromRequest") ||
+        (ts.isStringLiteral(property.name) && property.name.text === "inputFromRequest"))
+    );
+    const inputProperty = inputProperties[0];
+    if (
+      hasSpread ||
+      hasComputedProperty ||
+      inputProperties.length !== 1 ||
+      inputProperty === undefined ||
+      !ts.isPropertyAssignment(inputProperty) ||
+      !ts.isIdentifier(inputProperty.initializer) ||
+      inputProperty.initializer.text !== parserName
+    ) return false;
+
+    const registrarImportSymbol = checker.getSymbolAtLocation(registrarImport.name);
+    const registrarCallSymbol = checker.getSymbolAtLocation(routeCall.expression);
+    const parserImportSymbol = checker.getSymbolAtLocation(parserImport.name);
+    const parserUseSymbol = checker.getSymbolAtLocation(inputProperty.initializer);
+    if (
+      !registrarImportSymbol ||
+      registrarCallSymbol !== registrarImportSymbol ||
+      !parserImportSymbol ||
+      parserUseSymbol !== parserImportSymbol
+    ) return false;
+
+    let identifierUsageValid = true;
+    function validateIdentifierUsage(node) {
+      if (ts.isIdentifier(node) && node.text === registrarName) {
+        const allowed =
+          node === routeCall.expression ||
+          node === registrarImport.name;
+        if (!allowed) identifierUsageValid = false;
+      }
+      if (ts.isIdentifier(node) && node.text === parserName) {
+        const allowed =
+          node === inputProperty.initializer ||
+          node === parserImport.name;
+        if (!allowed) identifierUsageValid = false;
+      }
+      ts.forEachChild(node, validateIdentifierUsage);
+    }
+    validateIdentifierUsage(boundSource);
+    return identifierUsageValid;
+  }
+
+  const expectedDeclarationDigests = {
+    WorkerAssignmentLmsSyncInput:
+      "4c7f5932757e87cd8974a08ff110e6c1205adede73627faf1167d40d57903984",
+    assignmentLmsSyncInputFromRequest:
+      "4141ef2c7d316b29b174eb606e202a29777c8933411ca12ecad078bd1fb068d6"
+  };
+  const printer = ts.createPrinter({
+    newLine: ts.NewLineKind.LineFeed,
+    removeComments: true
+  });
+
+  function declarationDigest(ast, name) {
+    const declaration = ast.statements.find((statement) =>
+      (ts.isFunctionDeclaration(statement) || ts.isTypeAliasDeclaration(statement)) &&
+      statement.name?.text === name
+    );
+    if (!declaration) return undefined;
+    const normalized = printer
+      .printNode(ts.EmitHint.Unspecified, declaration, ast)
+      .replace(/^export /, "");
+    return createHash("sha256").update(normalized).digest("hex");
+  }
+
+  if (workerAst.parseDiagnostics.length) astFailures.push("worker_parse_diagnostics");
+  if (writeModelAst.parseDiagnostics.length) astFailures.push("write_model_parse_diagnostics");
+  if (primitivesAst.parseDiagnostics.length) astFailures.push("primitives_parse_diagnostics");
+
+  const staticElementAccessValues = [];
+  function collectStaticElementAccessValues(node) {
+    if (ts.isElementAccessExpression(node) && node.argumentExpression) {
+      staticElementAccessValues.push(
+        staticStringExpressionValue(node.argumentExpression)
+      );
+    }
+    ts.forEachChild(node, collectStaticElementAccessValues);
+  }
+  collectStaticElementAccessValues(staticElementAccessFixtureAst);
+  if (
+    staticElementAccessValues.length !== 3 ||
+    staticElementAccessValues.some(
+      (value) => value !== "registerWorkerAssignmentLmsSyncWriteRoutes"
+    )
+  ) astFailures.push("static_element_access_evaluator_invalid");
+
+  for (const [modulePath, binding] of [
+    ["./assignmentDeliveryPrimitives", "assignmentDeliveryPayloadError"],
+    ["./assignmentDeliveryPrimitives", "assignmentLmsSyncPayloadError"],
+    ["./requestPrimitives", "isRecord"],
+    ["./requestPrimitives", "nonEmptyString"],
+    ["./requestPrimitives", "workerPathParamPattern"]
+  ]) {
+    if (!hasNamedImport(primitivesAst, modulePath, binding, false)) {
+      astFailures.push(`primitives_runtime_import_missing:${modulePath}:${binding}`);
+    }
+  }
+
+  if (!hasNamedImport(
+    workerAst,
+    "./api-worker/assignmentLmsSyncPrimitives",
+    "assignmentLmsSyncInputFromRequest",
+    false
+  )) astFailures.push("worker_runtime_import_missing");
+  if (!hasNamedImport(
+    workerAst,
+    "./api-worker/assignmentLmsSyncWriteRoutes",
+    "registerWorkerAssignmentLmsSyncWriteRoutes",
+    false
+  )) astFailures.push("worker_route_registrar_import_missing");
+  if (hasNamedImport(
+    typeOnlyRuntimeFixtureAst,
+    "./api-worker/assignmentLmsSyncPrimitives",
+    "assignmentLmsSyncInputFromRequest",
+    false
+  )) astFailures.push("runtime_import_type_only_false_positive");
+  if (!hasNamedImport(
+    writeModelAst,
+    "./assignmentLmsSyncPrimitives",
+    "WorkerAssignmentLmsSyncInput",
+    true
+  )) astFailures.push("write_model_type_import_missing");
+  if (!hasTypeReExport(
+    writeModelAst,
+    "./assignmentLmsSyncPrimitives",
+    "WorkerAssignmentLmsSyncInput"
+  )) astFailures.push("write_model_type_reexport_missing");
+  if (hasTypeReExport(
+    aliasedReExportFixtureAst,
+    "./assignmentLmsSyncPrimitives",
+    "WorkerAssignmentLmsSyncInput"
+  )) astFailures.push("type_reexport_alias_false_positive");
+
+  if (!assignmentLmsSyncStaticPropertyNameSelfTest()) {
+    astFailures.push("static_property_name_type_evaluator_invalid");
+  }
+
+  const registrarCallGraph = assignmentLmsSyncRegistrarCallGraphEvidence();
+  if (!registrarCallGraph.valid) {
+    astFailures.push(
+      `registrar_call_graph_invalid:${registrarCallGraph.callSites.length}:${registrarCallGraph.valueReferences.length}:${registrarCallGraph.moduleReferences.length}:${registrarCallGraph.unexpectedModuleReferences.length}:${registrarCallGraph.dynamicModuleAccesses.length}`
+    );
+  }
+
+  if (!hasExactRouteWiring(workerAst, "assignmentLmsSyncInputFromRequest")) {
+    astFailures.push("route_wiring_missing");
+  }
+  for (const [fixture, failure] of [
+    [wrongRouteFixtureAst, "route_wiring_wrong_parser_false_positive"],
+    [duplicateRouteFixtureAst, "route_wiring_duplicate_false_positive"],
+    [spreadOverrideRouteFixtureAst, "route_wiring_spread_override_false_positive"],
+    [computedOverrideRouteFixtureAst, "route_wiring_computed_override_false_positive"],
+    [duplicatePropertyRouteFixtureAst, "route_wiring_duplicate_property_false_positive"],
+    [shorthandRouteFixtureAst, "route_wiring_shorthand_false_positive"],
+    [methodRouteFixtureAst, "route_wiring_method_false_positive"],
+    [shadowedParserRouteFixtureAst, "route_wiring_shadowed_parser_false_positive"],
+    [deadBlockAliasRouteFixtureAst, "route_wiring_dead_block_alias_false_positive"],
+    [unreachableRouteFixtureAst, "route_wiring_unreachable_false_positive"],
+    [namespaceRouteFixtureAst, "route_wiring_namespace_false_positive"],
+    [defaultImportRouteFixtureAst, "route_wiring_default_import_false_positive"],
+    [dynamicImportRouteFixtureAst, "route_wiring_dynamic_import_false_positive"],
+    [alternatePathRouteFixtureAst, "route_wiring_alternate_path_false_positive"],
+    [templateImportRouteFixtureAst, "route_wiring_template_import_false_positive"],
+    [concatenatedImportRouteFixtureAst, "route_wiring_concatenated_import_false_positive"],
+    [conditionalReturnRouteFixtureAst, "route_wiring_conditional_return_false_positive"],
+    [nestedThrowRouteFixtureAst, "route_wiring_nested_throw_false_positive"],
+    [postRouteThrowFixtureAst, "route_wiring_post_route_throw_false_positive"],
+    ...erasureWrappedDynamicImportFixtures.map(({ ast, name }) => [
+      ast,
+      `route_wiring_${name}_dynamic_import_false_positive`
+    ])
+  ]) {
+    if (hasExactRouteWiring(fixture, "assignmentLmsSyncInputFromRequest")) {
+      astFailures.push(failure);
+    }
+  }
+  for (const [name, expectedDigest] of Object.entries(expectedDeclarationDigests)) {
+    if (declarationDigest(primitivesAst, name) !== expectedDigest) {
+      astFailures.push(`declaration_digest_mismatch:${name}`);
+    }
+  }
+  if (
+    declarationDigest(mutatedDeclarationFixtureAst, "assignmentLmsSyncInputFromRequest") ===
+    expectedDeclarationDigests.assignmentLmsSyncInputFromRequest
+  ) astFailures.push("declaration_digest_mutation_false_positive");
+
+  if (
+    astFailures.length ||
+    unsafeWorkerFragments.length ||
+    unsafeWriteModelFragments.length ||
+    missingPrimitivesFragments.length ||
+    missingTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-assignment-lms-sync-primitives-boundary", {
+      astFailures,
+      missingPrimitivesFragments,
+      missingTestFragments,
+      unsafeWorkerFragments,
+      unsafeWriteModelFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-assignment-lms-sync-primitives-boundary", {
+    astValidated: true,
+    declarationDigests: Object.keys(expectedDeclarationDigests).length,
+    registrarCallSites: registrarCallGraph.callSites.length,
+    registrarModuleReferences: registrarCallGraph.moduleReferences.length,
+    registrarValueReferences: registrarCallGraph.valueReferences.length,
+    module: path.relative(rootDir, apiWorkerAssignmentLmsSyncPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerAssignmentLmsSyncPrimitivesTestPath)
+  });
+}
+
 function checkApiWorkerAssignmentSubmissionPrimitivesBoundary(
   apiWorkerSource,
   submissionWriteModelSource,
@@ -16696,6 +17918,8 @@ async function main() {
     apiWorkerAssignmentRubricPrimitivesTestSource,
     apiWorkerAssignmentDeliveryPrimitivesSource,
     apiWorkerAssignmentDeliveryPrimitivesTestSource,
+    apiWorkerAssignmentLmsSyncPrimitivesSource,
+    apiWorkerAssignmentLmsSyncPrimitivesTestSource,
     apiWorkerAssignmentSubmissionPrimitivesSource,
     apiWorkerAssignmentSubmissionPrimitivesTestSource,
     apiWorkerAssignmentSubmissionReviewPrimitivesSource,
@@ -16988,6 +18212,8 @@ async function main() {
       fs.readFile(apiWorkerAssignmentRubricPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAssignmentDeliveryPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerAssignmentDeliveryPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerAssignmentLmsSyncPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerAssignmentLmsSyncPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAssignmentSubmissionPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerAssignmentSubmissionPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAssignmentSubmissionReviewPrimitivesPath, "utf8"),
@@ -17072,6 +18298,7 @@ async function main() {
     apiWorkerTemplateWriteModelSource,
     apiWorkerAssignmentRubricPrimitivesSource,
     apiWorkerAssignmentDeliveryPrimitivesSource,
+    apiWorkerAssignmentLmsSyncPrimitivesSource,
     apiWorkerAssignmentSubmissionPrimitivesSource,
     apiWorkerAssignmentSubmissionReviewPrimitivesSource,
     apiWorkerTemplateAssignmentPrimitivesSource,
@@ -17411,6 +18638,12 @@ async function main() {
       apiWorkerSubmissionWriteModelSource,
       apiWorkerAssignmentDeliveryPrimitivesSource,
       apiWorkerAssignmentDeliveryPrimitivesTestSource
+    ),
+    checkApiWorkerAssignmentLmsSyncPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerLmsSyncWriteModelSource,
+      apiWorkerAssignmentLmsSyncPrimitivesSource,
+      apiWorkerAssignmentLmsSyncPrimitivesTestSource
     ),
     checkApiWorkerAssignmentSubmissionPrimitivesBoundary(
       apiWorkerSource,
