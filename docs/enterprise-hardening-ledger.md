@@ -32,6 +32,13 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `6f9dbdd` recorded Slice S44ah continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `7372fa5` assignment-delivery primitive, exact effective route-wiring gate,
+  28,200 line ratchet, zero-warning local evidence, and no-remote-state
+  boundary survive context compaction and satisfy the continuity-ledger gate.
+
 - 2026-07-10: Commit `7372fa5` completed Slice S44ah by extracting
   `WorkerAssignmentDeliveryInput`, the bounded assignment-delivery JSON parser,
   the optional note validator, and the delivery/LMS error factories into
