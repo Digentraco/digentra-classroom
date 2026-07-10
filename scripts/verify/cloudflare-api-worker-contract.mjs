@@ -16,8 +16,8 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Revalidated at Slice S44az (2026-07-10): verifier count 26,791 lines.
-const apiWorkerMaxLines = 26300;
+// Revalidated at Slice S44bg (2026-07-11): verifier count 25,993 lines.
+const apiWorkerMaxLines = 26000;
 const enterpriseApiContractPath = path.join(
   rootDir,
   "src",
@@ -1490,6 +1490,18 @@ const apiWorkerAiModelConfigPrimitivesTestPath = path.join(
   "api-worker",
   "aiModelConfigPrimitives.test.ts"
 );
+const apiWorkerAiModelConfigWritePrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiModelConfigWritePrimitives.ts"
+);
+const apiWorkerAiModelConfigWritePrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiModelConfigWritePrimitives.test.ts"
+);
 const apiWorkerAiJobPrimitivesPath = path.join(
   rootDir,
   "cloudflare",
@@ -2215,6 +2227,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "aiProviderCredentialPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "aiBudgetPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "aiModelConfigPrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "aiModelConfigWritePrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "aiJobPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "aiOperationsEvidencePrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "aiProviderObservabilityPrimitives.test.ts"),
@@ -10682,6 +10695,705 @@ function checkApiWorkerAiModelConfigPrimitivesBoundary(
   return passed("cloudflare-api-worker-ai-model-config-primitives-boundary", {
     module: path.relative(rootDir, apiWorkerAiModelConfigPrimitivesPath),
     tests: path.relative(rootDir, apiWorkerAiModelConfigPrimitivesTestPath)
+  });
+}
+
+function checkApiWorkerAiModelConfigWritePrimitivesBoundary(
+  apiWorkerSource,
+  aiProviderConfigWriteModelSource,
+  aiModelConfigWritePrimitivesSource,
+  aiModelConfigWritePrimitivesTestSource,
+  apiWorkerTestSource,
+  behaviorReport
+) {
+  const parserModulePath = "./api-worker/aiModelConfigWritePrimitives";
+  const parserImportBindings = [
+    "aiModelConfigPolicyRollbackInputFromRequest",
+    "aiModelConfigWriteInputFromRequest",
+    "aiModelConfigWriteString"
+  ];
+  const forbiddenWorkerFragments = [
+    "type AiModelConfigWriteInput =",
+    "type AiModelConfigPolicyRollbackInput =",
+    "function aiModelConfigWriteString(",
+    "function aiModelConfigPolicyInputObject(",
+    "async function aiModelConfigWriteInputFromRequest(",
+    "function aiModelConfigOptionalWriteString(",
+    "function aiModelConfigWriteStatus(",
+    "async function aiModelConfigPolicyRollbackInputFromRequest("
+  ];
+  const forbiddenWriteModelFragments = [
+    "type AiModelConfigWriteInput =",
+    "type AiModelConfigPolicyRollbackInput ="
+  ];
+  const requiredWorkerFragments = [
+    parserModulePath,
+    "modelConfigFromRequest: aiModelConfigWriteInputFromRequest",
+    "rollbackFromRequest: aiModelConfigPolicyRollbackInputFromRequest",
+    "displayName: aiModelConfigWriteString(parsed, \"displayName\", 240)",
+    "secretRef: aiModelConfigWriteString(parsed, \"secretRef\", 240)"
+  ];
+  const requiredWriteModelFragments = [
+    "from \"./aiModelConfigWritePrimitives\";",
+    "rollback: AiModelConfigPolicyRollbackInput;",
+    "modelConfig: AiModelConfigWriteInput;"
+  ];
+  const requiredPrimitivesFragments = [
+    "./aiOutboxEventPrimitives",
+    "./aiModelConfigPrimitives",
+    "./requestPrimitives",
+    "./workerErrors",
+    "export type AiModelConfigWriteInput =",
+    "export type AiModelConfigPolicyRollbackInput =",
+    "export function aiModelConfigWriteString(",
+    "function aiModelConfigPolicyInputObject(",
+    "export async function aiModelConfigWriteInputFromRequest(",
+    "function aiModelConfigOptionalWriteString(",
+    "function aiModelConfigWriteStatus(",
+    "export async function aiModelConfigPolicyRollbackInputFromRequest(",
+    "Number(contentLength) > 16_384",
+    "contentType.includes(\"application/json\")",
+    "rawBody.length > 16_384",
+    "assertNoOutboxSecretFields(",
+    "aiModelConfigProviderKey(parsed.providerKey)",
+    "aiModelConfigModality(parsed.modality)",
+    "aiModelConfigStatus(parsed.status)",
+    "workerAiModelConfigStatuses.has(",
+    "aiModelConfigWriteString(parsed, \"rollbackReason\", 500)",
+    "aiModelConfigOptionalWriteString(parsed, \"rollbackTicket\", 160)",
+    "new WorkerAuthorizationError(400, \"invalid_request_body\")"
+  ];
+  const modelParserTestTitles = [
+    "normalizes a complete model config command",
+    "accepts every provider, modality, and status while omitting optional fields",
+    "accepts exact model field and body envelope boundaries",
+    "rejects invalid model values, fields, and policy roots",
+    "rejects secret-bearing model policy objects",
+    "rejects malformed roots, content types, and missing bodies",
+    "rejects oversized declared and actual body envelopes"
+  ];
+  const rollbackParserTestTitles = [
+    "normalizes a complete model policy rollback command",
+    "accepts rollback defaults and exact field boundaries",
+    "rejects invalid rollback values and secret-bearing policies"
+  ];
+  const requiredTestTitles = [
+    ...modelParserTestTitles.slice(0, 5),
+    ...rollbackParserTestTitles,
+    ...modelParserTestTitles.slice(5)
+  ];
+  const testSuiteTitle = "Worker AI model config write primitives";
+  const testFilePath = path.join(
+    "cloudflare",
+    "api-worker",
+    "aiModelConfigWritePrimitives.test.ts"
+  );
+  const expectedTestSemanticDigest =
+    "877f07b176dc144bfa20125d4120941cdfcf67e8e9b1297d7888b1f47a38dd0b";
+  const modelTestDeclarationEvidence = executableVitestTestDeclarationEvidence({
+    expectedSemanticDigest: expectedTestSemanticDigest,
+    parserModulePath: "./aiModelConfigWritePrimitives",
+    parserName: "aiModelConfigWriteInputFromRequest",
+    suiteTitle: testSuiteTitle,
+    testFilePath,
+    testSource: aiModelConfigWritePrimitivesTestSource,
+    testTitles: modelParserTestTitles
+  });
+  const rollbackTestDeclarationEvidence = executableVitestTestDeclarationEvidence({
+    expectedSemanticDigest: expectedTestSemanticDigest,
+    parserModulePath: "./aiModelConfigWritePrimitives",
+    parserName: "aiModelConfigPolicyRollbackInputFromRequest",
+    suiteTitle: testSuiteTitle,
+    testFilePath,
+    testSource: aiModelConfigWritePrimitivesTestSource,
+    testTitles: rollbackParserTestTitles
+  });
+  const testExecutionEvidence = executedVitestTestCaseEvidence(behaviorReport, {
+    suiteTitle: testSuiteTitle,
+    testFilePath,
+    testTitles: requiredTestTitles
+  });
+  const integrationTestTitle =
+    "rejects invalid Worker AI model config vocabularies before PostgreSQL";
+  const integrationTestExecutionEvidence = executedVitestTestCaseEvidence(
+    behaviorReport,
+    {
+      suiteTitle: "Cloudflare API Worker",
+      testFilePath: path.join("cloudflare", "api-worker.test.ts"),
+      testTitles: [integrationTestTitle]
+    }
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const unsafeWriteModelFragments = forbiddenWriteModelFragments.filter((fragment) =>
+    aiProviderConfigWriteModelSource.includes(fragment)
+  );
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingWriteModelFragments = requiredWriteModelFragments.filter(
+    (fragment) => !aiProviderConfigWriteModelSource.includes(fragment)
+  );
+  const missingPrimitivesFragments = requiredPrimitivesFragments.filter(
+    (fragment) => !aiModelConfigWritePrimitivesSource.includes(fragment)
+  );
+  const workerAst = ts.createSourceFile(
+    "cloudflare/api-worker.ts",
+    apiWorkerSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const primitivesAst = ts.createSourceFile(
+    "cloudflare/api-worker/aiModelConfigWritePrimitives.ts",
+    aiModelConfigWritePrimitivesSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const writeModelAst = ts.createSourceFile(
+    "cloudflare/api-worker/aiProviderConfigWriteModel.ts",
+    aiProviderConfigWriteModelSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const workerTestAst = ts.createSourceFile(
+    "cloudflare/api-worker.test.ts",
+    apiWorkerTestSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const moduleSemanticDigest = semanticTypescriptSourceDigest(
+    aiModelConfigWritePrimitivesSource,
+    "cloudflare/api-worker/aiModelConfigWritePrimitives.ts"
+  );
+  const localBindingWriteReferences = Object.fromEntries(
+    [
+      "aiModelConfigWriteString",
+      "aiModelConfigPolicyInputObject",
+      "aiModelConfigWriteInputFromRequest",
+      "aiModelConfigOptionalWriteString",
+      "aiModelConfigWriteStatus",
+      "aiModelConfigPolicyRollbackInputFromRequest"
+    ].map((binding) => [binding, bindingWriteReferences(primitivesAst, binding)])
+  );
+  const importedBindingWriteReferences = Object.fromEntries(
+    [
+      "assertNoOutboxSecretFields",
+      "aiModelConfigModality",
+      "aiModelConfigProviderKey",
+      "aiModelConfigStatus",
+      "workerAiModelConfigStatuses",
+      "isRecord",
+      "nonEmptyString",
+      "WorkerAuthorizationError"
+    ].map((binding) => [binding, bindingWriteReferences(primitivesAst, binding)])
+  );
+  const workerBindingWriteReferences = Object.fromEntries(
+    parserImportBindings.map((binding) => [binding, bindingWriteReferences(workerAst, binding)])
+  );
+  const writeInputTypeOwnershipEvidence = canonicalCloudflareTypeOwnershipEvidence({
+    canonicalModulePath: path.join(
+      "cloudflare",
+      "api-worker",
+      "aiModelConfigWritePrimitives.ts"
+    ),
+    consumerTypeUseSites: {
+      [path.join("cloudflare", "api-worker", "aiProviderConfigWriteModel.ts")]: [
+        "FunctionDeclaration:createAiProviderConfigWriteModel#implementation/TypeLiteral/MethodSignature:upsertAiModelConfigInPostgres#signature/Parameter:input/TypeLiteral/PropertySignature:modelConfig",
+        "FunctionDeclaration:createAiProviderConfigWriteModel#implementation/Block/FunctionDeclaration:upsertAiModelConfigInPostgres#implementation/Parameter:input/TypeLiteral/PropertySignature:modelConfig"
+      ]
+    },
+    typeName: "AiModelConfigWriteInput",
+    wrappedConsumerTypeUseSites: {}
+  });
+  const rollbackInputTypeOwnershipEvidence = canonicalCloudflareTypeOwnershipEvidence({
+    canonicalModulePath: path.join(
+      "cloudflare",
+      "api-worker",
+      "aiModelConfigWritePrimitives.ts"
+    ),
+    consumerTypeUseSites: {
+      [path.join("cloudflare", "api-worker", "aiProviderConfigWriteModel.ts")]: [
+        "FunctionDeclaration:createAiProviderConfigWriteModel#implementation/TypeLiteral/MethodSignature:rollbackAiModelConfigPolicyInPostgres#signature/Parameter:input/TypeLiteral/PropertySignature:rollback",
+        "FunctionDeclaration:createAiProviderConfigWriteModel#implementation/Block/FunctionDeclaration:rollbackAiModelConfigPolicyInPostgres#implementation/Parameter:input/TypeLiteral/PropertySignature:rollback"
+      ]
+    },
+    typeName: "AiModelConfigPolicyRollbackInput",
+    wrappedConsumerTypeUseSites: {}
+  });
+
+  function callSiteIdentity(call) {
+    let owner;
+    let current = call.parent;
+    while (current && !ts.isSourceFile(current)) {
+      if (!owner && ts.isVariableDeclaration(current) && ts.isIdentifier(current.name)) {
+        owner = `VariableDeclaration:${current.name.text}`;
+      }
+      if (
+        !owner &&
+        ts.isPropertyAssignment(current) &&
+        (ts.isIdentifier(current.name) || ts.isStringLiteral(current.name))
+      ) owner = `PropertyAssignment:${current.name.text}`;
+      if (ts.isFunctionDeclaration(current) && current.name) {
+        return `${current.name.text}:${owner ?? "CallExpression"}`;
+      }
+      current = current.parent;
+    }
+    return `top_level:${owner ?? "CallExpression"}`;
+  }
+
+  function identifierCallSites(ast, binding) {
+    const callSites = [];
+    function visit(node) {
+      if (
+        ts.isCallExpression(node) &&
+        ts.isIdentifier(node.expression) &&
+        node.expression.text === binding
+      ) callSites.push(callSiteIdentity(node));
+      ts.forEachChild(node, visit);
+    }
+    visit(ast);
+    return callSites.sort();
+  }
+
+  function propertyCallSites(ast, binding, property) {
+    const callSites = [];
+    function visit(node) {
+      if (
+        ts.isCallExpression(node) &&
+        ts.isPropertyAccessExpression(node.expression) &&
+        ts.isIdentifier(node.expression.expression) &&
+        node.expression.expression.text === binding &&
+        node.expression.name.text === property
+      ) callSites.push(callSiteIdentity(node));
+      ts.forEachChild(node, visit);
+    }
+    visit(ast);
+    return callSites.sort();
+  }
+
+  const helperCallSites = {
+    assertNoOutboxSecretFields: identifierCallSites(
+      primitivesAst,
+      "assertNoOutboxSecretFields"
+    ),
+    aiModelConfigModality: identifierCallSites(primitivesAst, "aiModelConfigModality"),
+    aiModelConfigOptionalWriteString: identifierCallSites(
+      primitivesAst,
+      "aiModelConfigOptionalWriteString"
+    ),
+    aiModelConfigPolicyInputObject: identifierCallSites(
+      primitivesAst,
+      "aiModelConfigPolicyInputObject"
+    ),
+    aiModelConfigProviderKey: identifierCallSites(
+      primitivesAst,
+      "aiModelConfigProviderKey"
+    ),
+    aiModelConfigStatus: identifierCallSites(primitivesAst, "aiModelConfigStatus"),
+    aiModelConfigWriteStatus: identifierCallSites(
+      primitivesAst,
+      "aiModelConfigWriteStatus"
+    ),
+    aiModelConfigWriteString: identifierCallSites(
+      primitivesAst,
+      "aiModelConfigWriteString"
+    ),
+    isRecord: identifierCallSites(primitivesAst, "isRecord"),
+    nonEmptyString: identifierCallSites(primitivesAst, "nonEmptyString"),
+    workerAiModelConfigStatusesHas: propertyCallSites(
+      primitivesAst,
+      "workerAiModelConfigStatuses",
+      "has"
+    ),
+    workerAiModelConfigWriteString: identifierCallSites(
+      workerAst,
+      "aiModelConfigWriteString"
+    )
+  };
+  const expectedHelperCallSites = {
+    assertNoOutboxSecretFields: ["aiModelConfigPolicyInputObject:CallExpression"],
+    aiModelConfigModality: ["aiModelConfigWriteInputFromRequest:CallExpression"],
+    aiModelConfigOptionalWriteString: [
+      "aiModelConfigPolicyRollbackInputFromRequest:VariableDeclaration:rollbackTicket"
+    ],
+    aiModelConfigPolicyInputObject: [
+      "aiModelConfigPolicyRollbackInputFromRequest:PropertyAssignment:capabilities",
+      "aiModelConfigPolicyRollbackInputFromRequest:PropertyAssignment:costPolicy",
+      "aiModelConfigPolicyRollbackInputFromRequest:PropertyAssignment:safetyPolicy",
+      "aiModelConfigWriteInputFromRequest:PropertyAssignment:capabilities",
+      "aiModelConfigWriteInputFromRequest:PropertyAssignment:costPolicy",
+      "aiModelConfigWriteInputFromRequest:PropertyAssignment:safetyPolicy"
+    ],
+    aiModelConfigProviderKey: ["aiModelConfigWriteInputFromRequest:CallExpression"],
+    aiModelConfigStatus: ["aiModelConfigWriteInputFromRequest:CallExpression"],
+    aiModelConfigWriteStatus: [
+      "aiModelConfigPolicyRollbackInputFromRequest:VariableDeclaration:status"
+    ],
+    aiModelConfigWriteString: [
+      "aiModelConfigPolicyRollbackInputFromRequest:VariableDeclaration:rollbackReason",
+      "aiModelConfigWriteInputFromRequest:PropertyAssignment:displayName",
+      "aiModelConfigWriteInputFromRequest:PropertyAssignment:modelId"
+    ],
+    isRecord: [
+      "aiModelConfigPolicyInputObject:CallExpression",
+      "aiModelConfigPolicyRollbackInputFromRequest:CallExpression",
+      "aiModelConfigWriteInputFromRequest:CallExpression"
+    ],
+    nonEmptyString: ["aiModelConfigWriteStatus:VariableDeclaration:candidate"],
+    workerAiModelConfigStatusesHas: ["aiModelConfigWriteStatus:CallExpression"],
+    workerAiModelConfigWriteString: [
+      "aiProviderCredentialWriteInputFromRequest:PropertyAssignment:displayName",
+      "aiProviderCredentialWriteInputFromRequest:PropertyAssignment:secretRef"
+    ]
+  };
+  const expectedTypeBindings = [
+    "AiModelConfigPolicyRollbackInput",
+    "AiModelConfigWriteInput"
+  ];
+  const typeImports = writeModelAst.statements.filter(
+    (statement) =>
+      ts.isImportDeclaration(statement) &&
+      ts.isStringLiteral(statement.moduleSpecifier) &&
+      statement.moduleSpecifier.text === "./aiModelConfigWritePrimitives"
+  );
+  const typeExports = writeModelAst.statements.filter(
+    (statement) =>
+      ts.isExportDeclaration(statement) &&
+      statement.moduleSpecifier &&
+      ts.isStringLiteral(statement.moduleSpecifier) &&
+      statement.moduleSpecifier.text === "./aiModelConfigWritePrimitives"
+  );
+  const importedTypeBindings =
+    typeImports.length === 1 &&
+    typeImports[0].importClause?.isTypeOnly &&
+    typeImports[0].importClause.namedBindings &&
+    ts.isNamedImports(typeImports[0].importClause.namedBindings)
+      ? typeImports[0].importClause.namedBindings.elements
+          .filter((element) => !element.propertyName)
+          .map((element) => element.name.text)
+          .sort()
+      : [];
+  const exportedTypeBindings =
+    typeExports.length === 1 &&
+    typeExports[0].isTypeOnly &&
+    typeExports[0].exportClause &&
+    ts.isNamedExports(typeExports[0].exportClause)
+      ? typeExports[0].exportClause.elements
+          .filter((element) => !element.propertyName)
+          .map((element) => element.name.text)
+          .sort()
+      : [];
+  const typeModuleEvidence = {
+    exportedTypeBindings,
+    importDeclarationCount: typeImports.length,
+    importedTypeBindings,
+    reExportDeclarationCount: typeExports.length,
+    valid:
+      JSON.stringify(importedTypeBindings) === JSON.stringify(expectedTypeBindings) &&
+      JSON.stringify(exportedTypeBindings) === JSON.stringify(expectedTypeBindings)
+  };
+  const printer = ts.createPrinter({
+    newLine: ts.NewLineKind.LineFeed,
+    removeComments: true
+  });
+  const expectedDeclarationDigests = {
+    AiModelConfigWriteInput:
+      "13b14872c79d4218f57bac674490060c593cfb585dc0c0858584aa87b6dee87d",
+    AiModelConfigPolicyRollbackInput:
+      "8dcd55da2967e8fe8da57779fe2bad23ece46a2daab1d6160be3a7b721524d19",
+    aiModelConfigWriteString:
+      "32920dea80362a9b515c2e4fc500fbe2f20fcb99cce721bd4cc25ece3e99848e",
+    aiModelConfigPolicyInputObject:
+      "6b8253d656289e1ae4f5b40ea6cbe7998521bdea4590b76a06ba44e44bdee464",
+    aiModelConfigWriteInputFromRequest:
+      "39c30ebd439af6ae651b9fbb44ea35e49993bd214a3636618888d9827c7678f7",
+    aiModelConfigOptionalWriteString:
+      "71742f38ba5c030921d1509b7ff352fd487c2c8959dcef98bf07cc39bef0e29d",
+    aiModelConfigWriteStatus:
+      "c3bee816aceb029b78cc08b642c129b745dbcef6e86db5198c228386940cbb86",
+    aiModelConfigPolicyRollbackInputFromRequest:
+      "141a23a158534eb4560267fed207d5d32931474ce2ab2f049d3bdc09b607e893"
+  };
+  const astFailures = [];
+
+  function declarationDigest(name) {
+    const declaration = primitivesAst.statements.find(
+      (statement) =>
+        ((ts.isFunctionDeclaration(statement) || ts.isTypeAliasDeclaration(statement)) &&
+          statement.name?.text === name) ||
+        (ts.isVariableStatement(statement) &&
+          statement.declarationList.declarations.some(
+            (item) => ts.isIdentifier(item.name) && item.name.text === name
+          ))
+    );
+    return declaration
+      ? createHash("sha256")
+          .update(
+            printer
+              .printNode(ts.EmitHint.Unspecified, declaration, primitivesAst)
+              .replace(/^export /, "")
+          )
+          .digest("hex")
+      : undefined;
+  }
+
+  for (const [name, expectedDigest] of Object.entries(expectedDeclarationDigests)) {
+    if (declarationDigest(name) !== expectedDigest) {
+      astFailures.push(`declaration_digest_mismatch:${name}`);
+    }
+  }
+  if (workerAst.parseDiagnostics.length) astFailures.push("worker_parse_diagnostics");
+  if (primitivesAst.parseDiagnostics.length) astFailures.push("primitives_parse_diagnostics");
+  if (writeModelAst.parseDiagnostics.length) astFailures.push("write_model_parse_diagnostics");
+  if (workerTestAst.parseDiagnostics.length) astFailures.push("worker_test_parse_diagnostics");
+  if (
+    moduleSemanticDigest !==
+    "61edb162d047499e50516cb7032de1cc18811bfc7b8aa4e72b63ac9b8bc3067c"
+  ) astFailures.push("primitive_module_semantic_digest_mismatch");
+  for (const [binding, references] of Object.entries(localBindingWriteReferences)) {
+    if (references.length) astFailures.push(`local_binding_write_detected:${binding}`);
+  }
+  for (const [binding, references] of Object.entries(importedBindingWriteReferences)) {
+    if (references.length) astFailures.push(`imported_binding_write_detected:${binding}`);
+  }
+  for (const [binding, references] of Object.entries(workerBindingWriteReferences)) {
+    if (references.length) astFailures.push(`worker_binding_write_detected:${binding}`);
+  }
+  if (!bindingWriteReferencesSelfTest()) {
+    astFailures.push("binding_write_reference_self_test_failed");
+  }
+  if (
+    !writeInputTypeOwnershipEvidence.valid ||
+    writeInputTypeOwnershipEvidence.canonicalReferenceCount !== 6
+  ) astFailures.push("canonical_write_input_type_ownership_invalid");
+  if (
+    !rollbackInputTypeOwnershipEvidence.valid ||
+    rollbackInputTypeOwnershipEvidence.canonicalReferenceCount !== 6
+  ) astFailures.push("canonical_rollback_input_type_ownership_invalid");
+  if (!typeModuleEvidence.valid) astFailures.push("write_model_type_module_boundary_invalid");
+  if (JSON.stringify(helperCallSites) !== JSON.stringify(expectedHelperCallSites)) {
+    astFailures.push("helper_call_sites_invalid");
+  }
+  if (!vitestTestCaseEvidenceSelfTest()) {
+    astFailures.push("vitest_test_case_evidence_self_test_failed");
+  }
+
+  const integrationTestCalls = [];
+  function collectIntegrationTestCalls(node) {
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === "it" &&
+      node.arguments[0] &&
+      ts.isStringLiteral(node.arguments[0]) &&
+      node.arguments[0].text === integrationTestTitle
+    ) integrationTestCalls.push(node);
+    ts.forEachChild(node, collectIntegrationTestCalls);
+  }
+  collectIntegrationTestCalls(workerTestAst);
+  const integrationTestSemanticDigest =
+    integrationTestCalls.length === 1
+      ? createHash("sha256")
+          .update(
+            printer.printNode(
+              ts.EmitHint.Unspecified,
+              integrationTestCalls[0],
+              workerTestAst
+            )
+          )
+          .digest("hex")
+      : undefined;
+  if (
+    integrationTestSemanticDigest !==
+    "381c06a2876e2a90219d7779c1ec242ad294b3394d207f273e465cc0b86b33cb"
+  ) astFailures.push("integration_test_semantic_digest_mismatch");
+
+  const routeWiringInputs = [
+    {
+      optionName: "modelConfigFromRequest",
+      parserName: "aiModelConfigWriteInputFromRequest",
+      siblingParserName: "aiModelConfigPolicyRollbackInputFromRequest"
+    },
+    {
+      optionName: "rollbackFromRequest",
+      parserName: "aiModelConfigPolicyRollbackInputFromRequest",
+      siblingParserName: "aiModelConfigWriteInputFromRequest"
+    }
+  ].map((input) => ({
+    ...input,
+    parserImportBindings,
+    parserModulePath,
+    registrarModulePath: "./api-worker/aiConfigWriteRoutes",
+    registrarName: "registerWorkerAiConfigWriteRoutes"
+  }));
+  for (const routeWiringInput of routeWiringInputs) {
+    if (!hasExactWorkerRouteParserWiring(apiWorkerSource, routeWiringInput)) {
+      astFailures.push(`route_wiring_missing:${routeWiringInput.optionName}`);
+    }
+  }
+
+  function invalidRouteFixtures(input) {
+    const fixtureImports = `import { registerWorkerAiConfigWriteRoutes } from "./api-worker/aiConfigWriteRoutes";
+import { aiModelConfigPolicyRollbackInputFromRequest, aiModelConfigWriteInputFromRequest, aiModelConfigWriteString } from "./api-worker/aiModelConfigWritePrimitives";`;
+    const property = `${input.optionName}: ${input.parserName}`;
+    return [
+      [
+        "wrong_parser",
+        `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerAiConfigWriteRoutes(app, { ${input.optionName}: wrongParser }); return app; }`
+      ],
+      [
+        "swapped_parser",
+        `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerAiConfigWriteRoutes(app, { ${input.optionName}: ${input.siblingParserName} }); return app; }`
+      ],
+      [
+        "duplicate_registration",
+        `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerAiConfigWriteRoutes(app, { ${property} }); registerWorkerAiConfigWriteRoutes(app, { ${property} }); return app; }`
+      ],
+      [
+        "spread_override",
+        `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerAiConfigWriteRoutes(app, { ${property}, ...{ ${input.optionName}: wrongParser } }); return app; }`
+      ],
+      [
+        "computed_override",
+        `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerAiConfigWriteRoutes(app, { ${property}, ["${input.optionName.slice(0, -7)}" + "Request"]: wrongParser }); return app; }`
+      ],
+      [
+        "duplicate_property",
+        `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerAiConfigWriteRoutes(app, { ${property}, "${input.optionName}": wrongParser }); return app; }`
+      ],
+      [
+        "shorthand_property",
+        `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; const ${input.optionName} = ${input.parserName}; registerWorkerAiConfigWriteRoutes(app, { ${input.optionName} }); return app; }`
+      ],
+      [
+        "method_property",
+        `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerAiConfigWriteRoutes(app, { ${input.optionName}(request) { return ${input.parserName}(request); } }); return app; }`
+      ],
+      [
+        "dead_block",
+        `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; if (false) { registerWorkerAiConfigWriteRoutes(app, { ${property} }); } return app; }`
+      ],
+      [
+        "unreachable_after_return",
+        `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; return app; registerWorkerAiConfigWriteRoutes(app, { ${property} }); }`
+      ],
+      [
+        "extra_parser_use",
+        `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; ${input.parserName}(new Request("https://example.test")); registerWorkerAiConfigWriteRoutes(app, { ${property} }); return app; }`
+      ],
+      [
+        "namespace_import",
+        `import * as routes from "./api-worker/aiConfigWriteRoutes";\nimport * as parsers from "./api-worker/aiModelConfigWritePrimitives";\nfunction createApiWorkerApp() { const app = {}; routes.registerWorkerAiConfigWriteRoutes(app, { ${input.optionName}: parsers.${input.parserName} }); return app; }`
+      ],
+      [
+        "dynamic_import",
+        `async function createApiWorkerApp() { const app = {}; const routes = await import("./api-worker/aiConfigWriteRoutes"); const parsers = await import("./api-worker/aiModelConfigWritePrimitives"); routes.registerWorkerAiConfigWriteRoutes(app, { ${input.optionName}: parsers.${input.parserName} }); return app; }`
+      ],
+      [
+        "aliased_imports",
+        `import { registerWorkerAiConfigWriteRoutes as register } from "./api-worker/aiConfigWriteRoutes";\nimport { ${input.parserName} as parser } from "./api-worker/aiModelConfigWritePrimitives";\nfunction createApiWorkerApp() { const app = {}; register(app, { ${input.optionName}: parser }); return app; }`
+      ],
+      [
+        "alternate_import_path",
+        `import { registerWorkerAiConfigWriteRoutes } from "./api-worker/../api-worker/aiConfigWriteRoutes";\nimport { ${input.parserName} } from "./api-worker/../api-worker/aiModelConfigWritePrimitives";\nfunction createApiWorkerApp() { const app = {}; registerWorkerAiConfigWriteRoutes(app, { ${property} }); return app; }`
+      ],
+      [
+        "throw_before_route",
+        `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; throw new Error("blocked"); registerWorkerAiConfigWriteRoutes(app, { ${property} }); return app; }`
+      ],
+      [
+        "throw_after_route",
+        `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerAiConfigWriteRoutes(app, { ${property} }); throw new Error("blocked"); return app; }`
+      ]
+    ];
+  }
+
+  let routeWiringNegativeFixtureCount = 0;
+  for (const routeWiringInput of routeWiringInputs) {
+    const fixtures = invalidRouteFixtures(routeWiringInput);
+    routeWiringNegativeFixtureCount += fixtures.length;
+    for (const [name, source] of fixtures) {
+      if (hasExactWorkerRouteParserWiring(source, routeWiringInput)) {
+        astFailures.push(
+          `route_wiring_${routeWiringInput.optionName}_${name}_false_positive`
+        );
+      }
+    }
+  }
+
+  const registrarCallGraph = routeRegistrarCallGraphEvidence({
+    registrarExportName: "registerWorkerAiConfigWriteRoutes",
+    registrarModuleFileName: "aiConfigWriteRoutes.ts"
+  });
+  if (!registrarCallGraph.valid) {
+    astFailures.push(
+      `registrar_call_graph_invalid:${registrarCallGraph.callSites.length}:${registrarCallGraph.valueReferences.length}:${registrarCallGraph.moduleReferences.length}:${registrarCallGraph.unexpectedModuleReferences.length}:${registrarCallGraph.dynamicModuleAccesses.length}:${registrarCallGraph.forbiddenRequireReferences.length}`
+    );
+  }
+
+  if (
+    astFailures.length ||
+    missingPrimitivesFragments.length ||
+    missingWorkerFragments.length ||
+    missingWriteModelFragments.length ||
+    !modelTestDeclarationEvidence.valid ||
+    !rollbackTestDeclarationEvidence.valid ||
+    !testExecutionEvidence.valid ||
+    !integrationTestExecutionEvidence.valid ||
+    unsafeWorkerFragments.length ||
+    unsafeWriteModelFragments.length
+  ) {
+    return failed("cloudflare-api-worker-ai-model-config-write-primitives-boundary", {
+      astFailures,
+      helperCallSites,
+      importedBindingWriteReferences,
+      integrationTestExecutionEvidence,
+      integrationTestSemanticDigest,
+      localBindingWriteReferences,
+      missingPrimitivesFragments,
+      missingWorkerFragments,
+      missingWriteModelFragments,
+      modelTestDeclarationEvidence,
+      moduleSemanticDigest,
+      registrarCallGraph,
+      rollbackInputTypeOwnershipEvidence,
+      rollbackTestDeclarationEvidence,
+      testExecutionEvidence,
+      typeModuleEvidence,
+      unsafeWorkerFragments,
+      unsafeWriteModelFragments,
+      workerBindingWriteReferences,
+      writeInputTypeOwnershipEvidence
+    });
+  }
+
+  return passed("cloudflare-api-worker-ai-model-config-write-primitives-boundary", {
+    astValidated: true,
+    bindingWriteSelfTestValidated: bindingWriteReferencesSelfTest(),
+    declarationDigests: Object.keys(expectedDeclarationDigests).length,
+    dynamicModuleClassifierValidated: registrarCallGraph.dynamicModuleClassifierValidated,
+    esmOnlyRequirePolicyValidated: registrarCallGraph.esmOnlyRequirePolicyValidated,
+    helperCallSitesValidated: Object.values(helperCallSites).flat().length,
+    integrationTestsValidated: integrationTestExecutionEvidence.executedTestCount,
+    moduleSemanticDigest,
+    registrarCallSites: registrarCallGraph.callSites.length,
+    registrarModuleReferences: registrarCallGraph.moduleReferences.length,
+    registrarValueReferences: registrarCallGraph.valueReferences.length,
+    rollbackInputTypeReferencesValidated:
+      rollbackInputTypeOwnershipEvidence.canonicalReferenceCount,
+    routeWiringNegativeFixtures: routeWiringNegativeFixtureCount,
+    routeWiringsValidated: routeWiringInputs.length,
+    testCasesValidated: testExecutionEvidence.executedTestCount,
+    testEvidenceSelfTestValidated: vitestTestCaseEvidenceSelfTest(),
+    writeInputTypeReferencesValidated:
+      writeInputTypeOwnershipEvidence.canonicalReferenceCount,
+    module: path.relative(rootDir, apiWorkerAiModelConfigWritePrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerAiModelConfigWritePrimitivesTestPath)
   });
 }
 
@@ -29437,6 +30149,8 @@ async function main() {
     apiWorkerAiBudgetPrimitivesTestSource,
     apiWorkerAiModelConfigPrimitivesSource,
     apiWorkerAiModelConfigPrimitivesTestSource,
+    apiWorkerAiModelConfigWritePrimitivesSource,
+    apiWorkerAiModelConfigWritePrimitivesTestSource,
     apiWorkerAiJobPrimitivesSource,
     apiWorkerAiJobPrimitivesTestSource,
     apiWorkerAiOperationsEvidencePrimitivesSource,
@@ -29777,6 +30491,8 @@ async function main() {
       fs.readFile(apiWorkerAiBudgetPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAiModelConfigPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerAiModelConfigPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerAiModelConfigWritePrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerAiModelConfigWritePrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAiJobPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerAiJobPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAiOperationsEvidencePrimitivesPath, "utf8"),
@@ -30230,9 +30946,21 @@ async function main() {
       apiWorkerGenerateResourceWriteModelSource
     ),
     checkApiWorkerAiModelConfigPrimitivesBoundary(
-      [apiWorkerSource, apiWorkerAiJobsMediaReadModelSource].join("\n"),
+      [
+        apiWorkerSource,
+        apiWorkerAiJobsMediaReadModelSource,
+        apiWorkerAiModelConfigWritePrimitivesSource
+      ].join("\n"),
       apiWorkerAiModelConfigPrimitivesSource,
       apiWorkerAiModelConfigPrimitivesTestSource
+    ),
+    checkApiWorkerAiModelConfigWritePrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerAiProviderConfigWriteModelSource,
+      apiWorkerAiModelConfigWritePrimitivesSource,
+      apiWorkerAiModelConfigWritePrimitivesTestSource,
+      apiWorkerTestSource,
+      behaviorReport
     ),
     checkApiWorkerAiJobPrimitivesBoundary(
       [apiWorkerSource, apiWorkerAiJobsMediaReadModelSource].join("\n"),

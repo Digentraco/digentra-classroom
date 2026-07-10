@@ -15,35 +15,20 @@ import {
   type WorkerAiProviderCredentialStatus as EnterpriseAiProviderCredentialStatus,
   type WorkerAiProviderCredentialType as EnterpriseAiProviderCredentialType
 } from "./aiProviderCredentialPrimitives";
+import type {
+  AiModelConfigPolicyRollbackInput,
+  AiModelConfigWriteInput
+} from "./aiModelConfigWritePrimitives";
+
+export type {
+  AiModelConfigPolicyRollbackInput,
+  AiModelConfigWriteInput
+} from "./aiModelConfigWritePrimitives";
 
 /**
- * `AiModelConfigWriteInput`, `AiModelConfigPolicyRollbackInput`, and
- * `AiProviderCredentialWriteInput` are shared with the route-level request
- * parsers that stay in the entrypoint; this module defines its own
- * structurally-compatible local copies instead of importing the monolith's,
- * per the plan's "shared types stay, new module gets a compatible local
- * copy" rule (established in Slice S2).
+ * `AiProviderCredentialWriteInput` remains shared with the route-level request
+ * parser in the entrypoint until its dedicated primitive boundary is extracted.
  */
-export type AiModelConfigWriteInput = {
-  capabilities?: Record<string, unknown>;
-  costPolicy?: Record<string, unknown>;
-  displayName: string;
-  modality: EnterpriseAiJobModality;
-  modelId: string;
-  providerKey: EnterpriseAiProviderKey;
-  safetyPolicy?: Record<string, unknown>;
-  status?: EnterpriseAiModelConfigStatus;
-};
-
-export type AiModelConfigPolicyRollbackInput = {
-  capabilities?: Record<string, unknown>;
-  costPolicy?: Record<string, unknown>;
-  rollbackReason: string;
-  rollbackTicket?: string;
-  safetyPolicy?: Record<string, unknown>;
-  status?: EnterpriseAiModelConfigStatus;
-};
-
 export type EnterpriseAiModelPolicyRollbackResult = {
   modelConfig: EnterpriseAiModelConfig;
   rollback: {
