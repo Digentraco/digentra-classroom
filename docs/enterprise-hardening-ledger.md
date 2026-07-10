@@ -32,6 +32,16 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `7cde4bdd` recorded Slice S44as continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger. The record
+  binds runtime commit `6a79a3fd` to the missing-module RED, exact normalized-
+  AST and vocabulary parity, canonical user-role input ownership, direct
+  parser tests, fail-closed route-wiring and test-execution evidence, complete
+  local verification, the tightened 27,400-line ratchet, and the explicit
+  no-remote-state/no-production-deployment boundary. Live production evidence
+  remains pending.
+
 - 2026-07-10: Commit `6a79a3fd` completed Slice S44as by extracting the
   bounded user-role update parser, canonical `WorkerUserRolesInput`, and exact
   six-role local vocabulary into
