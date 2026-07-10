@@ -2,6 +2,9 @@ import type { QueryResultRow } from "pg";
 import type { PostgresClientLike } from "./postgresTransaction";
 import { withWorkerPostgresTransaction } from "./postgresTransaction";
 import type { WorkerAdminNotificationStatus } from "./adminNotificationPrimitives";
+import type { WorkerCreateRiskRemediationPlanInput } from "./riskRemediationPlanPrimitives";
+
+export type { WorkerCreateRiskRemediationPlanInput } from "./riskRemediationPlanPrimitives";
 
 /**
  * Slice S30 extracts the risk remediation write boundary. The risk register
@@ -130,13 +133,6 @@ export type WorkerRiskRegister = {
   total: number;
   warning: number;
   watch: number;
-};
-
-export type WorkerCreateRiskRemediationPlanInput = {
-  includeWatchItems?: boolean;
-  notifyOwners?: boolean;
-  note?: string;
-  riskIds?: string[];
 };
 
 export type WorkerRiskRemediationPlan = {
