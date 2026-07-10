@@ -32,6 +32,34 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `740c4f0` completed Slice S44w by extracting
+  `WorkerTenantLaunchSignOffInput` and its request parser into
+  `cloudflare/api-worker/tenantLaunchSignOffPrimitives.ts`, importing the
+  canonical `launchInputSafeText` helper. The shell retains a type-only use for
+  sign-off audit metadata and `launchReadinessWriteModel.ts` type-imports the
+  same request shape.
+
+  `tenantLaunchSignOffPrimitives.test.ts` captured RED on the missing module and
+  added 7 direct tests for warning/critical-risk acknowledgements, note
+  normalization and safety bounds, structural rejection, JSON content type,
+  and exact/oversized 2,048-character bodies. The shared helper's remaining
+  shell consumer count fell from 12 to 11 and is ratcheted by the existing
+  gate; the new boundary gate separately proves the moved parser's helper
+  import. AST comparison proved exact parser-body and type-shape parity.
+
+  Local verification passed: focused primitive/route/write-model tests 20/20,
+  `npm run typecheck`, `npm run verify:cloudflare-api-worker` 98/98 with 203
+  behavior files / 3,141 tests, full `npm test` 634 files / 5,807 tests, lint
+  with 0 errors (23 pre-existing warnings), `npm audit --audit-level=moderate`
+  with 0 vulnerabilities, 674 shell functions / 301 top-level aliases / 0 dead
+  aliases / 0 classes, and staged diff checks. The entrypoint reached 29,122
+  lines under the unchanged 29,200 ratchet. No SQL, tenant/RLS, sign-off gate
+  policy, transaction, authorization or quota order, route registration,
+  customer-success or audit behavior, response behavior, Cloudflare state,
+  credentials, production deployment, or managed PostgreSQL smoke changed.
+  Independent exhaustive security review and live production evidence remain
+  pending.
+
 - 2026-07-10: Commit `db88d7b` recorded Slice S44v continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the
