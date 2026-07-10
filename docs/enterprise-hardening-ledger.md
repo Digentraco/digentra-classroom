@@ -32,6 +32,13 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `0840d09` recorded Slice S44y continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `02c9efe` approval status primitive, canonical read-only vocabulary, 29,100
+  line posture, local verification evidence, and no-remote-state boundary
+  survive context compaction and satisfy the continuity-ledger gate.
+
 - 2026-07-10: Commit `02c9efe` completed Slice S44y by extracting
   `ApprovalStatus`, `ApprovalStatusInput`, the read-only four-status
   vocabulary, and `approvalStatusInputFromRequest` into
