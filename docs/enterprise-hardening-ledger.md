@@ -32,6 +32,13 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `0d17575` recorded Slice S44w continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `740c4f0` tenant launch sign-off primitive, 11-consumer shared-helper ratchet,
+  29,200 line posture, local verification evidence, and no-remote-state
+  boundary survive context compaction and satisfy the continuity-ledger gate.
+
 - 2026-07-10: Commit `740c4f0` completed Slice S44w by extracting
   `WorkerTenantLaunchSignOffInput` and its request parser into
   `cloudflare/api-worker/tenantLaunchSignOffPrimitives.ts`, importing the
