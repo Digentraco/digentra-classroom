@@ -32,6 +32,16 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `92e5d373` recorded Slice S44aq continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger. The record
+  binds fail-closed validation commit `04b9a8b9` and runtime extraction commit
+  `34a6324e` to the proven RED/GREEN regression, exact normalized-AST parity,
+  canonical type/helper ownership, direct parser tests, complete local
+  verification, the unchanged 27,600-line ratchet, and the explicit
+  no-remote-state/no-production-deployment boundary. Live production evidence
+  remains pending.
+
 - 2026-07-10: Commit `34a6324e` completed Slice S44aq by extracting the
   corrected bounded access-review hardening parser and canonical
   `WorkerAccessReviewHardeningInput` into
