@@ -32,6 +32,39 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `1e118d9d` completed Slice S44am by extracting
+  `WorkerDeprovisionUserInput` and the bounded user-deprovision request parser
+  into `cloudflare/api-worker/userDeprovisionPrimitives.ts` (59 lines).
+  `userAccessControlWriteModel.ts` now consumes and re-exports the canonical
+  type through a type-only boundary, while the shell injects only the parser
+  into the existing deprovision route. Normalized TypeScript AST SHA-256 values
+  for the type (`d02d7531...bb4f`) and parser (`fee9847b...4d4`) match the
+  pre-split declarations exactly.
+
+  `userDeprovisionPrimitives.test.ts` first captured a missing-module RED state
+  and then added eight direct test cases covering teacher/student commands,
+  reason trimming, exact 3/500-character reason limits, missing/non-string/
+  blank/short/oversized reasons, unsupported user types, exact-key and identity
+  injection rejection, malformed/non-JSON input, missing Content-Type, and
+  exact/oversized declared and actual 4,096-character envelopes. The S44am
+  gate pins both declaration digests, the complete primitive and test semantic
+  digests, exact complete-ancestry TypeChecker ownership, parser binding-write
+  safety, one reachable canonical registrar call, and the executed eight-test
+  identity from the v1-compatible dot+JSON behavior report.
+
+  Local verification passed: focused primitive/route/write-model tests 56/56,
+  `npm run typecheck`, `npm run verify:cloudflare-api-worker` 113/113 with 218
+  Worker test files / 3,268 test cases, full `npm test` with 649 test files /
+  5,934 test cases, `npm run lint`, route-auth 138/138, object-auth 55/55,
+  route side-effect policy 13/13, SAST with 0 findings, audit with 0
+  vulnerabilities, exact AST parity, and `git diff --check`. The shell reached
+  27,782 lines with 218 lines of headroom under the unchanged 28,000 ratchet.
+  Session proof, tenant UUID resolution, `set_config('app.tenant_id')`,
+  `security.manage`, object authorization, transaction, deprovision mutation,
+  evidence, audit, response behavior, credentials, Cloudflare state,
+  production deployment, and managed PostgreSQL smoke did not change. Live
+  production evidence remains pending.
+
 - 2026-07-10: Commit `8a49f9fb` recorded Slice S44al continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the
