@@ -32,6 +32,54 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `4d3a53ea` completed Slice S44az by extracting the
+  bounded district launch unit-action parser, private four-action vocabulary,
+  and canonical `WorkerDistrictLaunchUnitAction` /
+  `WorkerDistrictLaunchUnitActionInput` into
+  `cloudflare/api-worker/districtLaunchUnitActionPrimitives.ts` (86 lines).
+  The shell imports only the parser. `districtLaunchUnitActionWriteModel.ts`
+  type-imports the canonical Worker types and alias re-exports its existing
+  `DistrictLaunchUnitAction` / `DistrictLaunchUnitActionInput` public names,
+  preserving consumers without shadow declarations. District launch SQL,
+  session authority, `implementation.manage`, tenant UUID/RLS,
+  organization-unit object authorization, transaction, mutation, work-order/
+  notification creation, operational-record, evidence, and audit ownership
+  remain in the write model.
+
+  `districtLaunchUnitActionPrimitives.test.ts` captured a missing-module RED
+  state and then added nine direct cases covering all four actions, normalized
+  and exact-boundary organization-unit ids and notes, absent/null/blank notes,
+  required and exact fields, identity/secret injection, invalid actions/ids/
+  notes, every non-object JSON root, malformed/non-JSON input, missing
+  Content-Type, and exact/oversized declared and actual 4,096-character
+  envelopes. Action (`eac9aeda...6c29`), input (`bfc9e48f...4083`), vocabulary
+  (`adb047ff...bbc5`), and parser (`780288c7...b9b`) normalized TypeScript AST
+  SHA-256 digests match the pre-split shell exactly; two alias-normalized
+  digests preserve the write model's former public declarations. The S44az gate
+  also pins primitive (`e4e4ba60...c06df`) and test (`2570e40b...eacd`)
+  semantic digests, nine canonical references and zero wrappers for each type,
+  parser/imported-helper binding-write safety, exactly three helper/vocabulary
+  call sites, one reachable canonical registrar, robust negative route-wiring
+  fixtures, and executed nine-test identity. The shared launch-input gate
+  retains eight consumers.
+
+  Local verification passed: focused parser/route/write-model tests 20/20,
+  `npm run typecheck`, `npm run verify:cloudflare-api-worker` 127/127 with 231
+  Worker test files / 3,379 test cases, full `npm run test:unit` with 662 test
+  files / 6,045 test cases, `npm run lint`, route-auth 138/138, object-auth
+  55/55, side-effect policy 13/13, SAST/SARIF with zero findings or warnings,
+  dependency audit with zero vulnerabilities, SecOps provenance 30/30,
+  Cloudflare deployment contract 8/8, and a local production-config Wrangler
+  dry-run. Post-runtime-commit Semgrep, Gitleaks, and OSV Scanner evidence
+  contains zero blocked findings or vulnerabilities; 10 non-fatal pre-existing
+  TSX partial-parse warnings remain explicit. The shell is 26,791 lines under
+  the tightened 26,800-line ratchet, with 613 functions, 267 type aliases, zero
+  dead aliases, and zero classes. Route and response behavior, production
+  feature flags, district launch SQL and mutation order, session proof,
+  tenant/RLS, object authorization, credentials, Cloudflare remote state,
+  managed PostgreSQL, and production deployment did not change. Managed
+  PostgreSQL and live production evidence remain pending.
+
 - 2026-07-10: Commit `4bdb3b01` recorded Slice S44ay continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger. The record

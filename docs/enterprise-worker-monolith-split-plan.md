@@ -86,7 +86,7 @@ Out of scope (do not touch during this plan):
 The route layer is done. This plan is exclusively about the **command/query
 layer and the shell**.
 
-### 3a. Current status (2026-07-10, commit `b57894df` -- Slice S44ay landed, Wave 10 continuing)
+### 3a. Current status (2026-07-10, commit `4d3a53ea` -- Slice S44az landed, Wave 10 continuing)
 
 Per section 2 rule 1, the verifier report is the source of truth; this table
 is a convenience snapshot refreshed at each wave close, not a replacement for
@@ -97,22 +97,22 @@ section 2 rule 2 regardless of this table.
 
 | Metric | Value | Source |
 | --- | --- | --- |
-| `cloudflare/api-worker.ts` lines | 26,870 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
-| Total functions in entrypoint | 614 | TypeScript AST declaration audit |
-| Top-level type aliases | 269 total / 0 zero-consumer | TypeScript AST + identifier reference-count audit |
+| `cloudflare/api-worker.ts` lines | 26,791 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
+| Total functions in entrypoint | 613 | TypeScript AST declaration audit |
+| Top-level type aliases | 267 total / 0 zero-consumer | TypeScript AST + identifier reference-count audit |
 | Top-level classes | 0 | TypeScript AST declaration audit after S44b |
 | Write commands `*InPostgres` still inline | 0 | `rg -c '^async function \w+InPostgres\('` |
 | Read models `read*FromPostgres` still inline | 0 | `rg -c '^async function read\w+FromPostgres\('` |
 | SQL constants `*Sql` still inline | 86 | `rg -c '^const \w+Sql = '` |
 | Route register calls (already modular) | 113 | `rg -c 'registerWorker\w+\(app'` |
-| Files under `cloudflare/api-worker/` | 460 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
-| Worker behavior tests (contract-scoped) | 230 files / 3,370 tests, all green | `work/cloudflare-api-worker-vitest-report.json` |
-| Full repo test suite | 661 files / 6,036 tests, all green | `npm test` |
+| Files under `cloudflare/api-worker/` | 462 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
+| Worker behavior tests (contract-scoped) | 231 files / 3,379 tests, all green | `work/cloudflare-api-worker-vitest-report.json` |
+| Full repo test suite | 662 files / 6,045 tests, all green | `npm test` |
 | Route migration status | 138 canonical, 138 moved, 0 missing writes | contract report (unchanged — route layer was already done) |
-| `verify:cloudflare-api-worker` checks | 126/126 passing | contract report |
-| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44ay landed) | this plan + hardening ledger |
+| `verify:cloudflare-api-worker` checks | 127/127 passing | contract report |
+| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44az landed) | this plan + hardening ledger |
 
-Since baseline: entrypoint down 37,184 lines (-58.1%), 727 functions removed,
+Since baseline: entrypoint down 37,263 lines (-58.2%), 728 functions removed,
 97 `*InPostgres` commands and all 40 `read*FromPostgres` models extracted, 195 SQL
 constants moved with their owners before S40, then 3 session/RBAC SQL constants
 moved with the authority boundary and 4 API idempotency SQL constants moved in
@@ -186,6 +186,7 @@ cloudflare/api-worker/
   launchApprovalHardeningPrimitives.ts ← LANDED S44aw (`62740d00`): approval-hardening parser/type
   adoptionReadinessHardeningPrimitives.ts ← LANDED S44ax (`2ed24c44`): adoption-hardening parser/type
   renewalReadinessHardeningPrimitives.ts ← LANDED S44ay (`b57894df`): renewal-hardening parser/type
+  districtLaunchUnitActionPrimitives.ts ← LANDED S44az (`4d3a53ea`): district unit action parser/types/vocabulary
   assignmentSubmissionPrimitives.ts  ← LANDED S44af (`1c3a6592`): submission parser/helpers/type
   assignmentSubmissionReviewPrimitives.ts ← LANDED S44ag (`7e217365`): review parser/helpers/types
 ```
@@ -1301,13 +1302,57 @@ credentials, Cloudflare remote state, managed PostgreSQL, and production
 deployment did not move. Managed PostgreSQL and live production evidence
 remain pending.
 
+S44az (`4d3a53ea`) moved the bounded district launch unit-action parser,
+private four-action vocabulary, and canonical
+`WorkerDistrictLaunchUnitAction` / `WorkerDistrictLaunchUnitActionInput` into
+`districtLaunchUnitActionPrimitives.ts` (86 lines). The shell imports only the
+parser. `districtLaunchUnitActionWriteModel.ts` type-imports the canonical
+Worker types and alias re-exports its existing `DistrictLaunchUnitAction` /
+`DistrictLaunchUnitActionInput` public names, preserving current consumers
+without creating shadow declarations. District launch SQL, session authority,
+`implementation.manage`, tenant UUID/RLS, organization-unit object
+authorization, transaction, mutation, work-order/notification creation,
+operational-record, evidence, and audit ownership remain in the write model.
+
+The missing-module RED test became nine direct cases covering all four actions,
+normalized and exact-boundary organization-unit ids and notes, absent/null/
+blank notes, required and exact fields, identity/secret injection, invalid
+actions/ids/notes, every non-object JSON root, malformed/non-JSON input,
+missing Content-Type, and exact/oversized declared and actual 4,096-character
+envelopes. Action (`eac9aeda...6c29`), input (`bfc9e48f...4083`), vocabulary
+(`adb047ff...bbc5`), and parser (`780288c7...b9b`) normalized-AST digests match
+the pre-split shell exactly; two additional alias-normalized digests preserve
+the write model's former public type declarations. The S44az gate also pins the
+primitive (`e4e4ba60...c06df`) and test (`2570e40b...eacd`) semantic digests,
+nine canonical references and zero wrappers for each type, parser/imported-
+helper binding-write safety, exactly three helper/vocabulary call sites, one
+reachable canonical registrar, robust negative route-wiring fixtures, and
+executed nine-test identity. The shared launch-input gate continues to prove
+eight consumers.
+
+Focused parser/route/write-model tests passed 20/20; Worker verification passed
+127/127 with 231 files / 3,379 tests; full tests passed 662 files / 6,045 tests;
+typecheck, lint, route-auth 138/138, object-auth 55/55, side-effect policy
+13/13, SAST/SARIF with zero findings or warnings, dependency audit with zero
+vulnerabilities, SecOps provenance 30/30, Cloudflare deployment contract 8/8,
+and a local production-config Wrangler dry-run passed. Post-runtime-commit
+Semgrep, Gitleaks, and OSV Scanner evidence reports zero blocked findings or
+vulnerabilities; Semgrep still reports 10 non-fatal pre-existing TSX partial-
+parse warnings. The shell reached 26,791 lines and the ratchet tightened from
+26,900 to 26,800, with 613 functions, 267 top-level type aliases, zero dead
+aliases, and zero classes. Route/response behavior, production feature flags,
+district launch SQL and mutation order, session proof, tenant/RLS, object
+authorization, credentials, Cloudflare remote state, managed PostgreSQL, and
+production deployment did not move. Managed PostgreSQL and live production
+evidence remain pending.
+
 ## 11. Line-count ratchet gate (added in Slice S1, tightened every wave)
 
 `scripts/verify/cloudflare-api-worker-contract.mjs` has a check
 `api-worker-entrypoint-line-budget`:
 
 ```js
-const apiWorkerMaxLines = 26900; // ratchet: lower after each wave, never raise
+const apiWorkerMaxLines = 26800; // ratchet: lower after each wave, never raise
 ```
 
 - Fails when `apiWorkerSource.split("\n").length > apiWorkerMaxLines`.
@@ -1489,6 +1534,10 @@ against the same fixture/report before deleting any orchestration logic.
   S44ay extracted renewal-readiness hardening parsing and its canonical request
   type, reducing the entrypoint to 26,870 lines and tightening the ratchet from
   27,000 to 26,900 (`b57894df`).
+  S44az extracted district launch unit-action parsing, its canonical Worker
+  request/action types, and the private action vocabulary, reducing the
+  entrypoint to 26,791 lines and tightening the ratchet from 26,900 to 26,800
+  (`4d3a53ea`).
 - Expected trajectory (indicative, not contractual, re-baselined from the
   Wave 4 actual): W5–W6 ≈ 47k, W7 ≈ 40k, W8 ≈ 31k, W9 ≈ 27k, W10 = measured
   floor.
