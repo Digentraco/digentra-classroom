@@ -3,8 +3,16 @@ import { isoTimestamp, isRecord, nonEmptyString, stringArray } from "./requestPr
 import type { PostgresClientLike } from "./postgresTransaction";
 import { withWorkerPostgresTransaction } from "./postgresTransaction";
 import type { GeneratedResource } from "./approvalSubmissionPrimitives";
+import type {
+  WorkerAssignmentRubricCriterionInput,
+  WorkerAssignmentRubricInput
+} from "./assignmentRubricPrimitives";
 import type { WorkerTemplateAssignmentInput } from "./templateAssignmentPrimitives";
 
+export type {
+  WorkerAssignmentRubricCriterionInput,
+  WorkerAssignmentRubricInput
+} from "./assignmentRubricPrimitives";
 export type { WorkerTemplateAssignmentInput } from "./templateAssignmentPrimitives";
 
 /**
@@ -19,12 +27,13 @@ export type { WorkerTemplateAssignmentInput } from "./templateAssignmentPrimitiv
  *
  * `EnterpriseRole`, `WorkerSessionAuthority`, `WorkerApprovalRequest`,
  * `PolicyDecision`, `WorkerTemplateLibraryItem`, `WorkerTemplateVersionSnapshot`,
- * and the remaining request-body input types are shared with dozens of other
+ * and the remaining request-body input type is shared with dozens of other
  * still-inline monolith flows, so this module defines its own
  * structurally-compatible local copies rather than importing the
  * monolith's, per the established "shared types stay, new module gets a
- * compatible local copy" rule. `WorkerTemplateAssignmentInput` is imported
- * from its canonical primitive owner. `WorkerTemplateAssignment`,
+ * compatible local copy" rule. The template-assignment and assignment-rubric
+ * request types are imported from their canonical primitive owners.
+ * `WorkerTemplateAssignment`,
  * `WorkerTemplateAssignmentResult`, `WorkerAssignmentCreationResult`,
  * `WorkerAssignmentRubricResult`, and `WorkerAssignmentRubric` are the
  * exception: a full-file grep (including every already-extracted module)
@@ -346,22 +355,8 @@ export type WorkerTemplateAssignmentResult = {
   warnings: string[];
 };
 
-export type WorkerAssignmentRubricCriterionInput = {
-  description: string;
-  id?: string;
-  label: string;
-  maxScore: number;
-  standardIds: string[];
-};
-
 export type WorkerAssignmentRubricCriterion = WorkerAssignmentRubricCriterionInput & {
   id: string;
-};
-
-export type WorkerAssignmentRubricInput = {
-  criteria: WorkerAssignmentRubricCriterionInput[];
-  standardIds: string[];
-  title: string;
 };
 
 export type WorkerAssignmentRubric = {
