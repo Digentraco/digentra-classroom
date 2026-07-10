@@ -108,8 +108,7 @@ import {
   procurementOperationalRecordTypes,
   procurementTenantProfileSql,
   ssoReadinessActiveStaffSessionsSql,
-  ssoReadinessAuditSignalsSql,
-  ssoReadinessClaimMappingsSql
+  ssoReadinessAuditSignalsSql
 } from "./api-worker/trustReadinessReadModel";
 import {
   createQueueReadModel,
@@ -123,7 +122,6 @@ import {
   createAiGovernanceReadModel
 } from "./api-worker/aiGovernanceReadModel";
 import {
-  aiBudgetLimitSql,
   aiBudgetUsageSql,
   aiGenerationJobReadModelSql,
   aiMediaAssetReadModelSql,
@@ -178,7 +176,6 @@ import { registerWorkerTenantLaunchSignOffWriteRoutes } from "./api-worker/tenan
 import { registerWorkerTeacherSeatWriteRoutes } from "./api-worker/teacherSeatWriteRoutes";
 import {
   WorkerPostgresCommittedTransactionError,
-  withWorkerPostgresTransaction,
   type PostgresClientLike
 } from "./api-worker/postgresTransaction";
 import { registerWorkerAnalyticsRoutes } from "./api-worker/analyticsRoutes";
@@ -347,15 +344,11 @@ import {
   aiModelConfigProviderKey,
   aiModelConfigStatus,
   workerAiModelConfigStatuses,
-  type WorkerAiModelConfig as EnterpriseAiModelConfig,
-  type WorkerAiModelConfigRow as AiModelConfigRow,
   type WorkerAiModelConfigStatus as EnterpriseAiModelConfigStatus
 } from "./api-worker/aiModelConfigPrimitives";
 import {
   aiJobFromRow,
   submitAiJobInputFromRequest as submitAiJobInputFromRequestPrimitive,
-  type WorkerAiJob as EnterpriseAiJob,
-  type WorkerAiJobRow as AiJobRow,
   type WorkerSubmitAiJobInput as SubmitEnterpriseAiJobInput
 } from "./api-worker/aiJobPrimitives";
 import {
@@ -363,13 +356,9 @@ import {
   aiOperationsEvidenceRowFromQueryRow,
   buildAiOperationsEvidenceExport,
   workerAiOperationsEvidenceRecordTypeByCategory as aiOperationsEvidenceRecordTypeByCategory,
-  workerAiOperationsEvidenceRecordTypes as aiOperationsEvidenceRecordTypes,
-  type WorkerAiOperationsEvidenceRecord as AiOperationsEvidenceRecord
+  workerAiOperationsEvidenceRecordTypes as aiOperationsEvidenceRecordTypes
 } from "./api-worker/aiOperationsEvidencePrimitives";
-import {
-  buildAiProviderObservabilityReport,
-  type WorkerAiProviderObservabilityReport as EnterpriseAiProviderObservabilityReport
-} from "./api-worker/aiProviderObservabilityPrimitives";
+import { buildAiProviderObservabilityReport } from "./api-worker/aiProviderObservabilityPrimitives";
 import {
   verifyWorkerSsoJwt,
   workerSsoEmailFromPayload,
@@ -396,19 +385,12 @@ import {
   workerSignedWebhookTimestampPattern
 } from "./api-worker/falWebhookPayloadPrimitives";
 import { createWorkerSignedMediaAssetAccess } from "./api-worker/mediaAssetAccess";
-import {
-  mediaAssetFromRow,
-  type WorkerMediaAsset as EnterpriseMediaAsset,
-  type WorkerMediaAssetRow as MediaAssetRow
-} from "./api-worker/mediaAssetPrimitives";
+import { mediaAssetFromRow } from "./api-worker/mediaAssetPrimitives";
 import {
   aiOutboxEventFromRow,
   assertNoOutboxSecretFields
 } from "./api-worker/aiOutboxEventPrimitives";
-import {
-  aiProviderCredentialFromRow,
-  type WorkerAiProviderCredentialRow
-} from "./api-worker/aiProviderCredentialPrimitives";
+import { aiProviderCredentialFromRow } from "./api-worker/aiProviderCredentialPrimitives";
 import {
   approvalSubmissionId as approvalSubmissionIdPrimitive,
   approvalSubmissionInputFromRequest as approvalSubmissionInputFromRequestPrimitive,
@@ -434,7 +416,6 @@ import {
   aiOutboxDispatchQueueProviderNotConfigured,
   type AiOutboxDispatchQueueMessage,
   type QueueBatchLike,
-  type QueueBindingLike,
   type QueueMessageLike
 } from "./api-worker/aiOutboxQueue";
 import {
@@ -25909,7 +25890,6 @@ const {
   activateTenantLaunchInPostgres,
   createLaunchApprovalWorkOrdersInPostgres,
   hardenAdoptionReadinessInPostgres,
-  hardenAdoptionReadinessInTransaction,
   hardenLaunchApprovalInPostgres,
   hardenLaunchReadinessInPostgres,
   hardenPolicyReadinessInPostgres,

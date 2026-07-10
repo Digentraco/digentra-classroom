@@ -15,7 +15,7 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Revalidated at Slice S44ac (2026-07-10): verifier count 28,578 lines.
+// Revalidated at Slice S44ad (2026-07-10): verifier count 28,558 lines.
 const apiWorkerMaxLines = 28600;
 const enterpriseApiContractPath = path.join(
   rootDir,
@@ -8174,7 +8174,6 @@ function checkApiWorkerLaunchReadinessWriteModelBoundary(
     "./api-worker/launchReadinessWriteModel",
     "createLaunchReadinessWriteModel",
     "hardenAdoptionReadinessInPostgres",
-    "hardenAdoptionReadinessInTransaction",
     "hardenLaunchApprovalInPostgres",
     "hardenLaunchReadinessInPostgres",
     "hardenRenewalReadinessInPostgres",
@@ -9708,9 +9707,7 @@ function checkApiWorkerMediaAssetPrimitivesBoundary(
   const requiredWorkerFragments = [
     "./api-worker/mediaAssetPrimitives",
     "mediaAssetFromRow(row as MediaAssetRow, input.tenantExternalKey)",
-    "result.rows[0] as MediaAssetRow",
-    "type WorkerMediaAsset as EnterpriseMediaAsset",
-    "type WorkerMediaAssetRow as MediaAssetRow"
+    "result.rows[0] as MediaAssetRow"
   ];
   const forbiddenWorkerFragments = [
     "type EnterpriseMediaAssetStorageProvider",

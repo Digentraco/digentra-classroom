@@ -609,9 +609,9 @@ describe("createDataExportInPostgres", () => {
         })
       })
     );
-    const auditCalls = harness.appendAuditLogEntry.mock.calls as unknown as Array<[{
+    const auditCalls = harness.appendAuditLogEntry.mock.calls as unknown as [{
       action: string;
-    }]>;
+    }][];
 
     expect(auditCalls.map(([entry]) => entry.action)).toEqual([
       "data.export.completed",
@@ -677,9 +677,9 @@ describe("createReportExportInPostgres", () => {
       riskCount: 5,
       status: "completed"
     });
-    const auditCalls = harness.appendAuditLogEntry.mock.calls as unknown as Array<[{
+    const auditCalls = harness.appendAuditLogEntry.mock.calls as unknown as [{
       action: string;
-    }]>;
+    }][];
 
     expect(auditCalls.map(([entry]) => entry.action)).toEqual([
       "report.export.completed",
@@ -858,9 +858,9 @@ describe("hardenDataGovernanceReadinessInPostgres", () => {
     expect(client.queries[0]?.text).toBe("BEGIN ISOLATION LEVEL SERIALIZABLE");
     expect(harness.upsertOperationalRecord).toHaveBeenCalledTimes(2);
     expect(harness.appendAuditLogEntry).toHaveBeenCalledTimes(2);
-    const auditCalls = harness.appendAuditLogEntry.mock.calls as unknown as Array<[{
+    const auditCalls = harness.appendAuditLogEntry.mock.calls as unknown as [{
       metadata: Record<string, unknown>;
-    }]>;
+    }][];
 
     expect(auditCalls.every(([entry]) => entry.metadata.hardening === true)).toBe(true);
     expect(harness.readPolicyReadinessEvidencePacketsInTransaction).toHaveBeenCalledWith(

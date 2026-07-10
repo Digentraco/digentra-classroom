@@ -296,38 +296,6 @@ function timestampMs(value: unknown): number | undefined {
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
-function launchWorkOrderSlaStatusFor(input: {
-  now: number;
-  policy: LaunchOperationsPolicy;
-  workOrder: LaunchWorkOrder;
-}): LaunchWorkOrderSlaStatus {
-  if (input.workOrder.status === "completed") {
-    return "on_track";
-  }
-
-  const dueTime = timestampMs(input.workOrder.dueAt);
-
-  if (dueTime === undefined) {
-    return "on_track";
-  }
-
-  const overdueHours = (input.now - dueTime) / (60 * 60 * 1000);
-
-  if (overdueHours >= input.policy.escalateOverdueHours) {
-    return "breached";
-  }
-
-  if (dueTime < input.now) {
-    return "overdue";
-  }
-
-  if (dueTime <= input.now + input.policy.dueSoonHours * 60 * 60 * 1000) {
-    return "due_soon";
-  }
-
-  return "on_track";
-}
-
 function launchWorkOrderSlaStateForReview(input: {
   now: number;
   policy: LaunchOperationsPolicy;

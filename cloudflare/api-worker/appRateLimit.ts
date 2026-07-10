@@ -11,7 +11,7 @@ type WorkerAppRateLimitClient = {
   query(
     text: string,
     values?: readonly unknown[]
-  ): Promise<{ rows: Array<Record<string, unknown>> }>;
+  ): Promise<{ rows: Record<string, unknown>[] }>;
 };
 
 const workerRateLimitRequestIdPattern = /^[A-Za-z0-9._:-]{1,120}$/;

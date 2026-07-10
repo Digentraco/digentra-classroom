@@ -48,7 +48,7 @@ export type AiGovernanceProviderObservabilityReadInput<Config> =
 
 type AiGovernanceReadPermission = "approval.review" | "security.manage";
 
-type AiGovernanceOperationsEvidenceResult<Evidence, EvidenceFilter, ExportBundle> = {
+type AiGovernanceOperationsEvidenceResult<Evidence, ExportBundle> = {
   evidence: Evidence[];
   exportBundle?: ExportBundle;
 };
@@ -481,7 +481,7 @@ export function createAiGovernanceReadModel<
 
   async function readAiOperationsEvidenceFromPostgres(
     input: AiGovernanceOperationsEvidenceReadInput<Config, EvidenceFilter>
-  ): Promise<AiGovernanceOperationsEvidenceResult<Evidence, EvidenceFilter, EvidenceExportBundle>> {
+  ): Promise<AiGovernanceOperationsEvidenceResult<Evidence, EvidenceExportBundle>> {
     const sessionProof = dependencies.requiredSessionProof(input.request);
     const tenantUuid = await dependencies.tenantExternalKeyToUuid(
       "enterprise_tenant",
@@ -531,7 +531,6 @@ export function createAiGovernanceReadModel<
 
         const response: AiGovernanceOperationsEvidenceResult<
           Evidence,
-          EvidenceFilter,
           EvidenceExportBundle
         > = {
           evidence

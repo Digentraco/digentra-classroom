@@ -79,11 +79,8 @@ export type AiJobsMediaReadModelDependencies<
   MediaAsset extends { status?: string } = { status?: string },
   OutboxEventRow extends QueryResultRow = QueryResultRow,
   OutboxEvent = unknown,
-  OutboxStatus extends string = string,
   ModelConfigRow extends QueryResultRow = QueryResultRow,
   ModelConfig = unknown,
-  ProviderKey extends string = string,
-  Modality extends string = string,
   BudgetSummary = unknown,
   AuthorizationError extends Error = Error
 > = {
@@ -289,11 +286,8 @@ export function createAiJobsMediaReadModel<
     MediaAsset,
     OutboxEventRow,
     OutboxEvent,
-    OutboxStatus,
     ModelConfigRow,
     ModelConfig,
-    ProviderKey,
-    Modality,
     BudgetSummary,
     AuthorizationError
   >
