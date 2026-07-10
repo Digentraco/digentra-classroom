@@ -5,12 +5,20 @@ import { withWorkerPostgresTransaction } from "./postgresTransaction";
 import type { GeneratedResource } from "./approvalSubmissionPrimitives";
 import type { WorkerAdminNotificationStatus } from "./adminNotificationPrimitives";
 import type { WorkerTemplateUseInput } from "./templateUsePrimitives";
+import type {
+  WorkerTemplateRollbackInput,
+  WorkerTemplateVersionCreationInput
+} from "./templateVersionPrimitives";
 
 export type { WorkerAdminNotificationStatus } from "./adminNotificationPrimitives";
 export type {
   TemplateUseContext,
   WorkerTemplateUseInput
 } from "./templateUsePrimitives";
+export type {
+  WorkerTemplateRollbackInput,
+  WorkerTemplateVersionCreationInput
+} from "./templateVersionPrimitives";
 
 /**
  * `timestampMs` is a tiny pure helper still defined only inline in the
@@ -35,9 +43,10 @@ function timestampMs(value: unknown): number | undefined {
  * S17, and several read models all reuse the same shapes), so this module
  * defines its own structurally-compatible local copies instead of
  * importing the monolith's, per the "shared types stay, new module gets a
- * compatible local copy" rule (established in Slice S2). `GeneratedResource`
- * and the template-use request types are exceptions imported directly from
- * their already-extracted primitive owners.
+ * compatible local copy" rule (established in Slice S2). `GeneratedResource`,
+ * the template-use request types, and the template version/rollback request
+ * types are exceptions imported directly from their already-extracted
+ * primitive owners.
  *
  * The claim-and-approval pipeline (`approvalRequestFromOperationalRow`,
  * `insertPolicyDecision`), the template read/authorization primitives
@@ -305,19 +314,6 @@ export type WorkerTemplateGovernanceInput = {
   reviewDueAt?: string;
   tags?: string[];
   visibility?: TemplateVisibility;
-};
-
-export type WorkerTemplateVersionCreationInput = {
-  changeSummary: string;
-  governanceNote?: string;
-  reviewDueAt?: string;
-  tags?: string[];
-  title?: string;
-};
-
-export type WorkerTemplateRollbackInput = {
-  rollbackNote?: string;
-  versionId: string;
 };
 
 /**
