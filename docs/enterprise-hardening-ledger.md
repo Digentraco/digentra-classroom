@@ -32,6 +32,13 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `59c3279` recorded Slice S44af continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `1c3a659` assignment-submission primitive, exact allowlist/helper-call AST
+  gate, 28,400 line ratchet, zero-warning local evidence, and no-remote-state
+  boundary survive context compaction and satisfy the continuity-ledger gate.
+
 - 2026-07-10: Commit `1c3a659` completed Slice S44af by extracting
   `WorkerAssignmentSubmissionInput`, the bounded submission JSON parser,
   safe-text and identifier validators, and the shared submission error factory
