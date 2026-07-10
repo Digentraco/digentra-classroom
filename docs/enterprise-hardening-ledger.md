@@ -32,6 +32,38 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `ecc7c96` completed Slice S44aa by extracting
+  `TemplateUseContext`, `WorkerTemplateUseInput`, the read-only four-context
+  vocabulary, and `templateUseInputFromRequest` into
+  `cloudflare/api-worker/templateUsePrimitives.ts`. `templateWriteModel.ts`
+  now consumes and re-exports the canonical types through type-only boundaries,
+  while the shell only injects the canonical parser into the existing route.
+
+  `templateUsePrimitives.test.ts` captured RED on the missing module and added
+  7 direct tests for complete vocabulary ownership, absent/omitted/null default
+  preview behavior, all supported contexts, empty/whitespace/unsupported and
+  structurally invalid input, malformed/non-JSON bodies, exact/oversized
+  declared length, and exact/oversized 1,024-character actual bodies. The new
+  fail-closed boundary gate registers the test, includes the module in combined
+  Worker source, prevents duplicate ownership, and uses TypeScript AST to prove
+  the real runtime import, route option wiring, type-only write-model import,
+  and exact type-only re-export. Synthetic AST self-checks reject specifier-only
+  fake runtime imports and swapped re-export aliases. AST comparison separately
+  proved exact parser-body, type-shape, and vocabulary-initializer parity.
+
+  Local verification passed: focused primitive/route/write-model tests 79/79,
+  `npm run typecheck`, `npm run verify:cloudflare-api-worker` 102/102 with 207
+  behavior files / 3,169 tests, full `npm test` 638 files / 5,835 tests, lint
+  with 0 errors (23 pre-existing warnings), `npm audit --audit-level=moderate`
+  with 0 vulnerabilities, 668 shell functions / 296 top-level aliases / 0 dead
+  aliases / 0 classes, and staged diff checks. The entrypoint reached 28,907
+  lines under the unchanged 29,000 ratchet. Independent slice review found no
+  remaining findings after the boundary and AST-gate regressions were closed.
+  No SQL, tenant/RLS, template authorization, route guard order, transaction,
+  version mutation, usage evidence, audit, response behavior, Cloudflare state,
+  credentials, production deployment, or managed PostgreSQL smoke changed.
+  Exhaustive security review and live production evidence remain pending.
+
 - 2026-07-10: Commit `baeba1f` recorded Slice S44z continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the

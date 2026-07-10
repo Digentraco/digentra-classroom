@@ -86,7 +86,7 @@ Out of scope (do not touch during this plan):
 The route layer is done. This plan is exclusively about the **command/query
 layer and the shell**.
 
-### 3a. Current status (2026-07-10, commit `e3d54fdf` -- Slice S44z landed, Wave 10 continuing)
+### 3a. Current status (2026-07-10, commit `ecc7c968` -- Slice S44aa landed, Wave 10 continuing)
 
 Per section 2 rule 1, the verifier report is the source of truth; this table
 is a convenience snapshot refreshed at each wave close, not a replacement for
@@ -97,22 +97,22 @@ section 2 rule 2 regardless of this table.
 
 | Metric | Value | Source |
 | --- | --- | --- |
-| `cloudflare/api-worker.ts` lines | 28,965 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
-| Total functions in entrypoint | 669 | TypeScript AST declaration audit |
-| Top-level type aliases | 298 total / 0 zero-consumer | TypeScript AST + identifier reference-count audit |
+| `cloudflare/api-worker.ts` lines | 28,907 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
+| Total functions in entrypoint | 668 | TypeScript AST declaration audit |
+| Top-level type aliases | 296 total / 0 zero-consumer | TypeScript AST + identifier reference-count audit |
 | Top-level classes | 0 | TypeScript AST declaration audit after S44b |
 | Write commands `*InPostgres` still inline | 0 | `rg -c '^async function \w+InPostgres\('` |
 | Read models `read*FromPostgres` still inline | 0 | `rg -c '^async function read\w+FromPostgres\('` |
 | SQL constants `*Sql` still inline | 86 | `rg -c '^const \w+Sql = '` |
 | Route register calls (already modular) | 113 | `rg -c 'registerWorker\w+\(app'` |
-| Files under `cloudflare/api-worker/` | 412 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
-| Worker behavior tests (contract-scoped) | 206 files / 3,162 tests, all green | `work/cloudflare-api-worker-vitest-report.json` |
-| Full repo test suite | 637 files / 5,828 tests, all green | `npm test` |
+| Files under `cloudflare/api-worker/` | 414 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
+| Worker behavior tests (contract-scoped) | 207 files / 3,169 tests, all green | `work/cloudflare-api-worker-vitest-report.json` |
+| Full repo test suite | 638 files / 5,835 tests, all green | `npm test` |
 | Route migration status | 138 canonical, 138 moved, 0 missing writes | contract report (unchanged — route layer was already done) |
-| `verify:cloudflare-api-worker` checks | 101/101 passing | contract report |
-| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44z landed) | this plan + hardening ledger |
+| `verify:cloudflare-api-worker` checks | 102/102 passing | contract report |
+| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44aa landed) | this plan + hardening ledger |
 
-Since baseline: entrypoint down 35,089 lines (-54.8%), 672 functions removed,
+Since baseline: entrypoint down 35,147 lines (-54.9%), 673 functions removed,
 97 `*InPostgres` commands and all 40 `read*FromPostgres` models extracted, 195 SQL
 constants moved with their owners before S40, then 3 session/RBAC SQL constants
 moved with the authority boundary and 4 API idempotency SQL constants moved in
@@ -164,6 +164,7 @@ cloudflare/api-worker/
   aiSafetyHardeningPrimitives.ts     ← LANDED S44x (`4b42ceef`): review-note parser/type
   approvalStatusPrimitives.ts        ← LANDED S44y (`02c9efed`): status parser/type/vocabulary
   usageReportQueryPrimitives.ts      ← LANDED S44z (`e3d54fdf`): period query parser/type
+  templateUsePrimitives.ts           ← LANDED S44aa (`ecc7c968`): use-context parser/type/vocabulary
 ```
 
 Write-model module contract (mirrors `districtLaunchUnitActionWriteModel.ts`):
@@ -654,6 +655,13 @@ shape. The shell still injects the parser into the existing report route, which
 continues parsing usage and renewal periods before its feature/cache/tenant
 guards. Authorization, tenant validation, PostgreSQL read models, evidence
 assembly, and response behavior did not move.
+S44aa (`ecc7c968`) moved template-use context vocabulary, request parsing,
+`TemplateUseContext`, and `WorkerTemplateUseInput` into
+`templateUsePrimitives.ts`. `templateWriteModel.ts` consumes and re-exports the
+canonical types through type-only boundaries. The shell only injects the moved
+parser into the existing route. Feature/cache/tenant guards, authorization,
+transaction/RLS, template version updates, usage evidence, audit, and response
+behavior did not move.
 
 ## 11. Line-count ratchet gate (added in Slice S1, tightened every wave)
 
@@ -763,6 +771,9 @@ against the same fixture/report before deleting any orchestration logic.
   (`02c9efed`).
   S44z extracted usage-report period query parsing, reducing the entrypoint to
   28,965 lines and tightening the ratchet to 29,000 (`e3d54fdf`).
+  S44aa extracted template-use context parsing and canonicalized its request
+  types, reducing the entrypoint to 28,907 lines under the unchanged 29,000
+  ratchet (`ecc7c968`).
 - Expected trajectory (indicative, not contractual, re-baselined from the
   Wave 4 actual): W5–W6 ≈ 47k, W7 ≈ 40k, W8 ≈ 31k, W9 ≈ 27k, W10 = measured
   floor.
