@@ -16,8 +16,8 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Revalidated at Slice S44ag (2026-07-10): verifier count 28,195 lines.
-const apiWorkerMaxLines = 28100;
+// Revalidated at Slice S44aj (2026-07-10): verifier count 27,978 lines.
+const apiWorkerMaxLines = 28000;
 const enterpriseApiContractPath = path.join(
   rootDir,
   "src",
@@ -1502,6 +1502,18 @@ const apiWorkerAssignmentLmsSyncPrimitivesTestPath = path.join(
   "api-worker",
   "assignmentLmsSyncPrimitives.test.ts"
 );
+const apiWorkerLmsReadinessPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "lmsReadinessPrimitives.ts"
+);
+const apiWorkerLmsReadinessPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "lmsReadinessPrimitives.test.ts"
+);
 const apiWorkerAssignmentSubmissionPrimitivesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1930,6 +1942,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "assignmentRubricPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "assignmentDeliveryPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "assignmentLmsSyncPrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "lmsReadinessPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "assignmentSubmissionPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "assignmentSubmissionReviewPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "templateAssignmentPrimitives.test.ts"),
@@ -10733,7 +10746,8 @@ function checkApiWorkerAssignmentDeliveryPrimitivesBoundary(
   apiWorkerSource,
   submissionWriteModelSource,
   assignmentDeliveryPrimitivesSource,
-  assignmentDeliveryPrimitivesTestSource
+  assignmentDeliveryPrimitivesTestSource,
+  lmsReadinessPrimitivesSource
 ) {
   const forbiddenWorkerFragments = [
     "type WorkerAssignmentDeliveryInput =",
@@ -10791,6 +10805,13 @@ function checkApiWorkerAssignmentDeliveryPrimitivesBoundary(
   const primitivesAst = ts.createSourceFile(
     "cloudflare/api-worker/assignmentDeliveryPrimitives.ts",
     assignmentDeliveryPrimitivesSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const lmsReadinessPrimitivesAst = ts.createSourceFile(
+    "cloudflare/api-worker/lmsReadinessPrimitives.ts",
+    lmsReadinessPrimitivesSource,
     ts.ScriptTarget.Latest,
     true,
     ts.ScriptKind.TS
@@ -10976,6 +10997,9 @@ registerWorkerAssignmentDeliveryWriteRoutes(app, {
   if (workerAst.parseDiagnostics.length) astFailures.push("worker_parse_diagnostics");
   if (writeModelAst.parseDiagnostics.length) astFailures.push("write_model_parse_diagnostics");
   if (primitivesAst.parseDiagnostics.length) astFailures.push("primitives_parse_diagnostics");
+  if (lmsReadinessPrimitivesAst.parseDiagnostics.length) {
+    astFailures.push("lms_readiness_primitives_parse_diagnostics");
+  }
 
   for (const [modulePath, binding] of [
     ["./approvalSubmissionPrimitives", "approvalSubmissionSafeTextPattern"],
@@ -10990,8 +11014,7 @@ registerWorkerAssignmentDeliveryWriteRoutes(app, {
   for (const binding of [
     "assignmentDeliveryInputFromRequest",
     "assignmentDeliveryPayloadError",
-    "assignmentLmsSyncPayloadError",
-    "optionalAssignmentDeliveryNote"
+    "assignmentLmsSyncPayloadError"
   ]) {
     if (!hasNamedImport(
       workerAst,
@@ -11000,6 +11023,12 @@ registerWorkerAssignmentDeliveryWriteRoutes(app, {
       false
     )) astFailures.push(`worker_runtime_import_missing:${binding}`);
   }
+  if (!hasNamedImport(
+    lmsReadinessPrimitivesAst,
+    "./assignmentDeliveryPrimitives",
+    "optionalAssignmentDeliveryNote",
+    false
+  )) astFailures.push("lms_readiness_optional_note_import_missing");
   if (!hasNamedImport(
     workerAst,
     "./api-worker/assignmentDeliveryPrimitives",
@@ -11176,7 +11205,7 @@ routes[conditionalKey];`;
   );
 }
 
-function assignmentLmsSyncRegistrarCallGraphEvidence() {
+function routeRegistrarCallGraphEvidence(input) {
   try {
     const tsConfigPath = path.join(rootDir, "tsconfig.json");
     const configFile = ts.readConfigFile(tsConfigPath, ts.sys.readFile);
@@ -11199,7 +11228,7 @@ function assignmentLmsSyncRegistrarCallGraphEvidence() {
     const registrarModulePath = path.join(
       cloudflareRoot,
       "api-worker",
-      "assignmentLmsSyncWriteRoutes.ts"
+      input.registrarModuleFileName
     );
     const registrarModule = program.getSourceFile(registrarModulePath);
     const registrarModuleSymbol = registrarModule
@@ -11208,7 +11237,7 @@ function assignmentLmsSyncRegistrarCallGraphEvidence() {
     const registrarExport = registrarModuleSymbol
       ? checker
           .getExportsOfModule(registrarModuleSymbol)
-          .find((symbol) => symbol.name === "registerWorkerAssignmentLmsSyncWriteRoutes")
+          .find((symbol) => symbol.name === input.registrarExportName)
       : undefined;
     if (!registrarExport) {
       return {
@@ -11287,7 +11316,7 @@ function assignmentLmsSyncRegistrarCallGraphEvidence() {
         const isCanonicalWorkerImport =
           resolvedSourcePath === apiWorkerPath &&
           ts.isImportDeclaration(node) &&
-          moduleSpecifier.text === "./api-worker/assignmentLmsSyncWriteRoutes" &&
+          moduleSpecifier.text === `./api-worker/${input.registrarModuleFileName.replace(/\.ts$/, "")}` &&
           importClause &&
           !importClause.isTypeOnly &&
           !importClause.name &&
@@ -11297,7 +11326,7 @@ function assignmentLmsSyncRegistrarCallGraphEvidence() {
           !importClause.namedBindings.elements[0].isTypeOnly &&
           !importClause.namedBindings.elements[0].propertyName &&
           importClause.namedBindings.elements[0].name.text ===
-            "registerWorkerAssignmentLmsSyncWriteRoutes";
+            input.registrarExportName;
         if (!isCanonicalWorkerImport) unexpectedModuleReferences.push(reference);
       }
 
@@ -11317,20 +11346,20 @@ function assignmentLmsSyncRegistrarCallGraphEvidence() {
           ts.isIdentifier(node) &&
           ts.isFunctionDeclaration(node.parent) &&
           node.parent.name === node &&
-          node.text === "registerWorkerAssignmentLmsSyncWriteRoutes";
+          node.text === input.registrarExportName;
         const isCanonicalWorkerImport =
           resolvedSourcePath === apiWorkerPath &&
           ts.isIdentifier(node) &&
           ts.isImportSpecifier(node.parent) &&
           node.parent.name === node &&
           !node.parent.propertyName &&
-          node.text === "registerWorkerAssignmentLmsSyncWriteRoutes";
+          node.text === input.registrarExportName;
         const isCanonicalWorkerCall =
           resolvedSourcePath === apiWorkerPath &&
           ts.isIdentifier(node) &&
           ts.isCallExpression(node.parent) &&
           node.parent.expression === node &&
-          node.text === "registerWorkerAssignmentLmsSyncWriteRoutes";
+          node.text === input.registrarExportName;
 
         if (
           !isCanonicalDefinition &&
@@ -11428,6 +11457,13 @@ function assignmentLmsSyncRegistrarCallGraphEvidence() {
       valueReferences: []
     };
   }
+}
+
+function assignmentLmsSyncRegistrarCallGraphEvidence() {
+  return routeRegistrarCallGraphEvidence({
+    registrarExportName: "registerWorkerAssignmentLmsSyncWriteRoutes",
+    registrarModuleFileName: "assignmentLmsSyncWriteRoutes.ts"
+  });
 }
 
 function checkApiWorkerAssignmentLmsSyncPrimitivesBoundary(
@@ -12286,6 +12322,496 @@ function createApiWorkerApp() {
     registrarValueReferences: registrarCallGraph.valueReferences.length,
     module: path.relative(rootDir, apiWorkerAssignmentLmsSyncPrimitivesPath),
     tests: path.relative(rootDir, apiWorkerAssignmentLmsSyncPrimitivesTestPath)
+  });
+}
+
+function hasExactWorkerRouteParserWiring(source, input) {
+  const fileName = path.resolve(rootDir, "cloudflare", "api-worker.ts");
+  const compilerOptions = {
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    noLib: true,
+    noResolve: true,
+    target: ts.ScriptTarget.Latest
+  };
+  const compilerHost = ts.createCompilerHost(compilerOptions, true);
+  compilerHost.fileExists = (candidate) => path.resolve(candidate) === fileName;
+  compilerHost.readFile = (candidate) =>
+    path.resolve(candidate) === fileName ? source : undefined;
+  compilerHost.getSourceFile = (candidate, languageVersion) =>
+    path.resolve(candidate) === fileName
+      ? ts.createSourceFile(candidate, source, languageVersion, true, ts.ScriptKind.TS)
+      : undefined;
+  compilerHost.writeFile = () => {};
+  const program = ts.createProgram([fileName], compilerOptions, compilerHost);
+  const ast = program.getSourceFile(fileName);
+  if (!ast || program.getSyntacticDiagnostics(ast).length) return false;
+  const checker = program.getTypeChecker();
+
+  function exactRuntimeImport(modulePath, binding) {
+    const candidates = [];
+    for (const statement of ast.statements) {
+      if (
+        !ts.isImportDeclaration(statement) ||
+        !ts.isStringLiteral(statement.moduleSpecifier) ||
+        statement.moduleSpecifier.text !== modulePath ||
+        !statement.importClause ||
+        statement.importClause.isTypeOnly ||
+        statement.importClause.name ||
+        !statement.importClause.namedBindings ||
+        !ts.isNamedImports(statement.importClause.namedBindings)
+      ) continue;
+      for (const specifier of statement.importClause.namedBindings.elements) {
+        if (
+          !specifier.isTypeOnly &&
+          !specifier.propertyName &&
+          specifier.name.text === binding
+        ) candidates.push({ specifier, statement });
+      }
+    }
+    if (candidates.length !== 1) return undefined;
+    const candidate = candidates[0];
+    if (candidate.statement.importClause.namedBindings.elements.length !== 1) {
+      return undefined;
+    }
+    return candidate.specifier;
+  }
+
+  const registrarImport = exactRuntimeImport(
+    input.registrarModulePath,
+    input.registrarName
+  );
+  const parserImport = exactRuntimeImport(input.parserModulePath, input.parserName);
+  if (!registrarImport || !parserImport) return false;
+
+  const factories = ast.statements.filter(
+    (statement) =>
+      ts.isFunctionDeclaration(statement) &&
+      statement.name?.text === "createApiWorkerApp" &&
+      statement.body
+  );
+  if (factories.length !== 1) return false;
+  const factory = factories[0];
+  const firstStatement = factory.body.statements[0];
+  const lastStatement = factory.body.statements.at(-1);
+  if (
+    factory.body.statements.length < 3 ||
+    !ts.isVariableStatement(firstStatement) ||
+    (firstStatement.declarationList.flags & ts.NodeFlags.Const) === 0 ||
+    firstStatement.declarationList.declarations.length !== 1 ||
+    !ts.isIdentifier(firstStatement.declarationList.declarations[0].name) ||
+    firstStatement.declarationList.declarations[0].name.text !== "app" ||
+    !firstStatement.declarationList.declarations[0].initializer ||
+    factory.body.statements
+      .slice(1, -1)
+      .some((statement) => !ts.isExpressionStatement(statement)) ||
+    !ts.isReturnStatement(lastStatement) ||
+    !lastStatement.expression ||
+    !ts.isIdentifier(lastStatement.expression) ||
+    lastStatement.expression.text !== "app"
+  ) return false;
+
+  const routeStatements = factory.body.statements.filter(
+    (statement) =>
+      ts.isExpressionStatement(statement) &&
+      ts.isCallExpression(statement.expression) &&
+      ts.isIdentifier(statement.expression.expression) &&
+      statement.expression.expression.text === input.registrarName
+  );
+  if (routeStatements.length !== 1) return false;
+  const routeCall = routeStatements[0].expression;
+  const routeIndex = factory.body.statements.indexOf(routeStatements[0]);
+  if (
+    routeIndex <= 0 ||
+    routeIndex >= factory.body.statements.length - 1 ||
+    routeCall.arguments.length !== 2 ||
+    !ts.isIdentifier(routeCall.arguments[0]) ||
+    routeCall.arguments[0].text !== "app" ||
+    !ts.isObjectLiteralExpression(routeCall.arguments[1])
+  ) return false;
+
+  const properties = routeCall.arguments[1].properties;
+  if (
+    properties.some(ts.isSpreadAssignment) ||
+    properties.some(
+      (property) =>
+        "name" in property &&
+        property.name !== undefined &&
+        ts.isComputedPropertyName(property.name)
+    )
+  ) return false;
+  const parserProperties = properties.filter(
+    (property) =>
+      "name" in property &&
+      property.name !== undefined &&
+      ((ts.isIdentifier(property.name) && property.name.text === input.optionName) ||
+        (ts.isStringLiteral(property.name) && property.name.text === input.optionName))
+  );
+  if (
+    parserProperties.length !== 1 ||
+    !ts.isPropertyAssignment(parserProperties[0]) ||
+    !ts.isIdentifier(parserProperties[0].initializer) ||
+    parserProperties[0].initializer.text !== input.parserName
+  ) return false;
+
+  const registrarImportSymbol = checker.getSymbolAtLocation(registrarImport.name);
+  const registrarCallSymbol = checker.getSymbolAtLocation(routeCall.expression);
+  const parserImportSymbol = checker.getSymbolAtLocation(parserImport.name);
+  const parserUseSymbol = checker.getSymbolAtLocation(parserProperties[0].initializer);
+  if (
+    !registrarImportSymbol ||
+    registrarCallSymbol !== registrarImportSymbol ||
+    !parserImportSymbol ||
+    parserUseSymbol !== parserImportSymbol
+  ) return false;
+
+  let identifiersValid = true;
+  function validateIdentifier(node) {
+    if (ts.isIdentifier(node) && node.text === input.registrarName) {
+      if (node !== registrarImport.name && node !== routeCall.expression) {
+        identifiersValid = false;
+      }
+    }
+    if (ts.isIdentifier(node) && node.text === input.parserName) {
+      if (node !== parserImport.name && node !== parserProperties[0].initializer) {
+        identifiersValid = false;
+      }
+    }
+    ts.forEachChild(node, validateIdentifier);
+  }
+  validateIdentifier(ast);
+  return identifiersValid;
+}
+
+function checkApiWorkerLmsReadinessPrimitivesBoundary(
+  apiWorkerSource,
+  lmsSyncWriteModelSource,
+  lmsReadinessPrimitivesSource,
+  lmsReadinessPrimitivesTestSource
+) {
+  const forbiddenWorkerFragments = [
+    "type WorkerLmsReadinessHardeningInput =",
+    "function optionalLmsReadinessBoolean(",
+    "async function lmsReadinessHardeningInputFromRequest("
+  ];
+  const requiredPrimitivesFragments = [
+    "./assignmentDeliveryPrimitives",
+    "./requestPrimitives",
+    "export type WorkerLmsReadinessHardeningInput =",
+    "export function optionalLmsReadinessBoolean(",
+    "export async function lmsReadinessHardeningInputFromRequest(",
+    "Number(contentLength) > 4096",
+    "rawBody.length > 4096",
+    "optionalAssignmentDeliveryNote(parsed.note)",
+    "completeChecklist !== true",
+    "retryFailedRuns !== true",
+    "syncDeliveredAssignments !== true"
+  ];
+  const requiredTestFragments = [
+    "Worker LMS readiness primitives",
+    "preserves optional boolean values and rejects every non-boolean value",
+    "normalizes a complete readiness command without dropping explicit false values",
+    "accepts each actionable true flag and a note-only command",
+    "rejects empty, integration-only, blank-note, and all-false commands",
+    "accepts exact integration identifier and note boundaries",
+    "rejects malformed integration identifiers and unsafe or oversized notes",
+    "rejects unknown keys and tenant identity injection",
+    "rejects malformed JSON, non-object bodies, and non-JSON content",
+    "accepts Content-Length 4096 and rejects larger declarations",
+    "accepts exactly 4096 body characters and rejects larger bodies"
+  ];
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const unsafeWriteModelFragments = ["export type WorkerLmsReadinessHardeningInput ="]
+    .filter((fragment) => lmsSyncWriteModelSource.includes(fragment));
+  const missingPrimitivesFragments = requiredPrimitivesFragments.filter(
+    (fragment) => !lmsReadinessPrimitivesSource.includes(fragment)
+  );
+  const missingTestFragments = requiredTestFragments.filter(
+    (fragment) => !lmsReadinessPrimitivesTestSource.includes(fragment)
+  );
+  const workerAst = ts.createSourceFile(
+    "cloudflare/api-worker.ts",
+    apiWorkerSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const writeModelAst = ts.createSourceFile(
+    "cloudflare/api-worker/lmsSyncWriteModel.ts",
+    lmsSyncWriteModelSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const primitivesAst = ts.createSourceFile(
+    "cloudflare/api-worker/lmsReadinessPrimitives.ts",
+    lmsReadinessPrimitivesSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const astFailures = [];
+
+  function hasNamedImport(ast, modulePath, binding, typeOnly) {
+    return ast.statements.some(
+      (statement) =>
+        ts.isImportDeclaration(statement) &&
+        ts.isStringLiteral(statement.moduleSpecifier) &&
+        statement.moduleSpecifier.text === modulePath &&
+        statement.importClause?.namedBindings &&
+        ts.isNamedImports(statement.importClause.namedBindings) &&
+        statement.importClause.namedBindings.elements.some(
+          (element) =>
+            (statement.importClause.isTypeOnly || element.isTypeOnly) === typeOnly &&
+            !element.propertyName &&
+            element.name.text === binding
+        )
+    );
+  }
+
+  function hasTypeReExport(ast, modulePath, name) {
+    return ast.statements.some(
+      (statement) =>
+        ts.isExportDeclaration(statement) &&
+        statement.exportClause &&
+        ts.isNamedExports(statement.exportClause) &&
+        statement.moduleSpecifier &&
+        ts.isStringLiteral(statement.moduleSpecifier) &&
+        statement.moduleSpecifier.text === modulePath &&
+        statement.exportClause.elements.some(
+          (element) =>
+            (statement.isTypeOnly || element.isTypeOnly) &&
+            !element.propertyName &&
+            element.name.text === name
+        )
+    );
+  }
+
+  function hasExactRejectedKeySet(ast, functionName, expectedKeys) {
+    const declaration = ast.statements.find(
+      (statement) =>
+        ts.isFunctionDeclaration(statement) && statement.name?.text === functionName
+    );
+    if (!declaration?.body) return false;
+    const keys = new Set();
+    function visit(node) {
+      if (
+        ts.isBinaryExpression(node) &&
+        node.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken
+      ) {
+        if (ts.isIdentifier(node.left) && node.left.text === "key" && ts.isStringLiteral(node.right)) {
+          keys.add(node.right.text);
+        } else if (
+          ts.isStringLiteral(node.left) &&
+          ts.isIdentifier(node.right) &&
+          node.right.text === "key"
+        ) {
+          keys.add(node.left.text);
+        }
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(declaration.body);
+    return keys.size === expectedKeys.length && expectedKeys.every((key) => keys.has(key));
+  }
+
+  const expectedDeclarationDigests = {
+    WorkerLmsReadinessHardeningInput:
+      "a034d78df1bef48a720d921ef0ed83a0548dd5d0296e89dc35ad2a262930fbc2",
+    optionalLmsReadinessBoolean:
+      "1adf48efe8ed8df30f4ca24e980c0796d3faa2dfbee1022cd76f683e3879cace",
+    lmsReadinessHardeningInputFromRequest:
+      "a2f4870f5730c5e86e55846f88a8035a7dbd63a8d3f0d026055f8de6301dc745"
+  };
+  const printer = ts.createPrinter({
+    newLine: ts.NewLineKind.LineFeed,
+    removeComments: true
+  });
+  function declarationDigest(ast, name) {
+    const declaration = ast.statements.find(
+      (statement) =>
+        (ts.isFunctionDeclaration(statement) || ts.isTypeAliasDeclaration(statement)) &&
+        statement.name?.text === name
+    );
+    if (!declaration) return undefined;
+    const normalized = printer
+      .printNode(ts.EmitHint.Unspecified, declaration, ast)
+      .replace(/^export /, "");
+    return createHash("sha256").update(normalized).digest("hex");
+  }
+
+  if (workerAst.parseDiagnostics.length) astFailures.push("worker_parse_diagnostics");
+  if (writeModelAst.parseDiagnostics.length) astFailures.push("write_model_parse_diagnostics");
+  if (primitivesAst.parseDiagnostics.length) astFailures.push("primitives_parse_diagnostics");
+
+  for (const [modulePath, binding] of [
+    ["./assignmentDeliveryPrimitives", "assignmentLmsSyncPayloadError"],
+    ["./assignmentDeliveryPrimitives", "optionalAssignmentDeliveryNote"],
+    ["./requestPrimitives", "isRecord"],
+    ["./requestPrimitives", "nonEmptyString"],
+    ["./requestPrimitives", "workerPathParamPattern"]
+  ]) {
+    if (!hasNamedImport(primitivesAst, modulePath, binding, false)) {
+      astFailures.push(`primitives_runtime_import_missing:${modulePath}:${binding}`);
+    }
+  }
+  if (!hasNamedImport(
+    workerAst,
+    "./api-worker/lmsReadinessPrimitives",
+    "lmsReadinessHardeningInputFromRequest",
+    false
+  )) astFailures.push("worker_runtime_import_missing");
+  if (!hasNamedImport(
+    workerAst,
+    "./api-worker/lmsReadinessPrimitives",
+    "WorkerLmsReadinessHardeningInput",
+    true
+  )) astFailures.push("worker_type_import_missing");
+  if (!hasNamedImport(
+    writeModelAst,
+    "./lmsReadinessPrimitives",
+    "WorkerLmsReadinessHardeningInput",
+    true
+  )) astFailures.push("write_model_type_import_missing");
+  if (!hasTypeReExport(
+    writeModelAst,
+    "./lmsReadinessPrimitives",
+    "WorkerLmsReadinessHardeningInput"
+  )) astFailures.push("write_model_type_reexport_missing");
+  if (!hasExactRejectedKeySet(
+    primitivesAst,
+    "lmsReadinessHardeningInputFromRequest",
+    [
+      "completeChecklist",
+      "integrationId",
+      "note",
+      "retryFailedRuns",
+      "syncDeliveredAssignments"
+    ]
+  )) astFailures.push("request_key_allowlist_invalid");
+
+  const routeWiringInput = {
+    optionName: "inputFromRequest",
+    parserModulePath: "./api-worker/lmsReadinessPrimitives",
+    parserName: "lmsReadinessHardeningInputFromRequest",
+    registrarModulePath: "./api-worker/lmsReadinessHardeningWriteRoutes",
+    registrarName: "registerWorkerLmsReadinessHardeningWriteRoutes"
+  };
+  if (!hasExactWorkerRouteParserWiring(apiWorkerSource, routeWiringInput)) {
+    astFailures.push("route_wiring_missing");
+  }
+
+  const fixtureImports = `import { registerWorkerLmsReadinessHardeningWriteRoutes } from "./api-worker/lmsReadinessHardeningWriteRoutes";
+import { lmsReadinessHardeningInputFromRequest } from "./api-worker/lmsReadinessPrimitives";`;
+  const invalidRouteFixtures = [
+    [
+      "wrong_parser",
+      `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerLmsReadinessHardeningWriteRoutes(app, { inputFromRequest: wrongParser }); return app; }`
+    ],
+    [
+      "duplicate_registration",
+      `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerLmsReadinessHardeningWriteRoutes(app, { inputFromRequest: lmsReadinessHardeningInputFromRequest }); registerWorkerLmsReadinessHardeningWriteRoutes(app, { inputFromRequest: lmsReadinessHardeningInputFromRequest }); return app; }`
+    ],
+    [
+      "spread_override",
+      `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerLmsReadinessHardeningWriteRoutes(app, { inputFromRequest: lmsReadinessHardeningInputFromRequest, ...{ inputFromRequest: wrongParser } }); return app; }`
+    ],
+    [
+      "computed_override",
+      `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerLmsReadinessHardeningWriteRoutes(app, { inputFromRequest: lmsReadinessHardeningInputFromRequest, ["inputFrom" + "Request"]: wrongParser }); return app; }`
+    ],
+    [
+      "duplicate_property",
+      `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerLmsReadinessHardeningWriteRoutes(app, { inputFromRequest: lmsReadinessHardeningInputFromRequest, "inputFromRequest": wrongParser }); return app; }`
+    ],
+    [
+      "shorthand_property",
+      `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; const inputFromRequest = lmsReadinessHardeningInputFromRequest; registerWorkerLmsReadinessHardeningWriteRoutes(app, { inputFromRequest }); return app; }`
+    ],
+    [
+      "method_property",
+      `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerLmsReadinessHardeningWriteRoutes(app, { inputFromRequest() { return lmsReadinessHardeningInputFromRequest(new Request("https://example.test")); } }); return app; }`
+    ],
+    [
+      "dead_block",
+      `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; if (false) { registerWorkerLmsReadinessHardeningWriteRoutes(app, { inputFromRequest: lmsReadinessHardeningInputFromRequest }); } return app; }`
+    ],
+    [
+      "unreachable_after_return",
+      `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; return app; registerWorkerLmsReadinessHardeningWriteRoutes(app, { inputFromRequest: lmsReadinessHardeningInputFromRequest }); }`
+    ],
+    [
+      "namespace_import",
+      `import * as routes from "./api-worker/lmsReadinessHardeningWriteRoutes";\nimport * as parsers from "./api-worker/lmsReadinessPrimitives";\nfunction createApiWorkerApp() { const app = {}; routes.registerWorkerLmsReadinessHardeningWriteRoutes(app, { inputFromRequest: parsers.lmsReadinessHardeningInputFromRequest }); return app; }`
+    ],
+    [
+      "dynamic_import",
+      `async function createApiWorkerApp() { const app = {}; const routes = await import("./api-worker/lmsReadinessHardeningWriteRoutes"); const parsers = await import("./api-worker/lmsReadinessPrimitives"); routes.registerWorkerLmsReadinessHardeningWriteRoutes(app, { inputFromRequest: parsers.lmsReadinessHardeningInputFromRequest }); return app; }`
+    ],
+    [
+      "alternate_path",
+      `import { registerWorkerLmsReadinessHardeningWriteRoutes } from "./api-worker/../api-worker/lmsReadinessHardeningWriteRoutes";\nimport { lmsReadinessHardeningInputFromRequest } from "./api-worker/../api-worker/lmsReadinessPrimitives";\nfunction createApiWorkerApp() { const app = {}; registerWorkerLmsReadinessHardeningWriteRoutes(app, { inputFromRequest: lmsReadinessHardeningInputFromRequest }); return app; }`
+    ],
+    [
+      "conditional_return",
+      `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; if (Math.random()) return app; registerWorkerLmsReadinessHardeningWriteRoutes(app, { inputFromRequest: lmsReadinessHardeningInputFromRequest }); return app; }`
+    ],
+    [
+      "throw_before_route",
+      `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; throw new Error("blocked"); registerWorkerLmsReadinessHardeningWriteRoutes(app, { inputFromRequest: lmsReadinessHardeningInputFromRequest }); return app; }`
+    ],
+    [
+      "throw_after_route",
+      `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerLmsReadinessHardeningWriteRoutes(app, { inputFromRequest: lmsReadinessHardeningInputFromRequest }); throw new Error("blocked"); return app; }`
+    ]
+  ];
+  for (const [name, source] of invalidRouteFixtures) {
+    if (hasExactWorkerRouteParserWiring(source, routeWiringInput)) {
+      astFailures.push(`route_wiring_${name}_false_positive`);
+    }
+  }
+
+  const registrarCallGraph = routeRegistrarCallGraphEvidence({
+    registrarExportName: "registerWorkerLmsReadinessHardeningWriteRoutes",
+    registrarModuleFileName: "lmsReadinessHardeningWriteRoutes.ts"
+  });
+  if (!registrarCallGraph.valid) {
+    astFailures.push(
+      `registrar_call_graph_invalid:${registrarCallGraph.callSites.length}:${registrarCallGraph.valueReferences.length}:${registrarCallGraph.moduleReferences.length}:${registrarCallGraph.unexpectedModuleReferences.length}:${registrarCallGraph.dynamicModuleAccesses.length}`
+    );
+  }
+  for (const [name, expectedDigest] of Object.entries(expectedDeclarationDigests)) {
+    if (declarationDigest(primitivesAst, name) !== expectedDigest) {
+      astFailures.push(`declaration_digest_mismatch:${name}`);
+    }
+  }
+
+  if (
+    astFailures.length ||
+    unsafeWorkerFragments.length ||
+    unsafeWriteModelFragments.length ||
+    missingPrimitivesFragments.length ||
+    missingTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-lms-readiness-primitives-boundary", {
+      astFailures,
+      missingPrimitivesFragments,
+      missingTestFragments,
+      unsafeWorkerFragments,
+      unsafeWriteModelFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-lms-readiness-primitives-boundary", {
+    astValidated: true,
+    declarationDigests: Object.keys(expectedDeclarationDigests).length,
+    registrarCallSites: registrarCallGraph.callSites.length,
+    registrarModuleReferences: registrarCallGraph.moduleReferences.length,
+    registrarValueReferences: registrarCallGraph.valueReferences.length,
+    module: path.relative(rootDir, apiWorkerLmsReadinessPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerLmsReadinessPrimitivesTestPath)
   });
 }
 
@@ -17920,6 +18446,8 @@ async function main() {
     apiWorkerAssignmentDeliveryPrimitivesTestSource,
     apiWorkerAssignmentLmsSyncPrimitivesSource,
     apiWorkerAssignmentLmsSyncPrimitivesTestSource,
+    apiWorkerLmsReadinessPrimitivesSource,
+    apiWorkerLmsReadinessPrimitivesTestSource,
     apiWorkerAssignmentSubmissionPrimitivesSource,
     apiWorkerAssignmentSubmissionPrimitivesTestSource,
     apiWorkerAssignmentSubmissionReviewPrimitivesSource,
@@ -18214,6 +18742,8 @@ async function main() {
       fs.readFile(apiWorkerAssignmentDeliveryPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAssignmentLmsSyncPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerAssignmentLmsSyncPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerLmsReadinessPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerLmsReadinessPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAssignmentSubmissionPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerAssignmentSubmissionPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAssignmentSubmissionReviewPrimitivesPath, "utf8"),
@@ -18299,6 +18829,7 @@ async function main() {
     apiWorkerAssignmentRubricPrimitivesSource,
     apiWorkerAssignmentDeliveryPrimitivesSource,
     apiWorkerAssignmentLmsSyncPrimitivesSource,
+    apiWorkerLmsReadinessPrimitivesSource,
     apiWorkerAssignmentSubmissionPrimitivesSource,
     apiWorkerAssignmentSubmissionReviewPrimitivesSource,
     apiWorkerTemplateAssignmentPrimitivesSource,
@@ -18637,13 +19168,20 @@ async function main() {
       apiWorkerSource,
       apiWorkerSubmissionWriteModelSource,
       apiWorkerAssignmentDeliveryPrimitivesSource,
-      apiWorkerAssignmentDeliveryPrimitivesTestSource
+      apiWorkerAssignmentDeliveryPrimitivesTestSource,
+      apiWorkerLmsReadinessPrimitivesSource
     ),
     checkApiWorkerAssignmentLmsSyncPrimitivesBoundary(
       apiWorkerSource,
       apiWorkerLmsSyncWriteModelSource,
       apiWorkerAssignmentLmsSyncPrimitivesSource,
       apiWorkerAssignmentLmsSyncPrimitivesTestSource
+    ),
+    checkApiWorkerLmsReadinessPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerLmsSyncWriteModelSource,
+      apiWorkerLmsReadinessPrimitivesSource,
+      apiWorkerLmsReadinessPrimitivesTestSource
     ),
     checkApiWorkerAssignmentSubmissionPrimitivesBoundary(
       apiWorkerSource,

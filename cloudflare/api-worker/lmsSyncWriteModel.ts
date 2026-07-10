@@ -1,10 +1,12 @@
 import type { QueryResultRow } from "pg";
 import type { WorkerAssignmentLmsSyncInput } from "./assignmentLmsSyncPrimitives";
+import type { WorkerLmsReadinessHardeningInput } from "./lmsReadinessPrimitives";
 import type { PostgresClientLike, WorkerPostgresBeginStatement } from "./postgresTransaction";
 import { withWorkerPostgresTransaction } from "./postgresTransaction";
 import type { WorkerLmsSyncRetryInput } from "./lmsSyncRetryPrimitives";
 
 export type { WorkerAssignmentLmsSyncInput } from "./assignmentLmsSyncPrimitives";
+export type { WorkerLmsReadinessHardeningInput } from "./lmsReadinessPrimitives";
 export type { WorkerLmsSyncRetryInput } from "./lmsSyncRetryPrimitives";
 
 /**
@@ -172,14 +174,6 @@ export type OperationalRecordDigestRow = QueryResultRow & {
 export type WorkerAssignmentLmsSyncResult = {
   assignment: WorkerStudentAssignment;
   lmsSyncRun: LmsSyncRun;
-};
-
-export type WorkerLmsReadinessHardeningInput = {
-  completeChecklist?: boolean;
-  integrationId?: string;
-  note?: string;
-  retryFailedRuns?: boolean;
-  syncDeliveredAssignments?: boolean;
 };
 
 export type WorkerLmsReadinessHardeningResult = {
