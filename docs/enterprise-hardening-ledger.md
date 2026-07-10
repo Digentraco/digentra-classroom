@@ -32,6 +32,56 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `34a6324e` completed Slice S44aq by extracting the
+  corrected bounded access-review hardening parser and canonical
+  `WorkerAccessReviewHardeningInput` into
+  `cloudflare/api-worker/accessReviewHardeningPrimitives.ts` (83 lines). The
+  shell now imports only the creation and hardening parsers from their
+  respective primitive modules. `accessReviewWriteModel.ts` consumes and
+  re-exports both canonical request types through type-only boundaries.
+  Normalized TypeScript AST SHA-256 values for the hardening type
+  (`1c9ac353...354ce`) and corrected parser (`f150c340...28c8`) match their
+  pre-split declarations exactly.
+
+  The atomic prerequisite security fix `04b9a8b9` added an HTTP regression
+  proving non-string `completionNote` values (`null`, number, boolean, object,
+  and array) previously crossed validation, reached the PostgreSQL path, and
+  produced a 503. The corrected parser fails closed with 400
+  `invalid_request_body` before opening a DB client. Its dedicated verifier
+  check pins the corrected parser digest, the HTTP regression declaration
+  digest (`5ead6063...c7a9`), executed test identity, and parser binding-write
+  safety. That commit passed Worker verification 117/117 with 221 test files /
+  3,294 test cases and full tests 652 files / 5,960 cases; the shell was 27,596
+  lines under the unchanged 27,600 ratchet.
+
+  `accessReviewHardeningPrimitives.test.ts` captured a missing-module RED state
+  and then added eight direct cases covering canonical empty and complete
+  timestamps, omitted/blank/exact-boundary notes, non-string/short/oversized
+  notes, equal/omitted/reversed/invalid periods, exact keys and identity or
+  secret injection, malformed/non-JSON input, missing Content-Type, and exact/
+  oversized declared and actual 4,096-character envelopes. The S44aq gate
+  pins both declaration digests, complete primitive (`163dd325...7da5`) and
+  test (`4870c0e1...ee46`) semantic digests, seven canonical hardening-type
+  references, parser binding-write safety, two helper calls owned by the new
+  parser, one reachable canonical registrar, and executed eight-test identity.
+  The S44ap gate was tightened to prove one creation-parser shell import, zero
+  shell helper calls, and nine canonical creation-type references including
+  one approved wrapped use.
+
+  Local verification passed: focused primitive/route/write-model tests 66/66,
+  `npm run typecheck`, `npm run verify:cloudflare-api-worker` 118/118 with 222
+  Worker test files / 3,302 test cases, full `npm test` with 653 test files /
+  5,968 test cases, `npm run lint`, route-auth 138/138, object-auth 55/55,
+  route side-effect policy 13/13, SAST/SARIF with zero findings/warnings/
+  secrets, audit with zero vulnerabilities, exact AST parity, zero dead
+  aliases, and `git diff --check`. The shell reached 27,517 report-counted
+  lines under the unchanged 27,600 ratchet. Route guard order, Hyperdrive
+  fail-closed checks, session proof, tenant UUID resolution/RLS,
+  access-review object authorization, transaction/SQL, mutation, evidence,
+  audit, response behavior, credentials, Cloudflare state, managed PostgreSQL,
+  and production deployment did not change. Live production evidence remains
+  pending.
+
 - 2026-07-10: Commit `52a7dddd` recorded Slice S44ap continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger. The record
