@@ -32,6 +32,17 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `b023e211` recorded Slice S44az continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger. The record
+  binds runtime commit `4d3a53ea` to the missing-module RED, exact shell AST
+  parity, write-model alias parity, canonical action/input ownership, private
+  vocabulary ownership, direct parser tests, fail-closed route-wiring and
+  executed-test evidence, complete local verification, the tightened 26,800-
+  line ratchet, SecOps and scanner evidence, explicit scanner warning
+  disclosure, and the no-remote-state/no-production-deployment boundary.
+  Managed PostgreSQL and live production evidence remain pending.
+
 - 2026-07-10: Commit `4d3a53ea` completed Slice S44az by extracting the
   bounded district launch unit-action parser, private four-action vocabulary,
   and canonical `WorkerDistrictLaunchUnitAction` /
