@@ -32,6 +32,47 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `6a79a3fd` completed Slice S44as by extracting the
+  bounded user-role update parser, canonical `WorkerUserRolesInput`, and exact
+  six-role local vocabulary into
+  `cloudflare/api-worker/userRolesPrimitives.ts` (75 lines). The shell imports
+  only the parser for the existing access-control registrar;
+  `userAccessControlWriteModel.ts` type-imports and re-exports the canonical
+  input. Normalized TypeScript AST SHA-256 values for the local
+  `EnterpriseRole` type (`159ca80b...43ef`), input type
+  (`af2e1d79...9ea8`), and parser (`15623915...19cb`) match their pre-split
+  declarations exactly.
+
+  `userRolesPrimitives.test.ts` captured a missing-module RED state and then
+  added eight direct cases covering exact six-role count/order, whitespace
+  normalization, preserved duplicate entries for write-model normalization,
+  missing/non-array/empty/oversized collections, blank/unknown/non-string role
+  entries, exact keys and identity or secret injection, malformed/non-JSON
+  input, missing Content-Type, and exact/oversized declared and actual 4,096-
+  character envelopes. The S44as gate pins all three declaration digests,
+  complete primitive (`95caac9b...1f55`) and test (`b9728658...5b18`)
+  semantic digests, six canonical input-type references, zero wrapped uses,
+  parser binding-write safety, one reachable shared access-control registrar,
+  robust negative route-wiring fixtures, and executed eight-test identity. The
+  common exact-wiring analyzer now narrowly accepts a same-named explicit
+  option/parser property while still rejecting shorthand, method, spread,
+  computed, duplicate, namespace, dynamic, early-return, and unreachable
+  wiring.
+
+  Local verification passed: focused user-role parser/route/write-model plus
+  Worker tests 1,048/1,048, `npm run typecheck`,
+  `npm run verify:cloudflare-api-worker` 120/120 with 224 Worker test files /
+  3,318 test cases, full `npm test` with 655 test files / 5,984 test cases,
+  `npm run lint`, route-auth 138/138, object-auth 55/55, route side-effect
+  policy 13/13, SAST/SARIF with zero findings/warnings/secrets, audit with zero
+  vulnerabilities, exact AST parity, zero dead aliases, and `git diff
+  --check`. The shell reached 27,387 report-counted lines and the ratchet
+  tightened from 27,500 to 27,400. Route/response behavior, user-role SQL,
+  owner-role safeguards, session proof, tenant UUID resolution/RLS, object
+  authorization, transaction/mutation ordering, evidence, audit, credentials,
+  Cloudflare state, managed PostgreSQL, and production deployment did not
+  change. Live production evidence remains pending.
+
 - 2026-07-10: Commit `75e11dcc` recorded Slice S44ar continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger. The record
