@@ -1,6 +1,9 @@
 import type { QueryResultRow } from "pg";
 import type { PostgresClientLike } from "./postgresTransaction";
 import { withWorkerPostgresTransaction } from "./postgresTransaction";
+import type { WorkerAiSafetyHardeningInput } from "./aiSafetyHardeningPrimitives";
+
+export type { WorkerAiSafetyHardeningInput } from "./aiSafetyHardeningPrimitives";
 
 /**
  * `WorkerSessionAuthority` is shared with dozens of other still-inline
@@ -37,15 +40,6 @@ export type AiSafetyEvaluation = {
   resourceId: string;
   riskLevel: string;
   status: string;
-};
-
-/**
- * `WorkerAiSafetyHardeningInput` is shared with the route-level request
- * parser and stays in the entrypoint; this module defines its own
- * structurally-compatible local type.
- */
-export type WorkerAiSafetyHardeningInput = {
-  reviewNote?: string;
 };
 
 const aiSafetyEvaluationsForHardeningForUpdateSql = `

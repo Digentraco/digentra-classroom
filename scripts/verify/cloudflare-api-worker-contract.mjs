@@ -14,8 +14,8 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Revalidated at Slice S44w (2026-07-10): actual 29,122 lines.
-const apiWorkerMaxLines = 29200;
+// Revalidated at Slice S44x (2026-07-10): actual 29,059 lines.
+const apiWorkerMaxLines = 29100;
 const enterpriseApiContractPath = path.join(
   rootDir,
   "src",
@@ -167,6 +167,18 @@ const apiWorkerAiMediaLifecyclePrimitivesTestPath = path.join(
   "cloudflare",
   "api-worker",
   "aiMediaLifecyclePrimitives.test.ts"
+);
+const apiWorkerAiSafetyHardeningPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiSafetyHardeningPrimitives.ts"
+);
+const apiWorkerAiSafetyHardeningPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiSafetyHardeningPrimitives.test.ts"
 );
 const apiWorkerAiProviderConfigWriteModelPath = path.join(
   rootDir,
@@ -1625,6 +1637,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "outboxEnqueue.test.ts"),
   path.join("cloudflare", "api-worker", "aiJobSubmissionWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "aiSafetyHardeningWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "aiSafetyHardeningPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "aiJobsReadRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "aiMediaReadRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "aiMediaWriteRoutes.test.ts"),
@@ -4691,6 +4704,104 @@ function checkApiWorkerAiSafetyHardeningWriteModelBoundary(
 
   return passed("cloudflare-api-worker-ai-safety-hardening-write-model-boundary", {
     boundary: path.relative(rootDir, apiWorkerAiSafetyHardeningWriteModelPath)
+  });
+}
+
+function checkApiWorkerAiSafetyHardeningPrimitivesBoundary(
+  apiWorkerSource,
+  aiSafetyHardeningWriteModelSource,
+  aiSafetyHardeningPrimitivesSource,
+  aiSafetyHardeningPrimitivesTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/aiSafetyHardeningPrimitives",
+    "inputFromRequest: aiSafetyHardeningInputFromRequest"
+  ];
+  const forbiddenWorkerFragments = [
+    "type WorkerAiSafetyHardeningInput =",
+    "function aiSafetyHardeningReviewNote(",
+    "async function aiSafetyHardeningInputFromRequest("
+  ];
+  const requiredWriteModelFragments = [
+    "import type { WorkerAiSafetyHardeningInput } from \"./aiSafetyHardeningPrimitives\";",
+    "export type { WorkerAiSafetyHardeningInput } from \"./aiSafetyHardeningPrimitives\";"
+  ];
+  const forbiddenWriteModelFragments = [
+    "export type WorkerAiSafetyHardeningInput =",
+    "`WorkerAiSafetyHardeningInput` is shared with the route-level request"
+  ];
+  const requiredPrimitivesFragments = [
+    "./aiOutboxEventPrimitives",
+    "./requestPrimitives",
+    "./workerErrors",
+    "export type WorkerAiSafetyHardeningInput =",
+    "export function aiSafetyHardeningReviewNote(",
+    "value.trim().length > 800",
+    "/[\\u0000-\\u001F\\u007F]/.test(value)",
+    "export async function aiSafetyHardeningInputFromRequest(",
+    "Number(contentLength) > 2048",
+    "contentType.includes(\"application/json\")",
+    "rawBody.length > 2048",
+    "key !== \"reviewNote\"",
+    `assertNoOutboxSecretFields(
+    parsed,
+    () => new WorkerAuthorizationError(400, "invalid_request_body")
+  );`,
+    "aiSafetyHardeningReviewNote(parsed.reviewNote)",
+    "new WorkerAuthorizationError(400, \"invalid_request_body\")"
+  ];
+  const requiredTestFragments = [
+    "Worker AI safety hardening primitives",
+    "normalizes optional review notes",
+    "enforces review-note type, length, and control-character safety",
+    "accepts absent, blank, and normalized request notes",
+    "delegates parsed payloads to the shared secret-field guard",
+    "toHaveBeenCalledWith(",
+    "rejects malformed structures, unknown keys, and secret-bearing payloads",
+    "reviewNote: { webhookSecret: \"raw-secret\" }",
+    "enforces JSON content type and declared request bounds",
+    "accepts exactly 2048 body characters and rejects larger bodies"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingWriteModelFragments = requiredWriteModelFragments.filter(
+    (fragment) => !aiSafetyHardeningWriteModelSource.includes(fragment)
+  );
+  const unsafeWriteModelFragments = forbiddenWriteModelFragments.filter((fragment) =>
+    aiSafetyHardeningWriteModelSource.includes(fragment)
+  );
+  const missingPrimitivesFragments = requiredPrimitivesFragments.filter(
+    (fragment) => !aiSafetyHardeningPrimitivesSource.includes(fragment)
+  );
+  const missingTestFragments = requiredTestFragments.filter(
+    (fragment) => !aiSafetyHardeningPrimitivesTestSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingWriteModelFragments.length ||
+    unsafeWriteModelFragments.length ||
+    missingPrimitivesFragments.length ||
+    missingTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-ai-safety-hardening-primitives-boundary", {
+      missingPrimitivesFragments,
+      missingTestFragments,
+      missingWorkerFragments,
+      missingWriteModelFragments,
+      unsafeWorkerFragments,
+      unsafeWriteModelFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-ai-safety-hardening-primitives-boundary", {
+    module: path.relative(rootDir, apiWorkerAiSafetyHardeningPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerAiSafetyHardeningPrimitivesTestPath)
   });
 }
 
@@ -13097,6 +13208,8 @@ async function main() {
     apiWorkerAiMediaLifecycleWriteModelSource,
     apiWorkerAiMediaLifecyclePrimitivesSource,
     apiWorkerAiMediaLifecyclePrimitivesTestSource,
+    apiWorkerAiSafetyHardeningPrimitivesSource,
+    apiWorkerAiSafetyHardeningPrimitivesTestSource,
     apiWorkerAiProviderConfigWriteModelSource,
     apiWorkerAiSafetyHardeningWriteModelSource,
     apiWorkerSsoSessionWriteModelSource,
@@ -13369,6 +13482,8 @@ async function main() {
       fs.readFile(apiWorkerAiMediaLifecycleWriteModelPath, "utf8"),
       fs.readFile(apiWorkerAiMediaLifecyclePrimitivesPath, "utf8"),
       fs.readFile(apiWorkerAiMediaLifecyclePrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerAiSafetyHardeningPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerAiSafetyHardeningPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAiProviderConfigWriteModelPath, "utf8"),
       fs.readFile(apiWorkerAiSafetyHardeningWriteModelPath, "utf8"),
       fs.readFile(apiWorkerSsoSessionWriteModelPath, "utf8"),
@@ -13642,6 +13757,7 @@ async function main() {
     apiWorkerGenerateResourceWriteModelSource,
     apiWorkerAiMediaLifecycleWriteModelSource,
     apiWorkerAiMediaLifecyclePrimitivesSource,
+    apiWorkerAiSafetyHardeningPrimitivesSource,
     apiWorkerAiProviderConfigWriteModelSource,
     apiWorkerAiSafetyHardeningWriteModelSource,
     apiWorkerSsoSessionWriteModelSource,
@@ -14001,6 +14117,12 @@ async function main() {
     checkApiWorkerAiSafetyHardeningWriteModelBoundary(
       apiWorkerSource,
       apiWorkerAiSafetyHardeningWriteModelSource
+    ),
+    checkApiWorkerAiSafetyHardeningPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerAiSafetyHardeningWriteModelSource,
+      apiWorkerAiSafetyHardeningPrimitivesSource,
+      apiWorkerAiSafetyHardeningPrimitivesTestSource
     ),
     checkApiWorkerSsoSessionWriteModelBoundary(
       apiWorkerSource,
