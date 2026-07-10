@@ -2,11 +2,13 @@ import type { QueryResultRow } from "pg";
 import { isRecord, isoTimestamp, nonEmptyString } from "./requestPrimitives";
 import type { PostgresClientLike } from "./postgresTransaction";
 import { withWorkerPostgresTransaction } from "./postgresTransaction";
+import type { WorkerLaunchOperationsPolicyInput } from "./launchOperationsPolicyPrimitives";
 import type {
   WorkerWorkspaceMode,
   WorkerWorkspaceModeInput
 } from "./workspaceModePrimitives";
 
+export type { WorkerLaunchOperationsPolicyInput } from "./launchOperationsPolicyPrimitives";
 export type {
   WorkerWorkspaceMode,
   WorkerWorkspaceModeInput
@@ -160,8 +162,6 @@ export type LaunchOperationsPolicy = {
   notifyOnOverdue: boolean;
   updatedAt?: string;
 };
-
-export type WorkerLaunchOperationsPolicyInput = Omit<LaunchOperationsPolicy, "updatedAt">;
 
 const launchOperationsPolicyUpdateSql = `
 UPDATE enterprise_tenants
