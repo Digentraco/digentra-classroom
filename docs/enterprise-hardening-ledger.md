@@ -32,6 +32,16 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `75e11dcc` recorded Slice S44ar continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger. The record
+  binds runtime commit `bffca3fe` to the missing-module RED, exact normalized-
+  AST parity, canonical completion-type ownership, direct parser tests,
+  fail-closed route-wiring and test-execution evidence, complete local
+  verification, the tightened 27,500-line ratchet, and the explicit
+  no-remote-state/no-production-deployment boundary. Live production evidence
+  remains pending.
+
 - 2026-07-10: Commit `bffca3fe` completed Slice S44ar by extracting the
   bounded access-review completion parser and canonical
   `WorkerAccessReviewCompletionInput` into
