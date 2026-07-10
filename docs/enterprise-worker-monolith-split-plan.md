@@ -90,7 +90,7 @@ authority work, and feature-parallelization rules are consolidated in
 The route layer is done. This plan is exclusively about the **command/query
 layer and the shell**.
 
-### 3a. Current status (2026-07-11, commit `5b3585d3` -- Slice S44bf landed, Wave 10 continuing)
+### 3a. Current status (2026-07-11, commit `6fad076e` -- Slice S44bg landed, Wave 10 continuing)
 
 Per section 2 rule 1, the verifier report is the source of truth; this table
 is a convenience snapshot refreshed at each wave close, not a replacement for
@@ -101,22 +101,22 @@ section 2 rule 2 regardless of this table.
 
 | Metric | Value | Source |
 | --- | --- | --- |
-| `cloudflare/api-worker.ts` lines | 26,223 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
-| Total functions in entrypoint | 596 | TypeScript AST declaration audit |
-| Top-level type aliases | 259 total / 0 zero-consumer | TypeScript AST + identifier reference-count audit |
+| `cloudflare/api-worker.ts` lines | 25,993 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
+| Total functions in entrypoint | 590 | TypeScript AST declaration audit |
+| Top-level type aliases | 257 total / 0 zero-consumer | TypeScript AST + identifier reference-count audit |
 | Top-level classes | 0 | TypeScript AST declaration audit after S44b |
 | Write commands `*InPostgres` still inline | 0 | `rg -c '^async function \w+InPostgres\('` |
 | Read models `read*FromPostgres` still inline | 0 | `rg -c '^async function read\w+FromPostgres\('` |
 | SQL constants `*Sql` still inline | 86 | `rg -c '^const \w+Sql = '` |
 | Route register calls (already modular) | 113 | `rg -c 'registerWorker\w+\(app'` |
-| Files under `cloudflare/api-worker/` | 474 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
-| Worker behavior tests (contract-scoped) | 237 files / 3,432 tests, all green | `work/cloudflare-api-worker-vitest-report.json` |
-| Full repo test suite | 668 files / 6,098 tests, all green | `npm test` |
+| Files under `cloudflare/api-worker/` | 476 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
+| Worker behavior tests (contract-scoped) | 238 files / 3,443 tests, all green | `work/cloudflare-api-worker-vitest-report.json` |
+| Full repo test suite | 669 files / 6,109 tests, all green | `npm test` |
 | Route migration status | 138 canonical, 138 moved, 0 missing writes | contract report (unchanged — route layer was already done) |
-| `verify:cloudflare-api-worker` checks | 133/133 passing | contract report |
-| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44bf landed) | this plan + hardening ledger |
+| `verify:cloudflare-api-worker` checks | 134/134 passing | contract report |
+| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44bg landed) | this plan + hardening ledger |
 
-Since baseline: entrypoint down 37,831 lines (-59.1%), 745 functions removed,
+Since baseline: entrypoint down 38,061 lines (-59.4%), 751 functions removed,
 97 `*InPostgres` commands and all 40 `read*FromPostgres` models extracted, 195 SQL
 constants moved with their owners before S40, then 3 session/RBAC SQL constants
 moved with the authority boundary and 4 API idempotency SQL constants moved in
@@ -197,6 +197,7 @@ cloudflare/api-worker/
   aiOutboxClaimPrimitives.ts            ← LANDED S44bd (`a805c298`): shared claim/dispatch parser, bounded integer helper, canonical type
   aiOutboxDispatchResultPrimitives.ts   ← LANDED S44be (`6fb40506`): dispatch-result parser/types/secret-safe error validation
   aiOutboxReadQueryPrimitives.ts        ← LANDED S44bf (`5b3585d3`): outbox status/limit query parser and canonical status type
+  aiModelConfigWritePrimitives.ts       ← LANDED S44bg (`6fad076e`): model-config create/rollback parsers and canonical input types
   assignmentSubmissionPrimitives.ts  ← LANDED S44af (`1c3a6592`): submission parser/helpers/type
   assignmentSubmissionReviewPrimitives.ts ← LANDED S44ag (`7e217365`): review parser/helpers/types
 ```
@@ -1604,13 +1605,65 @@ credentials, Cloudflare remote state, managed PostgreSQL, and production
 deployment did not move. Managed PostgreSQL and live production evidence
 remain pending.
 
+S44bg (`6fad076e`) moved the AI model-config create and policy-rollback
+request parsers plus canonical `AiModelConfigWriteInput` and
+`AiModelConfigPolicyRollbackInput` into
+`aiModelConfigWritePrimitives.ts` (250 lines). The shell imports both parsers
+for the existing AI-config registrar and retains only the exported bounded-
+string helper for the still-inline provider-credential parser.
+`aiProviderConfigWriteModel.ts` now type-imports and re-exports the canonical
+inputs instead of maintaining structurally duplicated copies; model-config
+SQL, session authority, tenant GUC/RLS, transaction, mutation, readback,
+evidence, and audit ownership did not move.
+
+Before extraction, commit `503ecd88` added a real HTTP regression and corrected
+invalid provider, modality, and status vocabulary handling from a generic 503
+to a controlled 400 `invalid_request_body` before PostgreSQL. The extraction
+then preserved that corrected declaration exactly. The missing-module RED test
+became ten direct cases covering complete/default commands, every provider,
+modality, and status, strict fields, policy secret rejection, exact field and
+16,384-character envelopes for both create and rollback, malformed/missing/
+non-JSON input, oversized declared/actual bodies, and identity injection.
+Eight normalized TypeScript declaration digests match the corrected pre-split
+shell/write-model declarations. The S44bg gate pins primitive
+(`61edb162...067c`) and test (`877f07b1...d0b`) semantic digests, the retained
+HTTP regression digest (`381c06a2...3cb`), six canonical references for each
+input type, 22 exact helper call sites, parser/helper/import binding-write
+safety, two exact route wirings, one reachable registrar, 34 fail-closed
+wiring fixtures, and executed evidence for all ten direct tests plus the HTTP
+regression.
+
+Focused parser/route/write-model/model-primitive tests passed 56/56; Worker
+verification passed 134/134 with 238 files / 3,443 tests; full tests passed 669
+files / 6,109 tests; typecheck, lint, route-auth 138/138, object-auth 55/55,
+side-effect policy 13/13, SAST/SARIF with zero findings or warnings, dependency
+audit with zero vulnerabilities, SecOps provenance 30/30, Cloudflare deployment
+contract 8/8, and a local production-config Wrangler dry-run passed. Staged
+Gitleaks passed before the runtime commit. The scanner also exposed two exact
+historical prose false positives: commit `603d67dd` classified the roadmap
+finding, and post-commit verification then caught that classifier comment
+recursively; commit `1387b302` neutralized the comment and classified only its
+exact fingerprint. Final Semgrep, Gitleaks, and OSV Scanner evidence reports
+zero blocked findings or vulnerabilities, while preserving ten explicit non-
+fatal pre-existing TSX partial-parse warnings. The shell reached 25,993 lines
+and the ratchet tightened from 26,300 to 26,000, with 590 functions, 257 top-
+level type aliases, zero dead aliases, and zero classes.
+
+Apart from the prerequisite invalid-vocabulary 503-to-400 correction, route/
+response behavior, production feature flags, SQL, auth/session, tenant/RLS,
+object authorization, transaction/mutation/evidence/audit ownership,
+credentials, Cloudflare remote state, managed PostgreSQL, and production
+deployment did not change. Managed PostgreSQL and live production evidence
+remain pending; this is local/static refactor evidence, not production
+readiness approval.
+
 ## 11. Line-count ratchet gate (added in Slice S1, tightened every wave)
 
 `scripts/verify/cloudflare-api-worker-contract.mjs` has a check
 `api-worker-entrypoint-line-budget`:
 
 ```js
-const apiWorkerMaxLines = 26300; // ratchet: lower after each wave, never raise
+const apiWorkerMaxLines = 26000; // ratchet: lower after each wave, never raise
 ```
 
 - Fails when `apiWorkerSource.split("\n").length > apiWorkerMaxLines`.

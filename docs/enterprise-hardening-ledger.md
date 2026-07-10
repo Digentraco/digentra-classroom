@@ -32,6 +32,62 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-11: Commit `6fad076e` completed Slice S44bg by extracting the AI
+  model-config create and policy-rollback request parsers plus canonical
+  `AiModelConfigWriteInput` and `AiModelConfigPolicyRollbackInput` into
+  `cloudflare/api-worker/aiModelConfigWritePrimitives.ts` (250 lines). The
+  shell imports both parsers for the existing AI-config registrar and retains
+  only the bounded-string helper for the still-inline provider-credential
+  parser. `aiProviderConfigWriteModel.ts` now type-imports and re-exports the
+  canonical inputs instead of maintaining structural copies. Model-config
+  SQL, session authority, tenant GUC/RLS, transaction, mutation, readback,
+  operational-record, evidence, and audit ownership remain unchanged.
+
+  Before extraction, commit `503ecd88` added a real Worker HTTP regression and
+  corrected invalid provider, modality, and status vocabulary handling from a
+  generic 503 to a controlled 400 `invalid_request_body` before PostgreSQL.
+  The extraction preserves that corrected declaration. The missing-module RED
+  became ten direct tests covering complete and minimal commands, every
+  provider/modality/status, strict fields, policy-secret rejection, exact
+  string and 16,384-character envelope boundaries for both create and
+  rollback, malformed/missing/non-JSON requests, oversized declared and actual
+  bodies, and identity injection.
+
+  Eight normalized TypeScript declaration digests match the corrected pre-
+  split shell/write-model declarations. The S44bg gate pins primitive
+  (`61edb162...067c`), test (`877f07b1...d0b`), and retained HTTP regression
+  (`381c06a2...3cb`) semantic digests; six canonical references for each input
+  type; 22 exact helper call sites; parser/helper/import binding-write safety;
+  two exact route wirings; one reachable registrar; 34 negative wiring
+  fixtures; and executed evidence for ten direct tests plus the HTTP
+  regression. The rollback parser received its own malformed, missing,
+  content-type, exact-envelope, and oversized-envelope assertions during final
+  review rather than inheriting confidence from the create parser.
+
+  Local verification passed: focused parser/route/write-model/model-primitive
+  tests 56/56, `npm run typecheck`, Worker verification 134/134 with 238 files
+  / 3,443 tests, full `npm test` with 669 files / 6,109 tests, full lint,
+  route-auth 138/138, object-auth 55/55, side-effect policy 13/13, SAST/SARIF
+  with zero findings or warnings, dependency audit with zero vulnerabilities,
+  SecOps provenance 30/30, Cloudflare deployment contract 8/8, and a local
+  production-config Wrangler dry-run. Staged Gitleaks passed before the runtime
+  commit. The scanner found an exact historical prose false positive in the
+  roadmap; commit `603d67dd` classified only that fingerprint. Post-commit
+  scanning then caught the classifier comment itself, and commit `1387b302`
+  neutralized the comment and classified only its exact historical fingerprint.
+  Final Semgrep, Gitleaks, and OSV Scanner evidence has zero blocked findings
+  or vulnerabilities; ten non-fatal pre-existing TSX partial-parse warnings
+  remain explicit.
+
+  The shell is 25,993 lines and the monotonic ratchet tightened from 26,300 to
+  26,000, with 590 functions, 257 type aliases, zero dead aliases, and zero
+  classes. Apart from the prerequisite invalid-vocabulary 503-to-400 fix,
+  route/response behavior, production feature flags, SQL, identity/session,
+  tenant/RLS, object authorization, transaction/mutation/evidence/audit
+  ownership, credentials, Cloudflare remote state, managed PostgreSQL, and
+  production deployment did not change. Managed PostgreSQL and live production
+  evidence remain pending; this local/static result is not production approval.
+
 - 2026-07-11: Commit `d4dd9cb0` corrected the roadmap's primary Worker test
   strategy after direct inspection of `cloudflare/api-worker.test.ts` (69,691
   physical lines, 988 tests, and a direct `api-worker` entrypoint import). The
