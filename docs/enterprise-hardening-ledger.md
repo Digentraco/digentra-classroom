@@ -32,6 +32,50 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `ab7903e` completed Slice S44ac by extracting
+  `WorkerTemplateAssignmentInput`, the bounded template-assignment JSON parser,
+  and its boolean/identifier/due-date validation helpers into
+  `cloudflare/api-worker/templateAssignmentPrimitives.ts` (168 lines). The
+  module also owns `requiredTemplateAssignmentText` and
+  `templateAssignmentPayloadError`; the shell imports those canonical helpers
+  for three and two remaining call sites respectively.
+  `assignmentWriteModel.ts` now consumes and re-exports the canonical request
+  type through a type-only boundary, while the shell only injects the parser
+  into the existing template-assignment route.
+
+  `templateAssignmentPrimitives.test.ts` captured RED on the missing module and
+  added 11 direct tests covering error identity, required/optional safe text,
+  exact 120/160-character field limits, required/optional booleans, identifier
+  and due-date normalization, complete/minimal payloads, explicit false values,
+  LMS integration/sync coupling including valid true/false sync-only fallback
+  paths, malformed/non-object/non-JSON/unknown/missing input, and exact/
+  oversized declared and actual 4,096-character limits. The new fail-closed
+  boundary gate registers the test, includes the primitive in combined Worker
+  source, prevents duplicate shell/write-model ownership, and uses TypeScript
+  AST to prove the three runtime imports, exact route/parser wiring, canonical
+  type-only import/re-export, parser envelope and policy, plus exact remaining
+  shared-helper call counts. Synthetic fixtures reject type-only fake runtime
+  imports, wrong route parsers, aliased type re-exports, and compensating
+  non-call references.
+
+  Independent review found one P2 and one P3 gap in sync-only fallback coverage
+  and helper-call counting; both were closed and follow-up review returned no
+  findings. Local verification passed: focused primitive/route/write-model
+  tests 71/71, `npm run typecheck`, `npm run verify:cloudflare-api-worker`
+  104/104 with 209 behavior files / 3,190 tests, full `npm test` 640 files /
+  5,856 tests, lint with 0 errors (23 pre-existing warnings),
+  `npm audit --audit-level=high` with 0 vulnerabilities, route-auth coverage,
+  exact AST function/type parity, 653 shell functions / 293 top-level aliases /
+  0 dead aliases / 0 classes, and staged diff checks. The entrypoint reached
+  28,578 lines and the ratchet tightened from 28,800 to 28,600. The standalone
+  `verify:enterprise-sast-sarif` gate remains red because its zero-warning
+  policy rejects those same 23 pre-existing lint warnings; this slice adds no
+  warning and the repository-wide cleanup is tracked as the next separate
+  atomic control-restoration slice. No SQL, auth, tenant/RLS, route guard order,
+  transaction, LMS fallback, assignment mutation, evidence, audit, response
+  behavior, Cloudflare state, credentials, production deployment, or managed
+  PostgreSQL smoke changed. Live production evidence remains pending.
+
 - 2026-07-10: Commit `efe65af` recorded Slice S44ab continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the
