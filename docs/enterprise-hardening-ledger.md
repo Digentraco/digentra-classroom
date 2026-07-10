@@ -32,6 +32,14 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `deef0a7` recorded Slice S44ac continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `ab7903e` template-assignment primitive, direct-call-count AST gate, 28,600
+  line ratchet, local verification evidence, explicit SAST warning blocker,
+  and no-remote-state boundary survive context compaction and satisfy the
+  continuity-ledger gate.
+
 - 2026-07-10: Commit `ab7903e` completed Slice S44ac by extracting
   `WorkerTemplateAssignmentInput`, the bounded template-assignment JSON parser,
   and its boolean/identifier/due-date validation helpers into
