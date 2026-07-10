@@ -62,7 +62,7 @@ release workflows, or the Worker shell stay in the launch lane.
 | Worker contract tests | 237 files / 3,432 tests | Green at S44bf |
 | Full repository tests | 668 files / 6,098 tests | Green at S44bf |
 | Worker verifier | 30,882 lines | A second monolith |
-| Primary Worker test | 69,690 lines | A third monolith |
+| Primary Worker integration test | 69,690 lines / 988 tests | Requires ownership convergence as runtime moves; do not mechanically split it |
 
 Route registrars and PostgreSQL command/read models are substantially extracted.
 The remaining shell is mostly contracts, parsers, projection logic, row mapping,
@@ -78,7 +78,7 @@ Line count alone must no longer select slices; ownership and call graphs must.
 | Boundary validation | Improving, incomplete | Many strict primitives exist; 40 request-boundary functions remain and H2 is Partial |
 | Tenant/auth/object authorization | Strong code, Partial live proof | Clerk-first/session/RLS/object gates exist; C1/C2/H7 require real evidence |
 | Test depth | Strong | 6,098 passing tests and fail-closed verifier fixtures |
-| Test architecture | Weak-to-moderate | 69,690-line test file and slow whole-suite feedback |
+| Test architecture | Weak-to-moderate | The 69,690-line integration suite contains valuable cross-boundary proof, but domain tests must move/retire with runtime slices so duplication does not remain |
 | Static security | Moderate | Semgrep, Gitleaks, OSV, SARIF, SBOM, provenance |
 | Scanner completeness | Partial | 10 TSX partial-parse warnings; staged/untracked coverage debt |
 | Dynamic assurance | Weak | No canonical authenticated DAST, threat-model, or independent pentest closure artifact found |
@@ -124,13 +124,21 @@ Expected Worker runtime remainder: **61-95 atomic slices**. Planning baseline:
 grouping may reduce it; unrelated security boundaries must never be bundled
 merely to reduce commit count.
 
-Parallel maintainability tracks:
+Parallel maintainability work:
 
 - verifier decomposition: 6-10 parity-proven slices;
-- primary Worker test decomposition: 8-15 domain-suite slices.
+- primary Worker test **ownership convergence**, with no independent slice
+  quota: every runtime slice moves domain-specific assertions to the owning
+  module/route test, proves parity, and removes only demonstrated duplication.
+  The residual file remains a deliberately small full-entrypoint integration
+  suite.
 
-Old and new harnesses must run against identical positive/negative fixtures
-before deleting the old path.
+The primary test is not to be divided merely because it is large. Module tests
+do not replace wiring/integration proof. Its final responsibilities are app
+creation, middleware/guard order, fail-closed configuration, host/CORS/security
+headers, readiness/metrics, route dependency wiring, auth-to-tenant/RLS flow,
+and `fetch`/`queue` entrypoints. Old and new verifier harnesses must run against
+identical positive/negative fixtures before deleting the old verifier path.
 
 ## 5. Monolith Slice Protocol
 
@@ -138,7 +146,9 @@ before deleting the old path.
 2. Capture declaration/behavior parity before movement.
 3. Add a missing-module RED test.
 4. Move the smallest cohesive runtime boundary and canonical types.
-5. Move/add direct tests in the same slice.
+5. Move/add direct tests in the same slice. Classify each affected primary-file
+   test as domain-owned, route integration, or true app integration. Move or
+   retire the first two only with parity evidence; retain the third.
 6. Add executable verifier evidence, negative fixtures, type ownership,
    reachable-registrar and binding-write checks.
 7. Run focused tests, typecheck, target lint, Worker verifier, full tests/lint,
@@ -152,7 +162,8 @@ Required control improvements discovered during S44bf:
 
 - scan staged and untracked candidate source before commit;
 - eliminate all Semgrep partial-parse warnings or fail the gate closed;
-- split verifier/test monoliths without reducing negative fixtures;
+- split the verifier and converge primary-test ownership without reducing true
+  integration or negative fixtures;
 - record duration/cache evidence per test family for safe sharding.
 
 ## 6. Enterprise Critical Path
@@ -182,7 +193,8 @@ Exit:
 
 - entrypoint <=2,000 lines;
 - no business SQL, mapping, policy, parser, or queue processing in it;
-- verifier/test suites are domain-partitioned with parity evidence;
+- verifier checks are partitioned and test ownership follows runtime boundaries
+  while a focused app-integration suite remains;
 - all local enterprise gates remain green.
 
 ### Phase 2 - Identity and tenant authority (P0)
@@ -278,7 +290,8 @@ named approvers.
 ### P0 - Launch blockers
 
 1. Fresh release report/status index.
-2. Worker shell plus verifier/test decomposition.
+2. Worker shell and verifier decomposition plus integration-test ownership
+   convergence.
 3. Real Clerk/IdP and PostgreSQL session/tenant evidence.
 4. Managed DB migration, RLS/grants, restore, PITR, promotion.
 5. Eight-key AWS KMS custody/rotation/live evidence.

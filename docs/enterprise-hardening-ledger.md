@@ -35,9 +35,10 @@ context compaction.
 - 2026-07-11: Commit `a57d848e` added
   `docs/enterprise-end-to-end-roadmap.md` as the ordered cross-domain planning
   baseline. It measures the remaining Worker shell as seven architectural
-  layers, estimates 61-95 atomic runtime slices plus separate verifier/test
-  decomposition, distinguishes local/static controls from external and live-
-  evidence closure, inventories C1-C4/H1-H7 parent risk, and orders managed
+  layers, estimates 61-95 atomic runtime slices plus verifier decomposition and
+  integration-test ownership convergence, distinguishes local/static controls
+  from external and live-evidence closure, inventories C1-C4/H1-H7 parent
+  risk, and orders managed
   PostgreSQL, Clerk/IdP, AWS KMS, protected Cloudflare promotion, runtime E2E,
   observability, mobile/store, OWASP/ASVS, DAST, and independent penetration-
   test work. It also defines launch and feature lanes so product work can
