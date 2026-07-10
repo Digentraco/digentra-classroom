@@ -32,6 +32,48 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-11: Commit `a805c298` completed Slice S44bd by extracting the
+  bounded AI outbox claim parser, shared integer-body helper, and canonical
+  `AiOutboxClaimInput` into
+  `cloudflare/api-worker/aiOutboxClaimPrimitives.ts` (98 lines). The shell
+  imports the parser for both the claim and dispatch registrars and retains the
+  helper for the still-inline dispatch-result parser. `aiOutboxWriteModel.ts`
+  type-imports and re-exports the canonical claim input while retaining claim
+  locking, event SQL, session authority, tenant GUC/RLS, queue enqueue,
+  transaction, mutation, operational-record, evidence, and audit ownership.
+
+  `aiOutboxClaimPrimitives.test.ts` captured a missing-module RED state and
+  then added nine direct cases covering no-body and blank-body defaults, null
+  fallback, numeric-string normalization, exact integer and 2,048-character
+  envelope boundaries, invalid limits and stale-processing windows, malformed/
+  non-JSON input, every non-object JSON root, unknown fields, identity
+  injection, and secret-field rejection. Input (`6afd6b36...63c5`), helper
+  (`65f6632a...4de`), and parser (`01715b05...f12`) normalized TypeScript AST
+  SHA-256 digests match the pre-split shell/write-model declarations exactly.
+  The S44bd gate also pins primitive (`a7a79c14...3423`) and test
+  (`9fcd3a49...3d6b`) semantic digests, five canonical type references with
+  zero wrappers, three exact helper call sites, parser/helper/import binding-
+  write safety, two reachable canonical registrars, 20 fail-closed shared-
+  route-wiring fixtures, and executed nine-test identity.
+
+  Local verification passed: focused parser/claim/dispatch/dispatch-result/
+  write-model tests 60/60, `npm run typecheck`,
+  `npm run verify:cloudflare-api-worker` 131/131 with 235 Worker test files /
+  3,414 test cases, full `npm test` with 666 test files / 6,080 test cases,
+  `npm run lint`, route-auth 138/138, object-auth 55/55, side-effect policy
+  13/13, SAST/SARIF with zero findings or warnings, dependency audit with zero
+  vulnerabilities, SecOps provenance 30/30, Cloudflare deployment contract
+  8/8, and a local production-config Wrangler dry-run. Post-runtime-commit
+  Semgrep, Gitleaks, and OSV Scanner evidence contains zero blocked findings or
+  vulnerabilities; 10 non-fatal pre-existing TSX partial-parse warnings remain
+  explicit. The shell is 26,373 lines under the tightened 26,400-line ratchet,
+  with 600 functions, 263 type aliases, zero dead aliases, and zero classes.
+  Route and response behavior, production feature flags, outbox SQL and
+  mutation order, session proof, tenant/RLS, object authorization, queue
+  behavior, credentials, Cloudflare remote state, managed PostgreSQL, and
+  production deployment did not change. Managed PostgreSQL and live production
+  evidence remain pending.
+
 - 2026-07-10: Commit `cbed2e3a` recorded Slice S44bc continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger. The record
