@@ -32,6 +32,48 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `1d5a82ed` completed Slice S44bc by extracting the
+  bounded risk-remediation plan parser and canonical
+  `WorkerCreateRiskRemediationPlanInput` into
+  `cloudflare/api-worker/riskRemediationPlanPrimitives.ts` (113 lines). The
+  shell imports only the parser for the existing risk-remediation registrar;
+  `riskRemediationWriteModel.ts` type-imports and re-exports the canonical
+  input while retaining risk reads, session authority, tenant UUID/RLS, object
+  authorization, notification/work-order construction, transaction, mutation,
+  operational-record, evidence, and audit ownership.
+
+  `riskRemediationPlanPrimitives.test.ts` captured a missing-module RED state
+  and then added nine direct cases covering an empty command, all switches,
+  normalized risk ids and notes, preserved ordering/duplicates, exact 12-item/
+  200-character/500-character boundaries, an explicitly empty risk list,
+  blank-note omission, invalid collections/entries/switches/notes, unknown
+  fields, identity/secret injection, every non-object JSON root, malformed/non-
+  JSON input, missing Content-Type, and exact/oversized declared and actual
+  4,096-character envelopes. Input (`55114d67...49e`) and parser
+  (`577ebac0...24b`) normalized TypeScript AST SHA-256 digests match the pre-
+  split shell/write-model declarations exactly. The S44bc gate also pins
+  primitive (`59193725...6ef`) and test (`9b62ccdb...8c4`) semantic digests,
+  nine canonical type references with zero wrappers, parser/imported-helper
+  binding-write safety, one reachable canonical registrar, robust negative
+  route-wiring fixtures, and executed nine-test identity.
+
+  Local verification passed: focused parser/route/write-model tests 21/21,
+  `npm run typecheck`, `npm run verify:cloudflare-api-worker` 130/130 with 234
+  Worker test files / 3,405 test cases, full `npm test` with 665 test files /
+  6,071 test cases, `npm run lint`, route-auth 138/138, object-auth 55/55,
+  side-effect policy 13/13, SAST/SARIF with zero findings or warnings,
+  dependency audit with zero vulnerabilities, SecOps provenance 30/30,
+  Cloudflare deployment contract 8/8, and a local production-config Wrangler
+  dry-run. Post-runtime-commit Semgrep, Gitleaks, and OSV Scanner evidence
+  contains zero blocked findings or vulnerabilities; 10 non-fatal pre-existing
+  TSX partial-parse warnings remain explicit. The shell is 26,463 lines under
+  the tightened 26,500-line ratchet, with 602 functions, 264 type aliases,
+  zero dead aliases, and zero classes. Route and response behavior, production
+  feature flags, risk SQL and mutation order, session proof, tenant/RLS, object
+  authorization, credentials, Cloudflare remote state, managed PostgreSQL, and
+  production deployment did not change. Managed PostgreSQL and live production
+  evidence remain pending.
+
 - 2026-07-10: Commit `e2b7f8fa` recorded Slice S44bb continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger. The record
