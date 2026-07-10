@@ -3,6 +3,9 @@ import { isoTimestamp, isRecord, nonEmptyString, stringArray } from "./requestPr
 import type { PostgresClientLike } from "./postgresTransaction";
 import { withWorkerPostgresTransaction } from "./postgresTransaction";
 import type { GeneratedResource } from "./approvalSubmissionPrimitives";
+import type { WorkerTemplateAssignmentInput } from "./templateAssignmentPrimitives";
+
+export type { WorkerTemplateAssignmentInput } from "./templateAssignmentPrimitives";
 
 /**
  * Slice S17 (`assignmentWriteModel.ts`) extracts three functions that were
@@ -16,11 +19,12 @@ import type { GeneratedResource } from "./approvalSubmissionPrimitives";
  *
  * `EnterpriseRole`, `WorkerSessionAuthority`, `WorkerApprovalRequest`,
  * `PolicyDecision`, `WorkerTemplateLibraryItem`, `WorkerTemplateVersionSnapshot`,
- * and the three request-body input types are shared with dozens of other
+ * and the remaining request-body input types are shared with dozens of other
  * still-inline monolith flows, so this module defines its own
  * structurally-compatible local copies rather than importing the
  * monolith's, per the established "shared types stay, new module gets a
- * compatible local copy" rule. `WorkerTemplateAssignment`,
+ * compatible local copy" rule. `WorkerTemplateAssignmentInput` is imported
+ * from its canonical primitive owner. `WorkerTemplateAssignment`,
  * `WorkerTemplateAssignmentResult`, `WorkerAssignmentCreationResult`,
  * `WorkerAssignmentRubricResult`, and `WorkerAssignmentRubric` are the
  * exception: a full-file grep (including every already-extracted module)
@@ -286,16 +290,6 @@ export type WorkerStudentAssignment = Record<string, unknown> & {
   studentVisible: boolean;
   tenantId: string;
   title: string;
-};
-
-export type WorkerTemplateAssignmentInput = {
-  attachRubric: boolean;
-  classroomId: string;
-  dueAt: string;
-  lmsIntegrationId?: string;
-  publishImmediately?: boolean;
-  syncToLms?: boolean;
-  title?: string;
 };
 
 export type WorkerAssignmentCreationInput = {
