@@ -6,11 +6,13 @@ import type {
   LaunchSlaMonitorTrigger,
   WorkerLaunchSlaMonitorInput
 } from "./launchSlaMonitorPrimitives";
+import type { WorkerLaunchWorkOrderSlaReviewInput } from "./launchWorkOrderSlaReviewPrimitives";
 
 export type {
   LaunchSlaMonitorTrigger,
   WorkerLaunchSlaMonitorInput
 } from "./launchSlaMonitorPrimitives";
+export type { WorkerLaunchWorkOrderSlaReviewInput } from "./launchWorkOrderSlaReviewPrimitives";
 
 /**
  * Slice S26 (`launchWorkOrderWriteModel.ts`) extracts the launch work-order
@@ -132,12 +134,6 @@ export type WorkerLaunchWorkOrderUpdateInput = {
   ownerUserId?: string;
   priority?: LaunchWorkOrderPriority;
   status?: LaunchWorkOrderStatus;
-};
-
-export type WorkerLaunchWorkOrderSlaReviewInput = {
-  dueSoonHours?: number;
-  escalateOverdueHours?: number;
-  note?: string;
 };
 
 export type WorkerLaunchWorkOrderSlaState = {
