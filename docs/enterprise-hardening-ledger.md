@@ -32,6 +32,17 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-11: Commit `7e046006` recorded Slice S44be continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger. The record
+  binds runtime commit `6fb40506` to the missing-module RED, exact normalized-
+  AST parity, canonical dispatch-result type ownership, direct parser tests,
+  fail-closed route wiring and executed-test evidence, complete local
+  verification, the tightened monotonic 26,300-line ratchet, SecOps and scanner
+  evidence, explicit scanner warning disclosure, and the no-remote-state/no-
+  production-deployment boundary. Managed PostgreSQL and live production
+  evidence remain pending.
+
 - 2026-07-11: Commit `6fb40506` completed Slice S44be by extracting the AI
   outbox dispatch-result parser, canonical `AiOutboxDispatchResultInput` /
   `AiOutboxDispatchResultOutcome`, outcome allowlist, and secret-safe error-
