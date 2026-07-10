@@ -32,6 +32,17 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `4bdb3b01` recorded Slice S44ay continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger. The record
+  binds runtime commit `b57894df` to the missing-module RED, normalized-AST
+  parity, canonical renewal input ownership, parent adoption ownership,
+  type-only report-format dependency, direct parser tests, fail-closed route-
+  wiring and executed-test evidence, complete local verification, the tightened
+  26,900-line ratchet, SecOps and scanner evidence, explicit scanner warning
+  disclosure, and the no-remote-state/no-production-deployment boundary.
+  Managed PostgreSQL and live production evidence remain pending.
+
 - 2026-07-10: Commit `b57894df` completed Slice S44ay by extracting the
   bounded renewal-readiness hardening parser and canonical
   `WorkerRenewalReadinessHardeningInput` into
