@@ -32,6 +32,36 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `02c9efe` completed Slice S44y by extracting
+  `ApprovalStatus`, `ApprovalStatusInput`, the read-only four-status
+  vocabulary, and `approvalStatusInputFromRequest` into
+  `cloudflare/api-worker/approvalStatusPrimitives.ts`. The shell imports the
+  canonical type/set for its two existing read consumers and injects the
+  canonical parser into the approvals route.
+
+  `approvalStatusPrimitives.test.ts` captured RED on the missing module and
+  added 6 direct tests for complete vocabulary ownership, all supported status
+  values, missing/null/non-string/unsupported and unknown-field rejection,
+  malformed/non-object bodies, JSON content type, and exact/oversized
+  4,096-character bodies. The new fail-closed boundary gate registers the
+  behavior test, includes the primitive in combined Worker source, requires
+  both read consumers and route wiring, and prevents parser/type/vocabulary
+  return to the shell. AST comparison proved exact parser-body, type-shape,
+  and vocabulary-initializer parity.
+
+  Local verification passed: focused primitive/route/write-model tests 64/64,
+  `npm run typecheck`, `npm run verify:cloudflare-api-worker` 100/100 with 205
+  behavior files / 3,154 tests, full `npm test` 636 files / 5,820 tests, lint
+  with 0 errors (23 pre-existing warnings), `npm audit --audit-level=moderate`
+  with 0 vulnerabilities, 671 shell functions / 298 top-level aliases / 0 dead
+  aliases / 0 classes, and staged diff checks. The entrypoint reached 29,007
+  lines under the unchanged 29,100 ratchet. Independent slice review found no
+  findings. No SQL, tenant/RLS, approval transaction, authorization, route
+  guards, artifact synchronization, audit, response behavior, Cloudflare
+  state, credentials, production deployment, or managed PostgreSQL smoke
+  changed. Exhaustive security review and live production evidence remain
+  pending.
+
 - 2026-07-10: Commit `50d4505` recorded Slice S44x continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the
