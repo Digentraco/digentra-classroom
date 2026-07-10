@@ -32,6 +32,51 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `7372fa5` completed Slice S44ah by extracting
+  `WorkerAssignmentDeliveryInput`, the bounded assignment-delivery JSON parser,
+  the optional note validator, and the delivery/LMS error factories into
+  `cloudflare/api-worker/assignmentDeliveryPrimitives.ts` (90 lines).
+  `submissionWriteModel.ts` now consumes and re-exports the canonical request
+  type through type-only boundaries. The shell injects the moved parser into the
+  existing assignment-delivery route and imports the three helpers still used
+  by adjacent inline LMS and delivery flows. All five moved declarations are
+  TypeScript-printer equivalent to `801fdc32` HEAD; the intentionally mixed
+  delivery/LMS error paths remain unchanged.
+
+  `assignmentDeliveryPrimitives.test.ts` captured RED on the missing module and
+  added 8 direct tests covering both error identities, optional-note
+  normalization, the 500-character and control-character policies, all three
+  delivery actions, absent/blank notes, unsupported/missing/unknown input,
+  malformed/non-object/non-JSON bodies, and exact/oversized declared and actual
+  4,096-character envelopes. The new fail-closed boundary gate registers the
+  behavior test, includes the primitive in combined Worker source, prevents
+  duplicate shell/write-model ownership, proves canonical runtime/type-only
+  imports and type re-export, and pins SHA-256 digests for all four functions
+  and the request type.
+
+  Independent review iteratively found three P3 verifier/test gaps. The final
+  gate requires exact non-type imports for all primitive dependencies and one
+  effective static `inputFromRequest` assignment. Synthetic fixtures reject a
+  wrong parser, duplicate registration, spread override, computed-property
+  override, duplicate static property, aliased type re-export, and declaration
+  mutation; shorthand and method wiring also fail closed. Direct tests now
+  cover NUL and a second control character. Final follow-up review found no
+  remaining P1-P3 findings.
+
+  Local verification passed: focused primitive/route/write-model tests 83/83,
+  `npm run typecheck`, `npm run verify:cloudflare-api-worker` 108/108 with 213
+  behavior files / 3,227 tests, full `npm test` 644 files / 5,893 tests, lint
+  with 0 errors / 0 warnings, SAST/SARIF with 0 results, warnings, secret
+  findings, unsafe URIs, or violations, `npm run verify:enterprise-route-auth`
+  with 138/138 protected routes and no violations,
+  `npm audit --audit-level=moderate` with 0 vulnerabilities, exact AST parity
+  for four functions and one type, 635 shell functions / 287 aliases / 0
+  zero-consumer aliases / 0 classes, and diff checks. The shell reached 28,115
+  lines under the unchanged 28,200 ratchet. No SQL, auth, tenant/RLS, route
+  guard order, transaction, delivery mutation, evidence, audit, response
+  behavior, Cloudflare state, credentials, production deployment, or managed
+  PostgreSQL smoke changed. Live production evidence remains pending.
+
 - 2026-07-10: Commit `d8c44dc` recorded Slice S44ag continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the
