@@ -32,6 +32,14 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `9fe99d1a` recorded Slice S44ak continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `fc85890` policy-violation status primitive, declaration-digest and registrar
+  graph gate, unchanged 28,000 line ratchet, complete local test evidence, and
+  no-remote-state boundary survive context compaction and satisfy the
+  continuity-ledger gate.
+
 - 2026-07-10: Commit `fc85890f` completed Slice S44ak by extracting
   `WorkerPolicyViolationStatusInput` and the bounded policy-violation status
   request parser into `cloudflare/api-worker/policyViolationStatusPrimitives.ts`
