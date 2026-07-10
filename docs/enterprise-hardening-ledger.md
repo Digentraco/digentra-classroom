@@ -32,6 +32,55 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `3601f713` completed Slice S44ap by extracting
+  `WorkerAccessReviewCreationInput`, `accessReviewIsoInput`, and the bounded
+  access-review creation parser into
+  `cloudflare/api-worker/accessReviewCreationPrimitives.ts` (75 lines). The
+  shell imports the parser, the helper still used by the hardening parser, and
+  the canonical base type. `accessReviewWriteModel.ts` type-imports and
+  re-exports the canonical type, preserving its public contract and the
+  existing `WorkerAccessReviewHardeningInput` inheritance. Normalized
+  TypeScript AST SHA-256 values for the type (`5634f959...f0d8`), helper
+  (`389b36ac...4654`), and parser (`c691b766...884e`) match the pre-split
+  declarations exactly.
+
+  The atomic prerequisite commit `6aa139f4` first moved the shared
+  `timestampMs` helper unchanged into `requestPrimitives.ts` instead of
+  duplicating timestamp semantics. Its normalized declaration digest remained
+  `5f9ce36d...f298`. A direct RED/GREEN regression covers finite string and
+  `Date` inputs, negative timestamps, invalid dates, and non-date values. The
+  request-primitives gate now pins the exact declaration, shell import,
+  binding-write safety, test semantic digest, and executed test identity.
+
+  `accessReviewCreationPrimitives.test.ts` captured a missing-module RED state
+  and then added eight direct cases covering empty and bounded periods,
+  timezone canonicalization, equal/omitted/reversed boundaries,
+  invalid/null/blank/non-string values, exact-key and identity-injection
+  rejection, malformed/non-JSON input, missing Content-Type, and exact/
+  oversized declared and actual 2,048-character envelopes. The S44ap gate
+  pins all three declaration digests, complete primitive/test semantic
+  digests, ten canonical type references including exactly two approved
+  intersection ancestry sites, parser/helper binding-write safety, exactly two
+  remaining hardening-helper call sites, exact parser+helper import ownership,
+  one reachable canonical registrar call, and executed per-file Vitest
+  identity. Negative fixtures reject missing, aliased, and excess helper
+  imports along with wrong, duplicate, spread, computed, shorthand, method,
+  namespace, dynamic, early-return, and unreachable route wiring.
+
+  Local verification passed: focused primitive/route/write-model tests 58/58,
+  `npm run typecheck`, `npm run verify:cloudflare-api-worker` 116/116 with 221
+  Worker test files / 3,293 test cases, full `npm test` with 652 test files /
+  5,959 test cases, `npm run lint`, route-auth 138/138, object-auth 55/55,
+  route side-effect policy 13/13, SAST/SARIF with zero findings/warnings/
+  secrets, audit with zero vulnerabilities, exact AST parity, zero dead
+  aliases, and `git diff --check`. The shell reached 27,589 lines and the
+  ratchet tightened from 28,000 to 27,600. Route guard order, Hyperdrive
+  fail-closed checks, session proof, tenant UUID resolution/RLS,
+  access-review object authorization, transaction/SQL, mutation, evidence,
+  audit, response behavior, credentials, Cloudflare state, production
+  deployment, and managed PostgreSQL smoke did not change. Live production
+  evidence remains pending.
+
 - 2026-07-10: Commit `74741ecc` recorded Slice S44ao continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger. The record
