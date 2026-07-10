@@ -320,6 +320,7 @@ import { launchApprovalHardeningInputFromRequest } from "./api-worker/launchAppr
 import { adoptionReadinessHardeningInputFromRequest } from "./api-worker/adoptionReadinessHardeningPrimitives";
 import type { WorkerAdoptionReadinessHardeningInput } from "./api-worker/adoptionReadinessHardeningPrimitives";
 import { renewalReadinessHardeningInputFromRequest } from "./api-worker/renewalReadinessHardeningPrimitives";
+import { districtLaunchUnitActionInputFromRequest } from "./api-worker/districtLaunchUnitActionPrimitives";
 import { launchOperationsPolicyInputFromRequest } from "./api-worker/launchOperationsPolicyPrimitives";
 import { launchReadinessHardeningInputFromRequest } from "./api-worker/launchReadinessHardeningPrimitives";
 import { launchSlaMonitorInputFromRequest } from "./api-worker/launchSlaMonitorPrimitives";
@@ -1869,16 +1870,6 @@ type WorkerLaunchEvidencePacket = {
 };
 
 type WorkerDistrictLaunchUnitStatus = "implementation" | "active" | "paused" | "archived";
-type WorkerDistrictLaunchUnitAction =
-  | "activate_unit"
-  | "pause_unit"
-  | "create_capacity_plan"
-  | "open_review_triage";
-type WorkerDistrictLaunchUnitActionInput = {
-  action: WorkerDistrictLaunchUnitAction;
-  note?: string;
-  organizationUnitId: string;
-};
 type WorkerDistrictLaunchUnit = {
   id: string;
   name: string;
@@ -3119,12 +3110,6 @@ const launchWorkOrderSlaEventTypes = new Set<LaunchWorkOrderSlaEventType>([
   "overdue",
   "breach_escalated",
   "due_date_changed"
-]);
-const districtLaunchUnitActions = new Set<WorkerDistrictLaunchUnitAction>([
-  "activate_unit",
-  "pause_unit",
-  "create_capacity_plan",
-  "open_review_triage"
 ]);
 const customerSuccessMilestoneStatuses = new Set<WorkerCustomerSuccessMilestoneStatus>([
   "not_started",
@@ -5824,70 +5809,6 @@ async function assignmentCreationInputFromRequest(
     resource: assignmentCreationResource(parsed.resource, resourceType),
     resourceType,
     title: requiredTemplateAssignmentText(parsed.title, 120)
-  };
-}
-
-async function districtLaunchUnitActionInputFromRequest(
-  request: Request
-): Promise<WorkerDistrictLaunchUnitActionInput> {
-  const contentLength = request.headers.get("Content-Length");
-
-  if (contentLength && Number(contentLength) > 4096) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
-
-  if (contentType && !contentType.includes("application/json")) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const rawBody = await request.text();
-
-  if (rawBody.length > 4096) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  let parsed: unknown;
-
-  try {
-    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
-  } catch {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (
-    !isRecord(parsed) ||
-    !Object.prototype.hasOwnProperty.call(parsed, "organizationUnitId") ||
-    !Object.prototype.hasOwnProperty.call(parsed, "action") ||
-    Object.keys(parsed).some(
-      (key) => key !== "organizationUnitId" && key !== "action" && key !== "note"
-    )
-  ) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const organizationUnitId = typeof parsed.organizationUnitId === "string"
-    ? parsed.organizationUnitId.trim()
-    : "";
-
-  if (!organizationUnitId || !workerPathParamPattern.test(organizationUnitId)) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (
-    typeof parsed.action !== "string" ||
-    !districtLaunchUnitActions.has(parsed.action as WorkerDistrictLaunchUnitAction)
-  ) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const note = launchInputSafeText(parsed.note, 500);
-
-  return {
-    action: parsed.action as WorkerDistrictLaunchUnitAction,
-    ...(note ? { note } : {}),
-    organizationUnitId
   };
 }
 

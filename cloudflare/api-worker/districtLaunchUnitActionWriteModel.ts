@@ -1,6 +1,15 @@
 import type { QueryResultRow } from "pg";
+import type {
+  WorkerDistrictLaunchUnitAction as DistrictLaunchUnitAction,
+  WorkerDistrictLaunchUnitActionInput as DistrictLaunchUnitActionInput
+} from "./districtLaunchUnitActionPrimitives";
 import { nonEmptyString } from "./requestPrimitives";
 import { withWorkerPostgresTransaction, type PostgresClientLike } from "./postgresTransaction";
+
+export type {
+  WorkerDistrictLaunchUnitAction as DistrictLaunchUnitAction,
+  WorkerDistrictLaunchUnitActionInput as DistrictLaunchUnitActionInput
+} from "./districtLaunchUnitActionPrimitives";
 
 export type DistrictLaunchOrganizationUnitType = "district" | "school" | "department";
 export type DistrictLaunchWorkerOrganizationUnitStatus =
@@ -8,18 +17,6 @@ export type DistrictLaunchWorkerOrganizationUnitStatus =
   | "active"
   | "paused"
   | "archived";
-export type DistrictLaunchUnitAction =
-  | "activate_unit"
-  | "pause_unit"
-  | "create_capacity_plan"
-  | "open_review_triage";
-
-export type DistrictLaunchUnitActionInput = {
-  action: DistrictLaunchUnitAction;
-  note?: string;
-  organizationUnitId: string;
-};
-
 export type DistrictLaunchWorkerOrganizationUnit = {
   id: string;
   name: string;
