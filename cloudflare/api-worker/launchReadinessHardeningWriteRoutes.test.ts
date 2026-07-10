@@ -410,7 +410,7 @@ describe("Worker launch readiness hardening write route", () => {
     const harness = createRouteHarness();
     registerHarnessRoutes(harness, {
       hardenLaunchReadiness: vi.fn(async () => {
-        throw new Error("postgres://user:password@db.internal");
+        throw new Error("postgres://fixture-user:fixture-password@db.invalid");
       })
     });
 

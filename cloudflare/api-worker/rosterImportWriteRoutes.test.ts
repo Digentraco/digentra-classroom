@@ -440,7 +440,7 @@ describe("Worker roster import write route", () => {
     registerHarnessRoutes(harness, {
       readEnterpriseSnapshot,
       runRosterImport: vi.fn(async () => {
-        throw new Error("postgres://user:password@db.internal");
+        throw new Error("postgres://fixture-user:fixture-password@db.invalid");
       })
     });
 

@@ -408,7 +408,7 @@ describe("Worker IdP directory sync job write route", () => {
     registerHarnessRoutes(harness, {
       readEnterpriseSnapshot,
       upsertIdpDirectorySyncJob: vi.fn(async () => {
-        throw new Error("postgres://user:password@db.internal");
+        throw new Error("postgres://fixture-user:fixture-password@db.invalid");
       })
     });
 

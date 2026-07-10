@@ -452,7 +452,7 @@ describe("Worker IdP directory webhook write route", () => {
     const harness = createRouteHarness();
     registerHarnessRoutes(harness, {
       runIdpDirectoryWebhook: vi.fn(async () => {
-        throw new Error("postgres://user:password@db.internal secret=local-test-idp-webhook-secret-key");
+        throw new Error("postgres://fixture-user:fixture-password@db.invalid secret=local-test-idp-webhook-secret-key");
       })
     });
 

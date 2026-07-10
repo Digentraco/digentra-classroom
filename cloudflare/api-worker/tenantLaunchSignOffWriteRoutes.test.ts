@@ -375,7 +375,7 @@ describe("Worker tenant launch sign-off write route", () => {
     const harness = createRouteHarness();
     registerHarnessRoutes(harness, {
       signOffTenantLaunch: vi.fn(async () => {
-        throw new Error("postgres://user:password@db.internal");
+        throw new Error("postgres://fixture-user:fixture-password@db.invalid");
       })
     });
 

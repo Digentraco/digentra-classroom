@@ -280,7 +280,7 @@ function baseWriteInput(client: PostgresClientLike, jobInput?: Partial<WorkerSub
   return {
     audience: "digentra-classroom-api",
     config: { sessionTokenAudience: "digentra-classroom-api" },
-    connectionString: "postgres://user:pass@localhost:5432/digentra_secret",
+    connectionString: "postgres://fixture-user:fixture-pass@localhost:5432/digentra_test",
     createPostgresClient: vi.fn(() => client),
     jobInput: baseJobInput(jobInput),
     now,

@@ -455,7 +455,7 @@ describe("Worker IdP directory event retry write route", () => {
     registerHarnessRoutes(harness, {
       readEnterpriseSnapshot,
       runIdpDirectoryEventRetry: vi.fn(async () => {
-        throw new Error("postgres://user:password@db.internal");
+        throw new Error("postgres://fixture-user:fixture-password@db.invalid");
       })
     });
 

@@ -329,7 +329,7 @@ describe("Worker workspace mode write route", () => {
     const harness = createRouteHarness();
     registerHarnessRoutes(harness, {
       updateWorkspaceMode: vi.fn(async () => {
-        throw new Error("postgres://user:password@db.internal");
+        throw new Error("postgres://fixture-user:fixture-password@db.invalid");
       })
     });
 
