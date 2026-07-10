@@ -32,6 +32,36 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `e3d54fd` completed Slice S44z by extracting
+  `usageReportDateQueryParam` and `usageReportPeriodFromRequest` into
+  `cloudflare/api-worker/usageReportQueryPrimitives.ts`, with a canonical
+  `UsageReportPeriod` shape. The shell continues injecting the canonical
+  parser into the existing report route without moving its guard or read-model
+  boundaries.
+
+  `usageReportQueryPrimitives.test.ts` captured RED on the missing module and
+  added 8 direct tests for explicit timestamp normalization, period-end-only
+  30-day derivation, period-start-only current-time behavior, future-start
+  rejection, default current-time windows, duplicate parameters, blank/invalid
+  timestamps, and inverted periods. The new fail-closed boundary gate registers
+  the behavior test, includes the primitive in combined Worker source, requires
+  route wiring and every period policy, and prevents helper/parser return to the
+  shell. AST comparison proved exact helper-body, parser-body, and period-shape
+  parity.
+
+  Local verification passed: focused primitive/route/read-model tests 17/17,
+  `npm run typecheck`, `npm run verify:cloudflare-api-worker` 101/101 with 206
+  behavior files / 3,162 tests, full `npm test` 637 files / 5,828 tests, lint
+  with 0 errors (23 pre-existing warnings), `npm audit --audit-level=moderate`
+  with 0 vulnerabilities, 669 shell functions / 298 top-level aliases / 0 dead
+  aliases / 0 classes, and staged diff checks. The entrypoint reached 28,965
+  lines and the ratchet tightened from 29,100 to 29,000. Independent slice
+  review found no remaining findings after adding both period-start-only
+  branches. No SQL, tenant/RLS, report authorization, route guard order,
+  PostgreSQL read-model, evidence assembly, response behavior, Cloudflare state,
+  credentials, production deployment, or managed PostgreSQL smoke changed.
+  Exhaustive security review and live production evidence remain pending.
+
 - 2026-07-10: Commit `0840d09` recorded Slice S44y continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the
