@@ -32,6 +32,14 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `efe65af` recorded Slice S44ab continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `f5ec67c` template version/rollback primitive, independently scoped parser
+  envelopes, 28,800 line ratchet, local verification evidence, and
+  no-remote-state boundary survive context compaction and satisfy the
+  continuity-ledger gate.
+
 - 2026-07-10: Commit `f5ec67c` completed Slice S44ab by extracting
   `WorkerTemplateVersionCreationInput`, `WorkerTemplateRollbackInput`, four
   shared text/tag/timestamp validators, `templateVersionInputFromRequest`, and
