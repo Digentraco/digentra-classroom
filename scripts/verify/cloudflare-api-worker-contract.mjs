@@ -11211,6 +11211,144 @@ function staticPropertyNamesForExpression(checker, node) {
 
 let cloudflareTypeOwnershipProgramContextCache;
 
+function exactTypeUseSiteMapEvidence(expectedUseSitesByFile = {}, references = []) {
+  const expectedUseSites = new Map();
+  const malformedExpectations = [];
+  for (const [file, useSites] of Object.entries(expectedUseSitesByFile)) {
+    if (
+      !file ||
+      !Array.isArray(useSites) ||
+      useSites.some((useSite) => typeof useSite !== "string" || !useSite)
+    ) {
+      malformedExpectations.push({ file, useSites });
+      continue;
+    }
+    expectedUseSites.set(file, useSites);
+  }
+  const actualUseSites = new Map();
+  const malformedReferences = [];
+
+  for (const reference of references) {
+    if (
+      typeof reference?.file !== "string" ||
+      !reference.file ||
+      typeof reference?.useSite !== "string" ||
+      !reference.useSite
+    ) {
+      malformedReferences.push(reference);
+      continue;
+    }
+    const entries = actualUseSites.get(reference.file) ?? [];
+    entries.push(reference.useSite);
+    actualUseSites.set(reference.file, entries);
+  }
+
+  const useSiteMismatches = [];
+  for (const [file, expectedEntries] of expectedUseSites) {
+    const actualEntries = actualUseSites.get(file) ?? [];
+    const expectedCounts = new Map();
+    const actualCounts = new Map();
+    for (const useSite of expectedEntries) {
+      expectedCounts.set(useSite, (expectedCounts.get(useSite) ?? 0) + 1);
+    }
+    for (const useSite of actualEntries) {
+      actualCounts.set(useSite, (actualCounts.get(useSite) ?? 0) + 1);
+    }
+    const missingUseSites = [...expectedCounts].flatMap(([useSite, count]) =>
+      Array.from(
+        { length: Math.max(0, count - (actualCounts.get(useSite) ?? 0)) },
+        () => useSite
+      )
+    );
+    const unexpectedUseSites = [...actualCounts].flatMap(([useSite, count]) =>
+      Array.from(
+        { length: Math.max(0, count - (expectedCounts.get(useSite) ?? 0)) },
+        () => useSite
+      )
+    );
+    if (missingUseSites.length || unexpectedUseSites.length) {
+      useSiteMismatches.push({ file, missingUseSites, unexpectedUseSites });
+    }
+  }
+  const unexpectedUsageFiles = [...actualUseSites.keys()].filter(
+    (file) => !expectedUseSites.has(file)
+  );
+
+  return {
+    actualUseSites: Object.fromEntries(actualUseSites),
+    malformedExpectations,
+    malformedReferences,
+    unexpectedUsageFiles,
+    useSiteMismatches,
+    valid:
+      malformedExpectations.length === 0 &&
+      malformedReferences.length === 0 &&
+      unexpectedUsageFiles.length === 0 &&
+      useSiteMismatches.length === 0
+  };
+}
+
+function exactTypeUseSiteMapEvidenceSelfTest() {
+  const expected = {
+    "consumer-a.ts": ["site-a", "site-b", "site-b"],
+    "consumer-b.ts": ["site-c"]
+  };
+  const valid = exactTypeUseSiteMapEvidence(expected, [
+    { file: "consumer-b.ts", useSite: "site-c" },
+    { file: "consumer-a.ts", useSite: "site-b" },
+    { file: "consumer-a.ts", useSite: "site-a" },
+    { file: "consumer-a.ts", useSite: "site-b" }
+  ]);
+  const missingDuplicate = exactTypeUseSiteMapEvidence(expected, [
+    { file: "consumer-a.ts", useSite: "site-a" },
+    { file: "consumer-a.ts", useSite: "site-b" },
+    { file: "consumer-b.ts", useSite: "site-c" }
+  ]);
+  const unexpectedDuplicate = exactTypeUseSiteMapEvidence(expected, [
+    { file: "consumer-a.ts", useSite: "site-a" },
+    { file: "consumer-a.ts", useSite: "site-b" },
+    { file: "consumer-a.ts", useSite: "site-b" },
+    { file: "consumer-a.ts", useSite: "site-b" },
+    { file: "consumer-b.ts", useSite: "site-c" }
+  ]);
+  const unexpectedFile = exactTypeUseSiteMapEvidence(expected, [
+    { file: "consumer-a.ts", useSite: "site-a" },
+    { file: "consumer-a.ts", useSite: "site-b" },
+    { file: "consumer-a.ts", useSite: "site-b" },
+    { file: "consumer-b.ts", useSite: "site-c" },
+    { file: "consumer-c.ts", useSite: "site-d" }
+  ]);
+  const malformed = exactTypeUseSiteMapEvidence(expected, [
+    { file: "consumer-a.ts" }
+  ]);
+  const malformedExpectation = exactTypeUseSiteMapEvidence(
+    { "consumer-a.ts": "site-a" },
+    []
+  );
+  const emptyDefault = exactTypeUseSiteMapEvidence(undefined, []);
+  const defaultRejectsWrappedUse = exactTypeUseSiteMapEvidence(undefined, [
+    { file: "consumer-a.ts", useSite: "site-a" }
+  ]);
+
+  return (
+    valid.valid &&
+    valid.useSiteMismatches.length === 0 &&
+    valid.unexpectedUsageFiles.length === 0 &&
+    !missingDuplicate.valid &&
+    missingDuplicate.useSiteMismatches[0]?.missingUseSites.length === 1 &&
+    !unexpectedDuplicate.valid &&
+    unexpectedDuplicate.useSiteMismatches[0]?.unexpectedUseSites.length === 1 &&
+    !unexpectedFile.valid &&
+    unexpectedFile.unexpectedUsageFiles[0] === "consumer-c.ts" &&
+    !malformed.valid &&
+    malformed.malformedReferences.length === 1 &&
+    !malformedExpectation.valid &&
+    malformedExpectation.malformedExpectations.length === 1 &&
+    emptyDefault.valid &&
+    !defaultRejectsWrappedUse.valid
+  );
+}
+
 function canonicalTypeUseSiteNodeSegment(node) {
   if (ts.isSourceFile(node)) return undefined;
   if (ts.isBlock(node)) return "Block";
@@ -11541,6 +11679,10 @@ function canonicalCloudflareTypeOwnershipEvidence(input) {
     const unexpectedConsumerUsageFiles = [...actualConsumerTypeUseSites.keys()].filter(
       (file) => !expectedConsumerTypeUseSites.has(file)
     );
+    const wrappedTypeUseSiteEvidence = exactTypeUseSiteMapEvidence(
+      input.wrappedConsumerTypeUseSites,
+      wrappedCanonicalTypeUseSites
+    );
     return {
       actualConsumerTypeUseSites: Object.fromEntries(actualConsumerTypeUseSites),
       canonicalDeclarations,
@@ -11551,6 +11693,8 @@ function canonicalCloudflareTypeOwnershipEvidence(input) {
       unexpectedReferences,
       useSiteIdentitySelfTestValidated: canonicalTypeUseSiteIdentitySelfTest(),
       wrappedCanonicalTypeUseSites,
+      wrappedTypeUseSiteEvidence,
+      wrappedTypeUseSiteEvidenceSelfTestValidated: exactTypeUseSiteMapEvidenceSelfTest(),
       valid:
         canonicalDeclarations.length === 1 &&
         canonicalReferences.length > 0 &&
@@ -11559,7 +11703,8 @@ function canonicalCloudflareTypeOwnershipEvidence(input) {
         unexpectedConsumerUsageFiles.length === 0 &&
         unexpectedReferences.length === 0 &&
         canonicalTypeUseSiteIdentitySelfTest() &&
-        wrappedCanonicalTypeUseSites.length === 0
+        exactTypeUseSiteMapEvidenceSelfTest() &&
+        wrappedTypeUseSiteEvidence.valid
     };
   } catch (error) {
     return {
