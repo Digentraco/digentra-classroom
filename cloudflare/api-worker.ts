@@ -411,6 +411,11 @@ import {
   type WorkerApprovalSubmissionInput
 } from "./api-worker/approvalSubmissionPrimitives";
 import {
+  approvalStatuses,
+  approvalStatusInputFromRequest,
+  type ApprovalStatus
+} from "./api-worker/approvalStatusPrimitives";
+import {
   aiOutboxDispatchDeadLetterQueueName,
   enqueueAiOutboxDispatchQueueMessages,
   aiOutboxDispatchQueueMessageFromBody,
@@ -498,7 +503,6 @@ type EnterprisePermission =
   | "student.access";
 type EnterpriseSessionStatus = "active" | "revoked" | "expired";
 type EnterpriseDeviceTrustLevel = "managed" | "trusted" | "untrusted";
-type ApprovalStatus = "pending" | "approved" | "changes_requested" | "rejected";
 type TemplateVisibility = "private" | "school" | "district";
 type TemplateLifecycleStatus = "published" | "needs_review" | "archived";
 type TemplateGovernanceStatus = "school_safe" | "needs_review" | "blocked";
@@ -3033,10 +3037,6 @@ type WorkerAssignmentDeliveryReadiness = {
   warnings: string[];
 };
 
-type ApprovalStatusInput = {
-  status: ApprovalStatus;
-};
-
 type WorkerOperationalRecordWrite = {
   completedAt?: string | null;
   dueAt?: string | null;
@@ -3172,12 +3172,6 @@ const approvalRequestTypes = new Set<ApprovalRequestType>([
   "session_policy_exception"
 ]);
 const curriculumStandardSubjects = approvalSubmissionSubjects;
-const approvalStatuses = new Set<ApprovalStatus>([
-  "pending",
-  "approved",
-  "changes_requested",
-  "rejected"
-]);
 const adminNotificationSeverities = new Set<WorkerAdminNotificationSeverity>([
   "info",
   "warning",
@@ -4822,52 +4816,6 @@ async function approvalSubmissionInputFromRequest(
   request: Request
 ): Promise<WorkerApprovalSubmissionInput> {
   return approvalSubmissionInputFromRequestPrimitive(request, approvalSubmissionInvalidRequest);
-}
-
-async function approvalStatusInputFromRequest(request: Request): Promise<ApprovalStatusInput> {
-  const contentLength = request.headers.get("Content-Length");
-
-  if (contentLength && Number(contentLength) > 4096) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
-
-  if (contentType && !contentType.includes("application/json")) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const rawBody = await request.text();
-
-  if (rawBody.length > 4096) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  let parsed: unknown;
-
-  try {
-    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
-  } catch {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (!isRecord(parsed)) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const keys = Object.keys(parsed);
-
-  if (keys.some((key) => key !== "status")) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (!approvalStatuses.has(parsed.status as ApprovalStatus)) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  return {
-    status: parsed.status as ApprovalStatus
-  };
 }
 
 const rosterSyncJobBodyKeys = new Set([

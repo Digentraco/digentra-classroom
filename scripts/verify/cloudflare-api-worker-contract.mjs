@@ -14,7 +14,7 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Revalidated at Slice S44x (2026-07-10): actual 29,059 lines.
+// Revalidated at Slice S44y (2026-07-10): actual 29,007 lines.
 const apiWorkerMaxLines = 29100;
 const enterpriseApiContractPath = path.join(
   rootDir,
@@ -1440,6 +1440,18 @@ const apiWorkerApprovalSubmissionPrimitivesTestPath = path.join(
   "api-worker",
   "approvalSubmissionPrimitives.test.ts"
 );
+const apiWorkerApprovalStatusPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "approvalStatusPrimitives.ts"
+);
+const apiWorkerApprovalStatusPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "approvalStatusPrimitives.test.ts"
+);
 const apiWorkerFalWebhookPayloadPrimitivesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1803,6 +1815,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "aiOperationsEvidencePrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "aiProviderObservabilityPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "approvalSubmissionPrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "approvalStatusPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "falWebhookPayloadPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "generateResourcePrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "generateResourceWriteModel.test.ts"),
@@ -10450,6 +10463,84 @@ function checkApiWorkerApprovalSubmissionPrimitivesBoundary(
   });
 }
 
+function checkApiWorkerApprovalStatusPrimitivesBoundary(
+  apiWorkerSource,
+  approvalStatusPrimitivesSource,
+  approvalStatusPrimitivesTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/approvalStatusPrimitives",
+    "approvalStatusFromRequest: approvalStatusInputFromRequest",
+    "approvalStatuses.has(candidate as ApprovalStatus)",
+    "approvalStatuses.has(status as ApprovalStatus)"
+  ];
+  const forbiddenWorkerFragments = [
+    "type ApprovalStatus =",
+    "type ApprovalStatusInput =",
+    "const approvalStatuses =",
+    "async function approvalStatusInputFromRequest("
+  ];
+  const requiredPrimitivesFragments = [
+    "./requestPrimitives",
+    "./workerErrors",
+    "export type ApprovalStatus =",
+    "export type ApprovalStatusInput =",
+    "export const approvalStatuses: ReadonlySet<ApprovalStatus>",
+    "\"pending\"",
+    "\"approved\"",
+    "\"changes_requested\"",
+    "\"rejected\"",
+    "export async function approvalStatusInputFromRequest(",
+    "Number(contentLength) > 4096",
+    "contentType.includes(\"application/json\")",
+    "rawBody.length > 4096",
+    "key !== \"status\"",
+    "approvalStatuses.has(parsed.status as ApprovalStatus)",
+    "new WorkerAuthorizationError(400, \"invalid_request_body\")"
+  ];
+  const requiredTestFragments = [
+    "Worker approval status primitives",
+    "owns the complete read-only approval status vocabulary",
+    "accepts every supported approval status",
+    "rejects missing, null, non-string, unsupported, and unknown fields",
+    "tenantId: \"spoofed\"",
+    "rejects malformed and non-object JSON bodies",
+    "enforces JSON content type and declared request bounds",
+    "accepts exactly 4096 body characters and rejects larger bodies"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingPrimitivesFragments = requiredPrimitivesFragments.filter(
+    (fragment) => !approvalStatusPrimitivesSource.includes(fragment)
+  );
+  const missingTestFragments = requiredTestFragments.filter(
+    (fragment) => !approvalStatusPrimitivesTestSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingPrimitivesFragments.length ||
+    missingTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-approval-status-primitives-boundary", {
+      missingPrimitivesFragments,
+      missingTestFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-approval-status-primitives-boundary", {
+    module: path.relative(rootDir, apiWorkerApprovalStatusPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerApprovalStatusPrimitivesTestPath)
+  });
+}
+
 function checkApiWorkerFalWebhookPayloadPrimitivesBoundary(
   apiWorkerSource,
   falWebhookPayloadPrimitivesSource,
@@ -13423,6 +13514,8 @@ async function main() {
     apiWorkerAiProviderObservabilityPrimitivesTestSource,
     apiWorkerApprovalSubmissionPrimitivesSource,
     apiWorkerApprovalSubmissionPrimitivesTestSource,
+    apiWorkerApprovalStatusPrimitivesSource,
+    apiWorkerApprovalStatusPrimitivesTestSource,
     apiWorkerFalWebhookPayloadPrimitivesSource,
     apiWorkerFalWebhookPayloadPrimitivesTestSource,
     apiWorkerGenerateResourcePrimitivesSource,
@@ -13697,6 +13790,8 @@ async function main() {
       fs.readFile(apiWorkerAiProviderObservabilityPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerApprovalSubmissionPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerApprovalSubmissionPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerApprovalStatusPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerApprovalStatusPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookPayloadPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookPayloadPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerGenerateResourcePrimitivesPath, "utf8"),
@@ -13774,6 +13869,7 @@ async function main() {
     apiWorkerLmsSyncWriteModelSource,
     apiWorkerLmsSyncRetryPrimitivesSource,
     apiWorkerApprovalsWriteModelSource,
+    apiWorkerApprovalStatusPrimitivesSource,
     apiWorkerCurriculumWriteModelSource,
     apiWorkerRosterOperationsWriteModelSource,
     apiWorkerRosterImportIssuePrimitivesSource,
@@ -14079,6 +14175,11 @@ async function main() {
       apiWorkerSource,
       apiWorkerApprovalSubmissionPrimitivesSource,
       apiWorkerApprovalSubmissionPrimitivesTestSource
+    ),
+    checkApiWorkerApprovalStatusPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerApprovalStatusPrimitivesSource,
+      apiWorkerApprovalStatusPrimitivesTestSource
     ),
     checkApiWorkerFalWebhookPayloadPrimitivesBoundary(
       apiWorkerSource,
