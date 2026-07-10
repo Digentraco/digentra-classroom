@@ -32,6 +32,38 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `4b42cee` completed Slice S44x by extracting
+  `WorkerAiSafetyHardeningInput`, `aiSafetyHardeningReviewNote`, and the request
+  parser into `cloudflare/api-worker/aiSafetyHardeningPrimitives.ts` while
+  preserving the existing `assertNoOutboxSecretFields` defense. The AI safety
+  write model now consumes and re-exports the canonical input type through
+  type-only boundaries.
+
+  `aiSafetyHardeningPrimitives.test.ts` captured RED on the missing module and
+  added 7 direct tests for optional note normalization, type/length/control
+  character rejection, blank and bounded body semantics, structural and JSON
+  rejection, exact/oversized 2,048-character bodies, and direct proof that the
+  parsed payload is delegated exactly once to the shared secret-field guard.
+  The new fail-closed boundary gate requires the exact guard composition,
+  registers the test in the behavior set, includes the primitive in combined
+  Worker source, and prevents parser/helper/type return to the shell or write
+  model. AST comparison proved exact parser-body, helper-body, and type-shape
+  parity.
+
+  Local verification passed: focused primitive/route/write-model tests 26/26,
+  `npm run typecheck`, `npm run verify:cloudflare-api-worker` 99/99 with 204
+  behavior files / 3,148 tests, full `npm test` 635 files / 5,814 tests, lint
+  with 0 errors (23 pre-existing warnings), `npm audit --audit-level=moderate`
+  with 0 vulnerabilities, 672 shell functions / 300 top-level aliases / 0 dead
+  aliases / 0 classes, and staged diff checks. The entrypoint reached 29,059
+  lines and the ratchet tightened from 29,200 to 29,100. Independent slice
+  review found no remaining findings after strengthening the secret-guard
+  composition test. No SQL, tenant/RLS, AI safety governance, transaction,
+  authorization, route registration, audit, snapshot, response behavior,
+  Cloudflare state, credentials, production deployment, or managed PostgreSQL
+  smoke changed. Exhaustive security review and live production evidence remain
+  pending.
+
 - 2026-07-10: Commit `0d17575` recorded Slice S44w continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the

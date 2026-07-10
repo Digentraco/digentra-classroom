@@ -86,7 +86,7 @@ Out of scope (do not touch during this plan):
 The route layer is done. This plan is exclusively about the **command/query
 layer and the shell**.
 
-### 3a. Current status (2026-07-10, commit `740c4f0a` -- Slice S44w landed, Wave 10 continuing)
+### 3a. Current status (2026-07-10, commit `4b42ceef` -- Slice S44x landed, Wave 10 continuing)
 
 Per section 2 rule 1, the verifier report is the source of truth; this table
 is a convenience snapshot refreshed at each wave close, not a replacement for
@@ -97,22 +97,22 @@ section 2 rule 2 regardless of this table.
 
 | Metric | Value | Source |
 | --- | --- | --- |
-| `cloudflare/api-worker.ts` lines | 29,122 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
-| Total functions in entrypoint | 674 | TypeScript AST declaration audit |
-| Top-level type aliases | 301 total / 0 zero-consumer | TypeScript AST + identifier reference-count audit |
+| `cloudflare/api-worker.ts` lines | 29,059 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
+| Total functions in entrypoint | 672 | TypeScript AST declaration audit |
+| Top-level type aliases | 300 total / 0 zero-consumer | TypeScript AST + identifier reference-count audit |
 | Top-level classes | 0 | TypeScript AST declaration audit after S44b |
 | Write commands `*InPostgres` still inline | 0 | `rg -c '^async function \w+InPostgres\('` |
 | Read models `read*FromPostgres` still inline | 0 | `rg -c '^async function read\w+FromPostgres\('` |
 | SQL constants `*Sql` still inline | 86 | `rg -c '^const \w+Sql = '` |
 | Route register calls (already modular) | 113 | `rg -c 'registerWorker\w+\(app'` |
-| Files under `cloudflare/api-worker/` | 406 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
-| Worker behavior tests (contract-scoped) | 203 files / 3,141 tests, all green | `work/cloudflare-api-worker-vitest-report.json` |
-| Full repo test suite | 634 files / 5,807 tests, all green | `npm test` |
+| Files under `cloudflare/api-worker/` | 408 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
+| Worker behavior tests (contract-scoped) | 204 files / 3,148 tests, all green | `work/cloudflare-api-worker-vitest-report.json` |
+| Full repo test suite | 635 files / 5,814 tests, all green | `npm test` |
 | Route migration status | 138 canonical, 138 moved, 0 missing writes | contract report (unchanged — route layer was already done) |
-| `verify:cloudflare-api-worker` checks | 98/98 passing | contract report |
-| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44w landed) | this plan + hardening ledger |
+| `verify:cloudflare-api-worker` checks | 99/99 passing | contract report |
+| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44x landed) | this plan + hardening ledger |
 
-Since baseline: entrypoint down 34,932 lines (-54.5%), 667 functions removed,
+Since baseline: entrypoint down 34,995 lines (-54.6%), 669 functions removed,
 97 `*InPostgres` commands and all 40 `read*FromPostgres` models extracted, 195 SQL
 constants moved with their owners before S40, then 3 session/RBAC SQL constants
 moved with the authority boundary and 4 API idempotency SQL constants moved in
@@ -161,6 +161,7 @@ cloudflare/api-worker/
   dataGovernanceHardeningPrimitives.ts ← LANDED S44u (`dc1246ca`): hardening parser/type
   dataRetentionPrimitives.ts         ← LANDED S44v (`0ad5b285`): mode parser/type/vocabulary
   tenantLaunchSignOffPrimitives.ts   ← LANDED S44w (`740c4f0a`): sign-off parser/type
+  aiSafetyHardeningPrimitives.ts     ← LANDED S44x (`4b42ceef`): review-note parser/type
 ```
 
 Write-model module contract (mirrors `districtLaunchUnitActionWriteModel.ts`):
@@ -630,6 +631,14 @@ metadata and the launch readiness write model type-imports the same shape. The
 shared helper's remaining shell consumer count is now 11. Sign-off gate policy,
 authorization/quota order, transaction/RLS, customer-success persistence,
 audit, snapshot hydration, and response behavior did not move.
+S44x (`4b42ceef`) moved AI safety hardening request parsing,
+`aiSafetyHardeningReviewNote`, and `WorkerAiSafetyHardeningInput` into
+`aiSafetyHardeningPrimitives.ts`. The parser keeps its exact 2,048-character
+declared/actual body limits, JSON and exact-key checks, 800-character and
+control-character note policy, and `assertNoOutboxSecretFields` defense. The
+AI safety write model consumes and re-exports the canonical type through
+type-only boundaries. Authorization, tenant/RLS, AI safety governance,
+transaction, audit, snapshot hydration, and response behavior did not move.
 
 ## 11. Line-count ratchet gate (added in Slice S1, tightened every wave)
 
@@ -637,7 +646,7 @@ audit, snapshot hydration, and response behavior did not move.
 `api-worker-entrypoint-line-budget`:
 
 ```js
-const apiWorkerMaxLines = 29200; // ratchet: lower after each wave, never raise
+const apiWorkerMaxLines = 29100; // ratchet: lower after each wave, never raise
 ```
 
 - Fails when `apiWorkerSource.split("\n").length > apiWorkerMaxLines`.
@@ -731,6 +740,9 @@ against the same fixture/report before deleting any orchestration logic.
   (`0ad5b285`).
   S44w extracted tenant launch sign-off request parsing, reducing the
   entrypoint to 29,122 lines under the unchanged 29,200 ratchet (`740c4f0a`).
+  S44x extracted AI safety hardening review-note parsing, reducing the
+  entrypoint to 29,059 lines and tightening the ratchet to 29,100
+  (`4b42ceef`).
 - Expected trajectory (indicative, not contractual, re-baselined from the
   Wave 4 actual): W5–W6 ≈ 47k, W7 ≈ 40k, W8 ≈ 31k, W9 ≈ 27k, W10 = measured
   floor.
