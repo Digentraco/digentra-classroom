@@ -32,6 +32,13 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `3e6dc57` recorded Slice S44aa continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `ecc7c96` template-use primitive, AST-validated route/type boundary, 29,000
+  line posture, local verification evidence, and no-remote-state boundary
+  survive context compaction and satisfy the continuity-ledger gate.
+
 - 2026-07-10: Commit `ecc7c96` completed Slice S44aa by extracting
   `TemplateUseContext`, `WorkerTemplateUseInput`, the read-only four-context
   vocabulary, and `templateUseInputFromRequest` into
