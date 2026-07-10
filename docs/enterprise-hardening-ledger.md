@@ -32,6 +32,13 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `8fcef186` recorded Slice S44aj continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `3a889a4` LMS-readiness primitive, full registrar graph gate, 28,000 line
+  ratchet, complete local test evidence, and no-remote-state boundary survive
+  context compaction and satisfy the continuity-ledger gate.
+
 - 2026-07-10: Commit `3a889a4b` completed Slice S44aj by extracting
   `WorkerLmsReadinessHardeningInput`, its strict optional-boolean validator,
   and bounded LMS readiness-hardening request parsing into
