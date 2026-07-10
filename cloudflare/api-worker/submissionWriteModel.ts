@@ -1,7 +1,10 @@
 import type { QueryResultRow } from "pg";
+import type { WorkerAssignmentSubmissionInput } from "./assignmentSubmissionPrimitives";
 import { isoTimestamp, isRecord, nonEmptyString, nonNegativeInteger, stringArray } from "./requestPrimitives";
 import type { PostgresClientLike } from "./postgresTransaction";
 import { withWorkerPostgresTransaction } from "./postgresTransaction";
+
+export type { WorkerAssignmentSubmissionInput } from "./assignmentSubmissionPrimitives";
 
 /**
  * Slice S18 (`submissionWriteModel.ts`) extracts three functions that were
@@ -15,11 +18,13 @@ import { withWorkerPostgresTransaction } from "./postgresTransaction";
  *
  * `WorkerSessionAuthority`, `PolicyDecision`, `WorkerTemplateAssignmentClassroom`,
  * `WorkerLmsIntegration`, `WorkerTemplateAssignmentSecurityPolicy`,
- * `WorkerAssignmentDeliveryReadiness`, `WorkerStudentAssignment`, and the
- * request-body/result types are shared with dozens of other still-inline
- * monolith flows, so this module defines its own structurally-compatible
- * local copies rather than importing the monolith's, per the established
- * "shared types stay, new module gets a compatible local copy" rule.
+ * `WorkerAssignmentDeliveryReadiness`, `WorkerStudentAssignment`, the
+ * review/delivery request-body types, and result types are shared with dozens
+ * of other still-inline monolith flows, so this module defines its own
+ * structurally-compatible local copies rather than importing the monolith's,
+ * per the established "shared types stay, new module gets a compatible local
+ * copy" rule. The assignment-submission request type is now imported from and
+ * re-exported through its canonical primitive owner.
  *
  * `assignmentDeliveryAssignmentFromRow` (+ its private helper
  * `assignmentDeliveryClassroomIdFromSettings`), `assignmentDeliveryPolicyDecision`,
@@ -163,11 +168,6 @@ export type WorkerStudentAssignment = Record<string, unknown> & {
   studentVisible: boolean;
   tenantId: string;
   title: string;
-};
-
-export type WorkerAssignmentSubmissionInput = {
-  responseText: string;
-  studentId: string;
 };
 
 export type WorkerAssignmentSubmissionReviewRubricScoreInput = {

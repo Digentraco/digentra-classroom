@@ -1477,6 +1477,18 @@ const apiWorkerAssignmentRubricPrimitivesTestPath = path.join(
   "api-worker",
   "assignmentRubricPrimitives.test.ts"
 );
+const apiWorkerAssignmentSubmissionPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "assignmentSubmissionPrimitives.ts"
+);
+const apiWorkerAssignmentSubmissionPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "assignmentSubmissionPrimitives.test.ts"
+);
 const apiWorkerTemplateUsePrimitivesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1879,6 +1891,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "approvalSubmissionPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "approvalStatusPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "assignmentRubricPrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "assignmentSubmissionPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "templateAssignmentPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "templateUsePrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "templateVersionPrimitives.test.ts"),
@@ -10676,6 +10689,448 @@ function checkApiWorkerApprovalStatusPrimitivesBoundary(
   });
 }
 
+function checkApiWorkerAssignmentSubmissionPrimitivesBoundary(
+  apiWorkerSource,
+  submissionWriteModelSource,
+  assignmentSubmissionPrimitivesSource,
+  assignmentSubmissionPrimitivesTestSource
+) {
+  const forbiddenWorkerFragments = [
+    "type WorkerAssignmentSubmissionInput =",
+    "function assignmentSubmissionPayloadError(",
+    "function assignmentSubmissionText(",
+    "function assignmentSubmissionIdentifier(",
+    "async function assignmentSubmissionInputFromRequest("
+  ];
+  const requiredPrimitivesFragments = [
+    "./approvalSubmissionPrimitives",
+    "./requestPrimitives",
+    "./workerErrors",
+    "export type WorkerAssignmentSubmissionInput =",
+    "export function assignmentSubmissionPayloadError(",
+    "export function assignmentSubmissionText(",
+    "export function assignmentSubmissionIdentifier(",
+    "export async function assignmentSubmissionInputFromRequest(",
+    "approvalSubmissionSafeTextPattern.test(value)",
+    "workerPathParamPattern.test(candidate)",
+    "Number(contentLength) > 8192",
+    "contentType.includes(\"application/json\")",
+    "rawBody.length > 8192",
+    "assignmentSubmissionText(parsed.responseText, 4000)",
+    "assignmentSubmissionIdentifier(parsed.studentId)",
+    "new WorkerAuthorizationError(status, code)"
+  ];
+  const requiredTestFragments = [
+    "Worker assignment submission primitives",
+    "preserves the assignment submission error identity",
+    "normalizes safe response text and identifiers at exact boundaries",
+    "parses and normalizes the complete submission payload",
+    "accepts every exact parser field maximum",
+    "rejects malformed, non-object, unknown, missing, and invalid fields",
+    "rejects non-JSON content types",
+    "accepts Content-Length 8192 and rejects larger declarations",
+    "accepts exactly 8192 body characters and rejects larger bodies"
+  ];
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingPrimitivesFragments = requiredPrimitivesFragments.filter(
+    (fragment) => !assignmentSubmissionPrimitivesSource.includes(fragment)
+  );
+  const missingTestFragments = requiredTestFragments.filter(
+    (fragment) => !assignmentSubmissionPrimitivesTestSource.includes(fragment)
+  );
+  const unsafeWriteModelFragments = ["export type WorkerAssignmentSubmissionInput ="]
+    .filter((fragment) => submissionWriteModelSource.includes(fragment));
+  const workerAst = ts.createSourceFile(
+    "cloudflare/api-worker.ts",
+    apiWorkerSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const submissionWriteModelAst = ts.createSourceFile(
+    "cloudflare/api-worker/submissionWriteModel.ts",
+    submissionWriteModelSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const primitivesAst = ts.createSourceFile(
+    "cloudflare/api-worker/assignmentSubmissionPrimitives.ts",
+    assignmentSubmissionPrimitivesSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const typeOnlyRuntimeImportFixtureAst = ts.createSourceFile(
+    "assignment-submission-type-only-import-fixture.ts",
+    'import { type assignmentSubmissionInputFromRequest } from "./api-worker/assignmentSubmissionPrimitives";',
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const wrongRouteFixtureAst = ts.createSourceFile(
+    "assignment-submission-wrong-route-fixture.ts",
+    `registerWorkerAssignmentSubmissionWriteRoutes(app, {
+  inputFromRequest: assignmentSubmissionReviewInputFromRequest
+});`,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const aliasedReExportFixtureAst = ts.createSourceFile(
+    "assignment-submission-aliased-reexport-fixture.ts",
+    'export type { OtherInput as WorkerAssignmentSubmissionInput } from "./assignmentSubmissionPrimitives";',
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const expandedAllowlistFixtureAst = ts.createSourceFile(
+    "assignment-submission-expanded-allowlist-fixture.ts",
+    `export async function assignmentSubmissionInputFromRequest(request: Request) {
+  const parsed = await request.json();
+  if (Object.keys(parsed).some((key) =>
+    key !== "responseText" && key !== "studentId" && key !== "tenantId"
+  )) throw new Error("invalid");
+}`,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const nonCallReferenceFixtureAst = ts.createSourceFile(
+    "assignment-submission-non-call-reference-fixture.ts",
+    `const one = assignmentSubmissionPayloadError;
+const two = assignmentSubmissionText;
+const three = assignmentSubmissionIdentifier;`,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const astFailures = [];
+
+  function hasNamedImport(input) {
+    return input.ast.statements.some((statement) => {
+      if (
+        !ts.isImportDeclaration(statement) ||
+        !ts.isStringLiteral(statement.moduleSpecifier) ||
+        statement.moduleSpecifier.text !== input.modulePath ||
+        !statement.importClause?.namedBindings ||
+        !ts.isNamedImports(statement.importClause.namedBindings)
+      ) {
+        return false;
+      }
+
+      return statement.importClause.namedBindings.elements.some(
+        (element) =>
+          (statement.importClause.isTypeOnly || element.isTypeOnly) === input.typeOnly &&
+          element.name.text === input.binding &&
+          (element.propertyName?.text ?? element.name.text) === input.exported
+      );
+    });
+  }
+
+  function hasTypeReExport(ast, modulePath, name) {
+    return ast.statements.some(
+      (statement) =>
+        ts.isExportDeclaration(statement) &&
+        statement.exportClause &&
+        ts.isNamedExports(statement.exportClause) &&
+        statement.moduleSpecifier &&
+        ts.isStringLiteral(statement.moduleSpecifier) &&
+        statement.moduleSpecifier.text === modulePath &&
+        statement.exportClause.elements.some(
+          (element) =>
+            (statement.isTypeOnly || element.isTypeOnly) &&
+            element.name.text === name &&
+            (element.propertyName?.text ?? element.name.text) === name
+        )
+    );
+  }
+
+  function hasRouteParserWiring(ast, parserName) {
+    let wired = false;
+
+    function visit(node) {
+      if (
+        ts.isCallExpression(node) &&
+        ts.isIdentifier(node.expression) &&
+        node.expression.text === "registerWorkerAssignmentSubmissionWriteRoutes" &&
+        node.arguments.length >= 2 &&
+        ts.isObjectLiteralExpression(node.arguments[1])
+      ) {
+        wired = node.arguments[1].properties.some(
+          (property) =>
+            ts.isPropertyAssignment(property) &&
+            ((ts.isIdentifier(property.name) && property.name.text === "inputFromRequest") ||
+              (ts.isStringLiteral(property.name) && property.name.text === "inputFromRequest")) &&
+            ts.isIdentifier(property.initializer) &&
+            property.initializer.text === parserName
+        );
+      }
+
+      if (!wired) ts.forEachChild(node, visit);
+    }
+
+    visit(ast);
+    return wired;
+  }
+
+  function exportedFunctionHas(ast, functionName, fragments) {
+    const declaration = ast.statements.find(
+      (statement) => ts.isFunctionDeclaration(statement) && statement.name?.text === functionName
+    );
+
+    if (
+      !declaration ||
+      !ts.isFunctionDeclaration(declaration) ||
+      !declaration.body ||
+      !declaration.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)
+    ) {
+      return false;
+    }
+
+    const bodySource = declaration.body.getText(ast);
+    return fragments.every((fragment) => bodySource.includes(fragment));
+  }
+
+  function hasExactRejectedKeySet(ast, functionName, expectedKeys) {
+    const declaration = ast.statements.find(
+      (statement) => ts.isFunctionDeclaration(statement) && statement.name?.text === functionName
+    );
+
+    if (!declaration || !ts.isFunctionDeclaration(declaration) || !declaration.body) {
+      return false;
+    }
+
+    const keys = new Set();
+
+    function visit(node) {
+      if (
+        ts.isBinaryExpression(node) &&
+        node.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken
+      ) {
+        if (ts.isIdentifier(node.left) && node.left.text === "key" && ts.isStringLiteral(node.right)) {
+          keys.add(node.right.text);
+        } else if (
+          ts.isStringLiteral(node.left) &&
+          ts.isIdentifier(node.right) &&
+          node.right.text === "key"
+        ) {
+          keys.add(node.left.text);
+        }
+      }
+
+      ts.forEachChild(node, visit);
+    }
+
+    visit(declaration.body);
+    return keys.size === expectedKeys.length && expectedKeys.every((key) => keys.has(key));
+  }
+
+  function hasSubmissionInputType(ast) {
+    const declaration = ast.statements.find(
+      (statement) => ts.isTypeAliasDeclaration(statement) &&
+        statement.name.text === "WorkerAssignmentSubmissionInput"
+    );
+
+    if (
+      !declaration ||
+      !ts.isTypeAliasDeclaration(declaration) ||
+      !ts.isTypeLiteralNode(declaration.type) ||
+      !declaration.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)
+    ) {
+      return false;
+    }
+
+    const properties = declaration.type.members.filter(ts.isPropertySignature);
+    const names = properties.map((property) =>
+      ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)
+        ? property.name.text
+        : ""
+    );
+    return properties.length === 2 &&
+      names.includes("responseText") &&
+      names.includes("studentId") &&
+      properties.every(
+        (property) => !property.questionToken && property.type?.kind === ts.SyntaxKind.StringKeyword
+      );
+  }
+
+  function callExpressionCount(ast, name) {
+    let count = 0;
+
+    function visit(node) {
+      if (
+        ts.isCallExpression(node) &&
+        ts.isIdentifier(node.expression) &&
+        node.expression.text === name
+      ) {
+        count += 1;
+      }
+      ts.forEachChild(node, visit);
+    }
+
+    visit(ast);
+    return count;
+  }
+
+  if (workerAst.parseDiagnostics.length) astFailures.push("worker_parse_diagnostics");
+  if (submissionWriteModelAst.parseDiagnostics.length) {
+    astFailures.push("submission_write_model_parse_diagnostics");
+  }
+  if (primitivesAst.parseDiagnostics.length) astFailures.push("primitives_parse_diagnostics");
+
+  for (const binding of [
+    "assignmentSubmissionIdentifier",
+    "assignmentSubmissionInputFromRequest",
+    "assignmentSubmissionPayloadError",
+    "assignmentSubmissionText"
+  ]) {
+    if (!hasNamedImport({
+      ast: workerAst,
+      binding,
+      exported: binding,
+      modulePath: "./api-worker/assignmentSubmissionPrimitives",
+      typeOnly: false
+    })) {
+      astFailures.push(`runtime_import_missing:${binding}`);
+    }
+  }
+  if (hasNamedImport({
+    ast: typeOnlyRuntimeImportFixtureAst,
+    binding: "assignmentSubmissionInputFromRequest",
+    exported: "assignmentSubmissionInputFromRequest",
+    modulePath: "./api-worker/assignmentSubmissionPrimitives",
+    typeOnly: false
+  })) {
+    astFailures.push("runtime_import_type_only_false_positive");
+  }
+  if (!hasNamedImport({
+    ast: submissionWriteModelAst,
+    binding: "WorkerAssignmentSubmissionInput",
+    exported: "WorkerAssignmentSubmissionInput",
+    modulePath: "./assignmentSubmissionPrimitives",
+    typeOnly: true
+  })) {
+    astFailures.push("write_model_type_import_missing");
+  }
+  if (!hasTypeReExport(
+    submissionWriteModelAst,
+    "./assignmentSubmissionPrimitives",
+    "WorkerAssignmentSubmissionInput"
+  )) {
+    astFailures.push("write_model_type_reexport_missing");
+  }
+  if (hasTypeReExport(
+    aliasedReExportFixtureAst,
+    "./assignmentSubmissionPrimitives",
+    "WorkerAssignmentSubmissionInput"
+  )) {
+    astFailures.push("type_reexport_alias_false_positive");
+  }
+  if (!hasRouteParserWiring(workerAst, "assignmentSubmissionInputFromRequest")) {
+    astFailures.push("route_wiring_missing");
+  }
+  if (hasRouteParserWiring(wrongRouteFixtureAst, "assignmentSubmissionInputFromRequest")) {
+    astFailures.push("route_wiring_false_positive");
+  }
+  if (!hasSubmissionInputType(primitivesAst)) astFailures.push("input_type_shape_invalid");
+  if (!exportedFunctionHas(
+    primitivesAst,
+    "assignmentSubmissionText",
+    [
+      'typeof value !== "string"',
+      "!value.trim()",
+      "value.trim().length > maxLength",
+      "approvalSubmissionSafeTextPattern.test(value)",
+      'assignmentSubmissionPayloadError(400, "invalid_request_body")',
+      "return value.trim()"
+    ]
+  )) {
+    astFailures.push("text_policy_missing");
+  }
+  if (!exportedFunctionHas(
+    primitivesAst,
+    "assignmentSubmissionIdentifier",
+    [
+      "assignmentSubmissionText(value, 160)",
+      "workerPathParamPattern.test(candidate)",
+      'assignmentSubmissionPayloadError(400, "invalid_request_body")'
+    ]
+  )) {
+    astFailures.push("identifier_policy_missing");
+  }
+  if (!exportedFunctionHas(
+    primitivesAst,
+    "assignmentSubmissionInputFromRequest",
+    [
+      'request.headers.get("Content-Length")',
+      "Number(contentLength) > 8192",
+      'request.headers.get("Content-Type")',
+      'contentType.includes("application/json")',
+      "await request.text()",
+      "rawBody.length > 8192",
+      "JSON.parse(rawBody)",
+      "isRecord(parsed)",
+      "Object.keys(parsed).some",
+      "assignmentSubmissionText(parsed.responseText, 4000)",
+      "assignmentSubmissionIdentifier(parsed.studentId)"
+    ]
+  )) {
+    astFailures.push("parser_envelope_or_policy_missing");
+  }
+  if (!hasExactRejectedKeySet(
+    primitivesAst,
+    "assignmentSubmissionInputFromRequest",
+    ["responseText", "studentId"]
+  )) {
+    astFailures.push("parser_allowlist_invalid");
+  }
+  if (hasExactRejectedKeySet(
+    expandedAllowlistFixtureAst,
+    "assignmentSubmissionInputFromRequest",
+    ["responseText", "studentId"]
+  )) {
+    astFailures.push("allowlist_expansion_false_positive");
+  }
+  const expectedShellCallCounts = {
+    assignmentSubmissionIdentifier: 1,
+    assignmentSubmissionPayloadError: 10,
+    assignmentSubmissionText: 2
+  };
+  for (const [name, expectedCount] of Object.entries(expectedShellCallCounts)) {
+    if (callExpressionCount(workerAst, name) !== expectedCount) {
+      astFailures.push(`shell_call_count_invalid:${name}`);
+    }
+    if (callExpressionCount(nonCallReferenceFixtureAst, name) !== 0) {
+      astFailures.push(`shell_call_count_non_call_false_positive:${name}`);
+    }
+  }
+
+  if (
+    astFailures.length ||
+    unsafeWorkerFragments.length ||
+    missingPrimitivesFragments.length ||
+    missingTestFragments.length ||
+    unsafeWriteModelFragments.length
+  ) {
+    return failed("cloudflare-api-worker-assignment-submission-primitives-boundary", {
+      astFailures,
+      missingPrimitivesFragments,
+      missingTestFragments,
+      unsafeWorkerFragments,
+      unsafeWriteModelFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-assignment-submission-primitives-boundary", {
+    astValidated: true,
+    module: path.relative(rootDir, apiWorkerAssignmentSubmissionPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerAssignmentSubmissionPrimitivesTestPath)
+  });
+}
+
 function checkApiWorkerAssignmentRubricPrimitivesBoundary(
   apiWorkerSource,
   assignmentWriteModelSource,
@@ -15162,6 +15617,8 @@ async function main() {
     apiWorkerApprovalStatusPrimitivesTestSource,
     apiWorkerAssignmentRubricPrimitivesSource,
     apiWorkerAssignmentRubricPrimitivesTestSource,
+    apiWorkerAssignmentSubmissionPrimitivesSource,
+    apiWorkerAssignmentSubmissionPrimitivesTestSource,
     apiWorkerTemplateAssignmentPrimitivesSource,
     apiWorkerTemplateAssignmentPrimitivesTestSource,
     apiWorkerTemplateUsePrimitivesSource,
@@ -15448,6 +15905,8 @@ async function main() {
       fs.readFile(apiWorkerApprovalStatusPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAssignmentRubricPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerAssignmentRubricPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerAssignmentSubmissionPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerAssignmentSubmissionPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerTemplateAssignmentPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerTemplateAssignmentPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerTemplateUsePrimitivesPath, "utf8"),
@@ -15527,6 +15986,7 @@ async function main() {
     apiWorkerSsoGovernanceWriteModelSource,
     apiWorkerTemplateWriteModelSource,
     apiWorkerAssignmentRubricPrimitivesSource,
+    apiWorkerAssignmentSubmissionPrimitivesSource,
     apiWorkerTemplateAssignmentPrimitivesSource,
     apiWorkerTemplateUsePrimitivesSource,
     apiWorkerTemplateVersionPrimitivesSource,
@@ -15858,6 +16318,12 @@ async function main() {
       apiWorkerAssignmentWriteModelSource,
       apiWorkerAssignmentRubricPrimitivesSource,
       apiWorkerAssignmentRubricPrimitivesTestSource
+    ),
+    checkApiWorkerAssignmentSubmissionPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerSubmissionWriteModelSource,
+      apiWorkerAssignmentSubmissionPrimitivesSource,
+      apiWorkerAssignmentSubmissionPrimitivesTestSource
     ),
     checkApiWorkerTemplateAssignmentPrimitivesBoundary(
       apiWorkerSource,
