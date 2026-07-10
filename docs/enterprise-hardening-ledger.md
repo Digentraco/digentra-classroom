@@ -32,6 +32,43 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `ddca206b` completed Slice S44an by extracting
+  `LaunchSlaMonitorTrigger`, `WorkerLaunchSlaMonitorInput`, and the bounded
+  launch SLA monitor request parser into
+  `cloudflare/api-worker/launchSlaMonitorPrimitives.ts` (64 lines).
+  `launchWorkOrderWriteModel.ts` now consumes and re-exports both canonical
+  types through type-only boundaries, while the shell injects only the parser
+  into the existing SLA monitor route. Normalized TypeScript AST SHA-256
+  values for the trigger type (`45bb24d7...d1c2`), request type
+  (`75a5070e...8a69`), and parser (`949a02e4...4275`) match the pre-split
+  declarations exactly.
+
+  `launchSlaMonitorPrimitives.test.ts` first captured a missing-module RED
+  state and then added eight direct test cases covering empty/manual/scheduled
+  commands, note trimming, blank and exact 500-character notes, invalid
+  triggers and notes, exact-key and identity-injection rejection,
+  malformed/non-JSON input, missing Content-Type, and exact/oversized declared
+  and actual 4,096-character envelopes. The S44an gate pins all three
+  declaration digests, complete primitive/test semantic digests, exact
+  complete-ancestry TypeChecker ownership, parser binding-write safety, one
+  reachable canonical registrar call, the shared launch-text shell consumer
+  ratchet, and the executed eight-test identity from the v1-compatible
+  dot+JSON behavior report.
+
+  Local verification passed: focused primitive/route/write-model tests 22/22,
+  `npm run typecheck`, `npm run verify:cloudflare-api-worker` 114/114 with 219
+  Worker test files / 3,276 test cases, full `npm test` with 650 test files /
+  5,942 test cases, `npm run lint`, route-auth 138/138, object-auth 55/55,
+  route side-effect policy 13/13, SAST with 0 findings, audit with 0
+  vulnerabilities, exact AST parity, zero dead aliases, and
+  `git diff --check`. The shell reached 27,722 lines with 278 lines of
+  headroom under the unchanged 28,000 ratchet. Route guard order, Hyperdrive
+  fail-closed checks, session proof, tenant UUID resolution,
+  `set_config('app.tenant_id')`, `implementation.manage`, transaction, SLA
+  monitor mutation, evidence, audit, response behavior, credentials,
+  Cloudflare state, production deployment, and managed PostgreSQL smoke did
+  not change. Live production evidence remains pending.
+
 - 2026-07-10: Commit `3cd7dd89` recorded Slice S44am continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the

@@ -86,7 +86,7 @@ Out of scope (do not touch during this plan):
 The route layer is done. This plan is exclusively about the **command/query
 layer and the shell**.
 
-### 3a. Current status (2026-07-10, commit `1e118d9d` -- Slice S44am landed, Wave 10 continuing)
+### 3a. Current status (2026-07-10, commit `ddca206b` -- Slice S44an landed, Wave 10 continuing)
 
 Per section 2 rule 1, the verifier report is the source of truth; this table
 is a convenience snapshot refreshed at each wave close, not a replacement for
@@ -97,22 +97,22 @@ section 2 rule 2 regardless of this table.
 
 | Metric | Value | Source |
 | --- | --- | --- |
-| `cloudflare/api-worker.ts` lines | 27,782 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
-| Total functions in entrypoint | 629 | TypeScript AST declaration audit |
-| Top-level type aliases | 282 total / 0 zero-consumer | TypeScript AST + identifier reference-count audit |
+| `cloudflare/api-worker.ts` lines | 27,722 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
+| Total functions in entrypoint | 628 | TypeScript AST declaration audit |
+| Top-level type aliases | 280 total / 0 zero-consumer | TypeScript AST + identifier reference-count audit |
 | Top-level classes | 0 | TypeScript AST declaration audit after S44b |
 | Write commands `*InPostgres` still inline | 0 | `rg -c '^async function \w+InPostgres\('` |
 | Read models `read*FromPostgres` still inline | 0 | `rg -c '^async function read\w+FromPostgres\('` |
 | SQL constants `*Sql` still inline | 86 | `rg -c '^const \w+Sql = '` |
 | Route register calls (already modular) | 113 | `rg -c 'registerWorker\w+\(app'` |
-| Files under `cloudflare/api-worker/` | 436 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
-| Worker behavior tests (contract-scoped) | 218 files / 3,268 tests, all green | `work/cloudflare-api-worker-vitest-report.json` |
-| Full repo test suite | 649 files / 5,934 tests, all green | `npm test` |
+| Files under `cloudflare/api-worker/` | 438 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
+| Worker behavior tests (contract-scoped) | 219 files / 3,276 tests, all green | `work/cloudflare-api-worker-vitest-report.json` |
+| Full repo test suite | 650 files / 5,942 tests, all green | `npm test` |
 | Route migration status | 138 canonical, 138 moved, 0 missing writes | contract report (unchanged — route layer was already done) |
-| `verify:cloudflare-api-worker` checks | 113/113 passing | contract report |
-| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44am landed) | this plan + hardening ledger |
+| `verify:cloudflare-api-worker` checks | 114/114 passing | contract report |
+| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44an landed) | this plan + hardening ledger |
 
-Since baseline: entrypoint down 36,272 lines (-56.6%), 712 functions removed,
+Since baseline: entrypoint down 36,332 lines (-56.7%), 713 functions removed,
 97 `*InPostgres` commands and all 40 `read*FromPostgres` models extracted, 195 SQL
 constants moved with their owners before S40, then 3 session/RBAC SQL constants
 moved with the authority boundary and 4 API idempotency SQL constants moved in
@@ -174,6 +174,7 @@ cloudflare/api-worker/
   policyViolationStatusPrimitives.ts ← LANDED S44ak (`fc85890f`): policy-violation status parser/type
   policyViolationWorkOrderPrimitives.ts ← LANDED S44al (`e05fafa0`): policy-violation work-order parser/type
   userDeprovisionPrimitives.ts       ← LANDED S44am (`1e118d9d`): user-deprovision parser/type
+  launchSlaMonitorPrimitives.ts      ← LANDED S44an (`ddca206b`): launch SLA monitor parser/types
   assignmentSubmissionPrimitives.ts  ← LANDED S44af (`1c3a6592`): submission parser/helpers/type
   assignmentSubmissionReviewPrimitives.ts ← LANDED S44ag (`7e217365`): review parser/helpers/types
 ```
@@ -829,13 +830,37 @@ object authorization, transaction, deprovision mutation, evidence, audit,
 response behavior, credentials, Cloudflare state, and production deployment
 did not move. Live production evidence remains pending.
 
+S44an (`ddca206b`) moved `LaunchSlaMonitorTrigger`,
+`WorkerLaunchSlaMonitorInput`, and the bounded launch SLA monitor request
+parser into `launchSlaMonitorPrimitives.ts`. The shell imports only the parser
+for the existing SLA monitor registrar; `launchWorkOrderWriteModel.ts`
+consumes and re-exports both canonical request types through type-only
+boundaries. Normalized AST SHA-256 values for the trigger type
+(`45bb24d7...d1c2`), request type (`75a5070e...8a69`), and parser
+(`949a02e4...4275`) match the pre-split declarations exactly.
+
+The missing-module RED test became eight direct cases covering empty/manual/
+scheduled commands, note trimming, blank and exact 500-character notes,
+invalid trigger and note variants, exact keys and identity injection,
+malformed/non-JSON input, missing Content-Type, and exact/oversized declared
+and actual 4,096-character envelopes. The S44an gate pins all three
+declaration digests, complete primitive/test semantic digests, exact
+complete-ancestry TypeChecker ownership, parser binding-write safety, one
+reachable canonical registrar call, the shared launch-text shell consumer
+ratchet, and the executed eight-test identity from the v1-compatible dot+JSON
+behavior report. Route guard order, Hyperdrive fail-closed checks, session
+proof, tenant UUID resolution, `set_config('app.tenant_id')`,
+`implementation.manage`, transaction, SLA monitor mutation, evidence, audit,
+response behavior, credentials, Cloudflare state, and production deployment
+did not move. Live production evidence remains pending.
+
 ## 11. Line-count ratchet gate (added in Slice S1, tightened every wave)
 
 `scripts/verify/cloudflare-api-worker-contract.mjs` has a check
 `api-worker-entrypoint-line-budget`:
 
 ```js
-const apiWorkerMaxLines = 28200; // ratchet: lower after each wave, never raise
+const apiWorkerMaxLines = 28000; // ratchet: lower after each wave, never raise
 ```
 
 - Fails when `apiWorkerSource.split("\n").length > apiWorkerMaxLines`.
@@ -976,6 +1001,9 @@ against the same fixture/report before deleting any orchestration logic.
   S44am extracted user-deprovision parsing and its canonical request type,
   reducing the entrypoint to 27,782 lines under the unchanged 28,000 ratchet
   (`1e118d9d`).
+  S44an extracted launch SLA monitor parsing and its two canonical request
+  types, reducing the entrypoint to 27,722 lines under the unchanged 28,000
+  ratchet (`ddca206b`).
 - Expected trajectory (indicative, not contractual, re-baselined from the
   Wave 4 actual): W5–W6 ≈ 47k, W7 ≈ 40k, W8 ≈ 31k, W9 ≈ 27k, W10 = measured
   floor.
