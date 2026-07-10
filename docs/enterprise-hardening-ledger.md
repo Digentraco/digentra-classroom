@@ -32,6 +32,34 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `fc85890f` completed Slice S44ak by extracting
+  `WorkerPolicyViolationStatusInput` and the bounded policy-violation status
+  request parser into `cloudflare/api-worker/policyViolationStatusPrimitives.ts`
+  (77 lines). The shell now injects only the parser into the existing status
+  route; status vocabulary, required resolution-note behavior, safe note
+  normalization, and the 4,096-character request envelope remain unchanged.
+
+  `policyViolationStatusPrimitives.test.ts` adds 8 direct tests covering
+  acknowledged/resolved normalization, required non-empty notes for resolved
+  violations, omitted-note behavior for acknowledged violations, exact
+  500-character notes, unknown-key and identity injection rejection,
+  malformed/non-JSON input, non-JSON content, and exact/oversized declared and
+  actual body limits. The fail-closed boundary gate registers the behavior
+  test, includes the primitive in combined Worker source, prevents parser/type
+  ownership drift, pins both moved declarations by normalized SHA-256 digest,
+  proves canonical runtime/type-only imports, and rejects parser wiring bypass
+  fixtures across the non-test Cloudflare TypeScript graph.
+
+  Local verification passed: focused primitive/route tests 13/13,
+  `npm run typecheck`, `npm run verify:cloudflare-api-worker` 111/111 with 216
+  behavior files / 3,252 tests, full `npm test` 647 files / 5,918 tests,
+  `npm run lint -- --max-warnings=0`, `npm audit --audit-level=moderate` with
+  0 vulnerabilities, and `git diff --check`. The shell reached 27,906 lines
+  under the unchanged 28,000 ratchet. No SQL, auth, tenant/RLS, transaction,
+  policy-violation mutation, evidence, audit, response behavior, Cloudflare
+  state, credentials, production deployment, or managed PostgreSQL smoke
+  changed. Live production evidence remains pending.
+
 - 2026-07-10: Commit `8fcef186` recorded Slice S44aj continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the

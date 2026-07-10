@@ -86,7 +86,7 @@ Out of scope (do not touch during this plan):
 The route layer is done. This plan is exclusively about the **command/query
 layer and the shell**.
 
-### 3a. Current status (2026-07-10, commit `3a889a4b` -- Slice S44aj landed, Wave 10 continuing)
+### 3a. Current status (2026-07-10, commit `fc85890f` -- Slice S44ak landed, Wave 10 continuing)
 
 Per section 2 rule 1, the verifier report is the source of truth; this table
 is a convenience snapshot refreshed at each wave close, not a replacement for
@@ -97,22 +97,22 @@ section 2 rule 2 regardless of this table.
 
 | Metric | Value | Source |
 | --- | --- | --- |
-| `cloudflare/api-worker.ts` lines | 27,978 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
-| Total functions in entrypoint | 632 | TypeScript AST declaration audit |
-| Top-level type aliases | 285 total / 0 zero-consumer | TypeScript AST + identifier reference-count audit |
+| `cloudflare/api-worker.ts` lines | 27,906 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
+| Total functions in entrypoint | 631 | TypeScript AST declaration audit |
+| Top-level type aliases | 284 total / 0 zero-consumer | TypeScript AST + identifier reference-count audit |
 | Top-level classes | 0 | TypeScript AST declaration audit after S44b |
 | Write commands `*InPostgres` still inline | 0 | `rg -c '^async function \w+InPostgres\('` |
 | Read models `read*FromPostgres` still inline | 0 | `rg -c '^async function read\w+FromPostgres\('` |
 | SQL constants `*Sql` still inline | 86 | `rg -c '^const \w+Sql = '` |
 | Route register calls (already modular) | 113 | `rg -c 'registerWorker\w+\(app'` |
-| Files under `cloudflare/api-worker/` | 430 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
-| Worker behavior tests (contract-scoped) | 215 files / 3,244 tests, all green | `work/cloudflare-api-worker-vitest-report.json` |
-| Full repo test suite | 646 files / 5,910 tests, all green | `npm test` |
+| Files under `cloudflare/api-worker/` | 432 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
+| Worker behavior tests (contract-scoped) | 216 files / 3,252 tests, all green | `work/cloudflare-api-worker-vitest-report.json` |
+| Full repo test suite | 647 files / 5,918 tests, all green | `npm test` |
 | Route migration status | 138 canonical, 138 moved, 0 missing writes | contract report (unchanged — route layer was already done) |
-| `verify:cloudflare-api-worker` checks | 110/110 passing | contract report |
-| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44aj landed) | this plan + hardening ledger |
+| `verify:cloudflare-api-worker` checks | 111/111 passing | contract report |
+| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44ak landed) | this plan + hardening ledger |
 
-Since baseline: entrypoint down 36,076 lines (-56.3%), 709 functions removed,
+Since baseline: entrypoint down 36,148 lines (-56.4%), 710 functions removed,
 97 `*InPostgres` commands and all 40 `read*FromPostgres` models extracted, 195 SQL
 constants moved with their owners before S40, then 3 session/RBAC SQL constants
 moved with the authority boundary and 4 API idempotency SQL constants moved in
@@ -171,6 +171,7 @@ cloudflare/api-worker/
   assignmentDeliveryPrimitives.ts    ← LANDED S44ah (`7372fa53`): delivery parser/helpers/type
   assignmentLmsSyncPrimitives.ts     ← LANDED S44ai (`46a579ed`): assignment LMS sync parser/type
   lmsReadinessPrimitives.ts          ← LANDED S44aj (`3a889a4b`): LMS readiness parser/type
+  policyViolationStatusPrimitives.ts ← LANDED S44ak (`fc85890f`): policy-violation status parser/type
   assignmentSubmissionPrimitives.ts  ← LANDED S44af (`1c3a6592`): submission parser/helpers/type
   assignmentSubmissionReviewPrimitives.ts ← LANDED S44ag (`7e217365`): review parser/helpers/types
 ```
@@ -768,6 +769,18 @@ duplicate, spread, computed, shorthand, method, namespace, dynamic, alternate,
 conditional, and unreachable parser wiring. Authorization, route guard order,
 tenant/RLS, transaction, LMS mutation, evidence, audit, and response behavior
 did not move.
+S44ak (`fc85890f`) moved policy-violation status request parsing and its
+canonical `WorkerPolicyViolationStatusInput` type into
+`policyViolationStatusPrimitives.ts`. The shell injects only the parser into
+the existing policy-violation status route. The gate pins both moved
+declarations by SHA-256 digest, requires exact runtime/type imports, one
+reachable canonical `statusInputFromRequest` registration, one physical
+registrar-module reference, and only the definition/import/call value
+references in the non-test Cloudflare graph. Negative fixtures reject wrong,
+duplicate, spread, computed, shorthand, method, namespace, dynamic,
+conditional, and unreachable parser wiring. Authorization, route guard order,
+tenant/RLS, transaction, policy-violation mutation, evidence, audit, and
+response behavior did not move.
 
 ## 11. Line-count ratchet gate (added in Slice S1, tightened every wave)
 
@@ -907,6 +920,9 @@ against the same fixture/report before deleting any orchestration logic.
   S44aj extracted LMS readiness-hardening parsing and its canonical request type,
   reducing the entrypoint to 27,978 lines and tightening the ratchet from
   28,100 to 28,000 (`3a889a4b`).
+  S44ak extracted policy-violation status parsing and its canonical request
+  type, reducing the entrypoint to 27,906 lines under the unchanged 28,000
+  ratchet (`fc85890f`).
 - Expected trajectory (indicative, not contractual, re-baselined from the
   Wave 4 actual): W5–W6 ≈ 47k, W7 ≈ 40k, W8 ≈ 31k, W9 ≈ 27k, W10 = measured
   floor.
