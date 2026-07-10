@@ -32,6 +32,16 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-11: Commit `d4dd9cb0` corrected the roadmap's primary Worker test
+  strategy after direct inspection of `cloudflare/api-worker.test.ts` (69,691
+  physical lines, 988 tests, and a direct `api-worker` entrypoint import). The
+  file is no longer described as an independent mechanical split track.
+  Domain-owned tests move or retire with their runtime slice and parity proof;
+  true app creation, middleware ordering, fail-closed configuration,
+  auth/tenant/RLS wiring, readiness/metrics, and `fetch`/`queue` integration
+  evidence remain in a focused entrypoint suite. Verifier decomposition remains
+  a separate parity-proven maintenance track.
+
 - 2026-07-11: Commit `a57d848e` added
   `docs/enterprise-end-to-end-roadmap.md` as the ordered cross-domain planning
   baseline. It measures the remaining Worker shell as seven architectural
