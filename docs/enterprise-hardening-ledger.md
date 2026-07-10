@@ -32,6 +32,63 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `2b040e0d` replaced 27 credential-shaped PostgreSQL
+  literals in existing redaction tests with explicit synthetic fixture
+  identities. Twenty-six use fixture credentials and the reserved `.invalid`
+  domain; the local AI job write-model fixture remains on localhost with
+  fixture-named credentials and database. No scanner allowlist or production
+  source changed. Full tests remained 659 files / 6,018 tests, Worker
+  verification remained 124/124, SecOps provenance passed all 30 controls,
+  and post-commit Semgrep, Gitleaks, and OSV Scanner evidence reported zero
+  blocked findings or vulnerabilities with the same 10 disclosed non-fatal
+  TSX partial-parse warnings.
+
+- 2026-07-10: Commit `62740d00` completed Slice S44aw by extracting the
+  bounded launch-approval hardening parser and canonical
+  `WorkerLaunchApprovalHardeningInput` into
+  `cloudflare/api-worker/launchApprovalHardeningPrimitives.ts` (78 lines).
+  The shell imports the parser for the existing registrar and type-imports the
+  canonical input for its still-local adoption-readiness wrapper;
+  `launchReadinessWriteModel.ts` consumes the same canonical input while
+  retaining launch-approval SQL, session authority, `implementation.manage`,
+  tenant UUID/RLS, object authorization, transaction, mutation, operational-
+  record, and audit ownership. Normalized TypeScript AST SHA-256 values for
+  the input (`763d311c...8ad4`) and parser (`854a983c...ea6`) match the
+  pre-split shell and write-model declarations exactly.
+
+  `launchApprovalHardeningPrimitives.test.ts` captured a missing-module RED
+  state and then added nine direct cases covering empty and independent
+  boolean commands, normalized and exact 800-character notes,
+  omitted/null/blank notes, invalid switches and notes,
+  unknown/identity/secret fields, every non-object JSON root,
+  malformed/non-JSON input, missing Content-Type, and exact/oversized declared
+  and actual 4,096-character envelopes. The S44aw gate pins both declaration
+  digests, complete primitive (`d662b9d1...873`) and test
+  (`48642a1b...029`) semantic digests, nine canonical type references with
+  three exact allowlisted wrappers, parser/imported-helper binding-write
+  safety, exactly two imported-helper call sites, one reachable canonical
+  registrar, robust negative route-wiring fixtures, and executed nine-test
+  identity. The inherited readiness base-type gate proves seven references
+  with two exact wrappers, and the shared launch-input gate retains eight live
+  consumers.
+
+  Local verification passed: focused parser/route/write-model tests 22/22,
+  `npm run typecheck`, `npm run verify:cloudflare-api-worker` 124/124 with 228
+  Worker test files / 3,352 test cases, full `npm run test:unit` with 659 test
+  files / 6,018 test cases, `npm run lint`, route-auth 138/138, object-auth
+  55/55, side-effect policy 13/13, SAST/SARIF with zero findings, dependency
+  audit with zero vulnerabilities, Cloudflare deployment contract 8/8, and a
+  local production-config Wrangler dry-run. Post-runtime-commit Semgrep,
+  Gitleaks, and OSV Scanner evidence contains zero blocked findings or
+  vulnerabilities; 10 non-fatal pre-existing TSX partial-parse warnings
+  remain explicit. The shell is 27,091 lines under the tightened 27,100-line
+  ratchet, with 616 functions, 271 type aliases, zero dead aliases, and zero
+  classes. Route and response behavior, production feature flags,
+  launch-approval SQL and mutation order, session proof, tenant/RLS, object
+  authorization, credentials, Cloudflare remote state, managed PostgreSQL,
+  and production deployment did not change. Managed PostgreSQL and live
+  production evidence remain pending.
+
 - 2026-07-10: Commit `6a5488f0` recorded Slice S44av continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger. The record
