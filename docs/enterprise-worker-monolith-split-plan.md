@@ -86,7 +86,7 @@ Out of scope (do not touch during this plan):
 The route layer is done. This plan is exclusively about the **command/query
 layer and the shell**.
 
-### 3a. Current status (2026-07-10, commit `045d5a38` -- Slice S44ad landed, Wave 10 continuing)
+### 3a. Current status (2026-07-10, commit `b0738137` -- Slice S44ae landed, Wave 10 continuing)
 
 Per section 2 rule 1, the verifier report is the source of truth; this table
 is a convenience snapshot refreshed at each wave close, not a replacement for
@@ -97,22 +97,22 @@ section 2 rule 2 regardless of this table.
 
 | Metric | Value | Source |
 | --- | --- | --- |
-| `cloudflare/api-worker.ts` lines | 28,558 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
-| Total functions in entrypoint | 653 | TypeScript AST declaration audit |
-| Top-level type aliases | 293 total / 0 zero-consumer | TypeScript AST + identifier reference-count audit |
+| `cloudflare/api-worker.ts` lines | 28,397 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
+| Total functions in entrypoint | 647 | TypeScript AST declaration audit |
+| Top-level type aliases | 291 total / 0 zero-consumer | TypeScript AST + identifier reference-count audit |
 | Top-level classes | 0 | TypeScript AST declaration audit after S44b |
 | Write commands `*InPostgres` still inline | 0 | `rg -c '^async function \w+InPostgres\('` |
 | Read models `read*FromPostgres` still inline | 0 | `rg -c '^async function read\w+FromPostgres\('` |
 | SQL constants `*Sql` still inline | 86 | `rg -c '^const \w+Sql = '` |
 | Route register calls (already modular) | 113 | `rg -c 'registerWorker\w+\(app'` |
-| Files under `cloudflare/api-worker/` | 418 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
-| Worker behavior tests (contract-scoped) | 209 files / 3,190 tests, all green | `work/cloudflare-api-worker-vitest-report.json` |
-| Full repo test suite | 640 files / 5,856 tests, all green | `npm test` |
+| Files under `cloudflare/api-worker/` | 420 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
+| Worker behavior tests (contract-scoped) | 210 files / 3,201 tests, all green | `work/cloudflare-api-worker-vitest-report.json` |
+| Full repo test suite | 641 files / 5,867 tests, all green | `npm test` |
 | Route migration status | 138 canonical, 138 moved, 0 missing writes | contract report (unchanged — route layer was already done) |
-| `verify:cloudflare-api-worker` checks | 104/104 passing | contract report |
-| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44ad landed) | this plan + hardening ledger |
+| `verify:cloudflare-api-worker` checks | 105/105 passing | contract report |
+| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44ae landed) | this plan + hardening ledger |
 
-Since baseline: entrypoint down 35,496 lines (-55.4%), 688 functions removed,
+Since baseline: entrypoint down 35,657 lines (-55.7%), 694 functions removed,
 97 `*InPostgres` commands and all 40 `read*FromPostgres` models extracted, 195 SQL
 constants moved with their owners before S40, then 3 session/RBAC SQL constants
 moved with the authority boundary and 4 API idempotency SQL constants moved in
@@ -167,6 +167,7 @@ cloudflare/api-worker/
   templateUsePrimitives.ts           ← LANDED S44aa (`ecc7c968`): use-context parser/type/vocabulary
   templateVersionPrimitives.ts       ← LANDED S44ab (`f5ec67c2`): version/rollback parsers/helpers/types
   templateAssignmentPrimitives.ts    ← LANDED S44ac (`ab7903ef`): assignment parser/helpers/type
+  assignmentRubricPrimitives.ts      ← LANDED S44ae (`b0738137`): rubric parser/helpers/types
 ```
 
 Write-model module contract (mirrors `districtLaunchUnitActionWriteModel.ts`):
@@ -689,6 +690,15 @@ because they required unused shell bindings rather than runtime/type safety;
 canonical module ownership, forbidden-inline checks, behavior tests, and route
 contracts remain enforced. No request, SQL, auth, tenant/RLS, transaction,
 evidence, audit, or response behavior changed.
+S44ae (`b0738137`) moved assignment-rubric request parsing, criterion/standard
+normalization, and the two canonical rubric request types into
+`assignmentRubricPrimitives.ts`. `assignmentWriteModel.ts` consumes and
+re-exports those types through type-only boundaries; the shell only injects the
+parser into the existing rubric route. The gate pins exact criterion/top-level
+allowlists, non-coercing score validation, collection limits, dedupe/sort
+semantics, and route option wiring. Authorization, assignment review policy,
+tenant/RLS, transaction, rubric persistence, evidence, audit, and response
+behavior did not move.
 
 ## 11. Line-count ratchet gate (added in Slice S1, tightened every wave)
 
@@ -696,7 +706,7 @@ evidence, audit, or response behavior changed.
 `api-worker-entrypoint-line-budget`:
 
 ```js
-const apiWorkerMaxLines = 28600; // ratchet: lower after each wave, never raise
+const apiWorkerMaxLines = 28400; // ratchet: lower after each wave, never raise
 ```
 
 - Fails when `apiWorkerSource.split("\n").length > apiWorkerMaxLines`.
@@ -810,6 +820,9 @@ against the same fixture/report before deleting any orchestration logic.
   S44ad removed zero-consumer extraction residue and restored the zero-warning
   SAST/SARIF gate, reducing the entrypoint to 28,558 lines under the unchanged
   28,600 ratchet (`045d5a38`).
+  S44ae extracted assignment-rubric request parsing, helpers, and canonical
+  request types, reducing the entrypoint to 28,397 lines and tightening the
+  ratchet from 28,600 to 28,400 (`b0738137`).
 - Expected trajectory (indicative, not contractual, re-baselined from the
   Wave 4 actual): W5–W6 ≈ 47k, W7 ≈ 40k, W8 ≈ 31k, W9 ≈ 27k, W10 = measured
   floor.

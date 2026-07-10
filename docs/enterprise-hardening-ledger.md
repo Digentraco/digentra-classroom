@@ -32,6 +32,46 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `b073813` completed Slice S44ae by extracting
+  `WorkerAssignmentRubricCriterionInput`, `WorkerAssignmentRubricInput`, the
+  bounded rubric JSON parser, criterion parser, standard-id normalizer, safe-
+  text/identifier validators, and error factory into
+  `cloudflare/api-worker/assignmentRubricPrimitives.ts` (167 lines).
+  `assignmentWriteModel.ts` now consumes and re-exports both canonical request
+  types through type-only boundaries; the shell only injects the parser into
+  the existing `rubricInputFromRequest` route option.
+
+  `assignmentRubricPrimitives.test.ts` captured RED on the missing module and
+  added 11 direct tests covering error identity, exact safe-text/identifier
+  limits, standard-id normalization/deduplication, criterion sorting, strict
+  non-coercing integer scores, complete rubric parsing, criterion/top-level
+  standard merging, exact 8-criterion/8-criterion-standard/12-top-standard and
+  300/120/80-character maxima, malformed/non-object/non-JSON/unknown input,
+  and exact/oversized declared and actual 8,192-character bodies. The new
+  fail-closed boundary gate registers the test, includes the primitive in
+  combined Worker source, prevents duplicate shell/write-model ownership, and
+  uses TypeScript AST to prove runtime import, exact route option/parser wiring,
+  canonical type-only imports/re-exports, parser/criterion/standard policies,
+  strict score typing, and exact criterion/top-level allowlist key sets.
+  Synthetic fixtures reject type-only fake runtime imports, wrong route
+  parsers, swapped aliases, split-export false negatives, and allowlist
+  expansion false positives.
+
+  Independent review found two P3 gaps in numeric-string score coverage and
+  exact allowlist enforcement; both were closed and follow-up review returned
+  no findings. Local verification passed: focused primitive/route/write-model
+  tests 68/68, `npm run typecheck`, `npm run verify:cloudflare-api-worker`
+  105/105 with 210 behavior files / 3,201 tests, full `npm test` 641 files /
+  5,867 tests, lint with 0 errors / 0 warnings, SAST/SARIF with 0 results,
+  warnings, secret findings, unsafe URIs, or violations,
+  `npm audit --audit-level=high` with 0 vulnerabilities, exact AST function/
+  type parity, 647 shell functions / 291 aliases / 0 dead aliases / 0 classes,
+  and diff checks. The shell reached 28,397 lines and the ratchet tightened
+  from 28,600 to 28,400. No SQL, auth, tenant/RLS, route guard order,
+  transaction, rubric mutation, evidence, audit, response behavior, Cloudflare
+  state, credentials, production deployment, or managed PostgreSQL smoke
+  changed. Live production evidence remains pending.
+
 - 2026-07-10: Commit `e237b4e` recorded Slice S44ad continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the
