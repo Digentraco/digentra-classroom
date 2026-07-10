@@ -3,8 +3,10 @@ import type { PostgresClientLike } from "./postgresTransaction";
 import { withWorkerPostgresTransaction } from "./postgresTransaction";
 import type { WorkerAdminNotificationStatus } from "./adminNotificationPrimitives";
 import type { WorkerPolicyViolationStatusInput } from "./policyViolationStatusPrimitives";
+import type { WorkerPolicyViolationWorkOrdersInput } from "./policyViolationWorkOrderPrimitives";
 
 export type { WorkerPolicyViolationStatusInput } from "./policyViolationStatusPrimitives";
+export type { WorkerPolicyViolationWorkOrdersInput } from "./policyViolationWorkOrderPrimitives";
 
 /**
  * Slice S28 extracts the customer-success and compliance write boundary:
@@ -243,11 +245,6 @@ export type WorkerPolicyViolation = {
   severity: PolicySeverity;
   status: PolicyViolationStatus;
   tenantId: string;
-};
-
-export type WorkerPolicyViolationWorkOrdersInput = {
-  note?: string;
-  violationIds?: string[];
 };
 
 export type WorkerOrganizationUnit = {

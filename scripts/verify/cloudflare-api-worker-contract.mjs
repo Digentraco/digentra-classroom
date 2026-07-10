@@ -16,7 +16,7 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Revalidated at Slice S44ak (2026-07-09): verifier count 27,906 lines.
+// Revalidated at Slice S44al (2026-07-10): verifier count 27,838 lines.
 const apiWorkerMaxLines = 28000;
 const enterpriseApiContractPath = path.join(
   rootDir,
@@ -1526,6 +1526,18 @@ const apiWorkerPolicyViolationStatusPrimitivesTestPath = path.join(
   "api-worker",
   "policyViolationStatusPrimitives.test.ts"
 );
+const apiWorkerPolicyViolationWorkOrderPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "policyViolationWorkOrderPrimitives.ts"
+);
+const apiWorkerPolicyViolationWorkOrderPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "policyViolationWorkOrderPrimitives.test.ts"
+);
 const apiWorkerAssignmentSubmissionPrimitivesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1956,6 +1968,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "assignmentLmsSyncPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "lmsReadinessPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "policyViolationStatusPrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "policyViolationWorkOrderPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "assignmentSubmissionPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "assignmentSubmissionReviewPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "templateAssignmentPrimitives.test.ts"),
@@ -7293,7 +7306,7 @@ function checkApiWorkerLaunchInputPrimitivesBoundary(
     unsafeWriteModelFragments.length ||
     missingPrimitivesFragments.length ||
     missingTestFragments.length ||
-    launchInputSafeTextReferenceCount !== 12
+    launchInputSafeTextReferenceCount !== 11
   ) {
     return failed("cloudflare-api-worker-launch-input-primitives-boundary", {
       launchInputSafeTextReferenceCount,
@@ -14428,6 +14441,323 @@ import { policyViolationStatusInputFromRequest } from "./api-worker/policyViolat
   });
 }
 
+function checkApiWorkerPolicyViolationWorkOrderPrimitivesBoundary(
+  apiWorkerSource,
+  customerComplianceWriteModelSource,
+  policyViolationWorkOrderPrimitivesSource,
+  policyViolationWorkOrderPrimitivesTestSource,
+  behaviorReport
+) {
+  const forbiddenWorkerFragments = [
+    "type WorkerPolicyViolationWorkOrdersInput =",
+    "async function policyViolationWorkOrdersInputFromRequest("
+  ];
+  const requiredWorkerFragments = [
+    "./api-worker/policyViolationWorkOrderPrimitives",
+    "inputFromRequest: policyViolationWorkOrdersInputFromRequest"
+  ];
+  const requiredPrimitivesFragments = [
+    "./launchInputPrimitives",
+    "./requestPrimitives",
+    "./workerErrors",
+    "export type WorkerPolicyViolationWorkOrdersInput =",
+    "export async function policyViolationWorkOrdersInputFromRequest(",
+    "Number(contentLength) > 4096",
+    "contentType.includes(\"application/json\")",
+    "rawBody.length > 4096",
+    "key !== \"violationIds\"",
+    "key !== \"note\"",
+    "parsed.violationIds.length > 100",
+    "workerPathParamPattern.test(trimmed)",
+    "launchInputSafeText(parsed.note, 500)",
+    "new WorkerAuthorizationError(400, \"invalid_request_body\")"
+  ];
+  const testSuiteTitle = "Worker policy violation work-order primitives";
+  const requiredTestTitles = [
+    "accepts an empty command and normalizes a note-only command",
+    "trims, deduplicates, and preserves the input order of violation ids",
+    "accepts exactly 100 path-safe violation ids and rejects more",
+    "rejects malformed or unsafe violation id arrays",
+    "enforces safe note normalization and the exact 500-character boundary",
+    "rejects unknown keys, identity injection, and malformed JSON",
+    "rejects non-JSON content and oversized declared or actual bodies",
+    "accepts exactly 4096 body characters"
+  ];
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingWorkerFragments = requiredWorkerFragments.filter((fragment) =>
+    !apiWorkerSource.includes(fragment)
+  );
+  const missingPrimitivesFragments = requiredPrimitivesFragments.filter(
+    (fragment) => !policyViolationWorkOrderPrimitivesSource.includes(fragment)
+  );
+  const testFilePath = path.join(
+    "cloudflare",
+    "api-worker",
+    "policyViolationWorkOrderPrimitives.test.ts"
+  );
+  const testDeclarationEvidence = executableVitestTestDeclarationEvidence({
+    expectedSemanticDigest:
+      "bec685e3bfa5f481a958faddb62830494a78cff208056599ca1eadee8c282cd3",
+    parserModulePath: "./policyViolationWorkOrderPrimitives",
+    parserName: "policyViolationWorkOrdersInputFromRequest",
+    suiteTitle: testSuiteTitle,
+    testFilePath,
+    testSource: policyViolationWorkOrderPrimitivesTestSource,
+    testTitles: requiredTestTitles
+  });
+  const testExecutionEvidence = executedVitestTestCaseEvidence(behaviorReport, {
+    suiteTitle: testSuiteTitle,
+    testFilePath,
+    testTitles: requiredTestTitles
+  });
+  const unsafeWriteModelFragments = ["export type WorkerPolicyViolationWorkOrdersInput ="]
+    .filter((fragment) => customerComplianceWriteModelSource.includes(fragment));
+  const workerAst = ts.createSourceFile(
+    "cloudflare/api-worker.ts",
+    apiWorkerSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const primitivesAst = ts.createSourceFile(
+    "cloudflare/api-worker/policyViolationWorkOrderPrimitives.ts",
+    policyViolationWorkOrderPrimitivesSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const moduleSemanticDigest = semanticTypescriptSourceDigest(
+    policyViolationWorkOrderPrimitivesSource,
+    "cloudflare/api-worker/policyViolationWorkOrderPrimitives.ts"
+  );
+  const parserBindingWriteReferences = bindingWriteReferences(
+    primitivesAst,
+    "policyViolationWorkOrdersInputFromRequest"
+  );
+  const writeModelAst = ts.createSourceFile(
+    "cloudflare/api-worker/customerComplianceWriteModel.ts",
+    customerComplianceWriteModelSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const typeOwnershipEvidence = canonicalCloudflareTypeOwnershipEvidence({
+    canonicalModulePath: path.join(
+      "cloudflare",
+      "api-worker",
+      "policyViolationWorkOrderPrimitives.ts"
+    ),
+    consumerTypeUseSites: {
+      [path.join("cloudflare", "api-worker", "customerComplianceWriteModel.ts")]: [
+        "FunctionDeclaration:createCustomerComplianceWriteModel#implementation/TypeLiteral/MethodSignature:createPolicyViolationWorkOrdersInPostgres#signature/Parameter:input/TypeLiteral/PropertySignature:requestBody",
+        "FunctionDeclaration:createCustomerComplianceWriteModel#implementation/Block/FunctionDeclaration:createPolicyViolationWorkOrdersInPostgres#implementation/Parameter:input/TypeLiteral/PropertySignature:requestBody"
+      ]
+    },
+    typeName: "WorkerPolicyViolationWorkOrdersInput"
+  });
+  const astFailures = [];
+
+  function hasNamedImport(ast, modulePath, binding, typeOnly) {
+    return ast.statements.some(
+      (statement) =>
+        ts.isImportDeclaration(statement) &&
+        ts.isStringLiteral(statement.moduleSpecifier) &&
+        statement.moduleSpecifier.text === modulePath &&
+        statement.importClause?.namedBindings &&
+        ts.isNamedImports(statement.importClause.namedBindings) &&
+        statement.importClause.namedBindings.elements.some(
+          (element) =>
+            (statement.importClause.isTypeOnly || element.isTypeOnly) === typeOnly &&
+            !element.propertyName &&
+            element.name.text === binding
+        )
+    );
+  }
+
+  function hasTypeReExport(ast, modulePath, binding) {
+    return ast.statements.some(
+      (statement) =>
+        ts.isExportDeclaration(statement) &&
+        statement.moduleSpecifier &&
+        ts.isStringLiteral(statement.moduleSpecifier) &&
+        statement.moduleSpecifier.text === modulePath &&
+        statement.exportClause &&
+        ts.isNamedExports(statement.exportClause) &&
+        statement.exportClause.elements.some(
+          (element) =>
+            (statement.isTypeOnly || element.isTypeOnly) &&
+            !element.propertyName &&
+            element.name.text === binding
+        )
+    );
+  }
+
+  if (workerAst.parseDiagnostics.length) astFailures.push("worker_parse_diagnostics");
+  if (primitivesAst.parseDiagnostics.length) astFailures.push("primitives_parse_diagnostics");
+  if (
+    moduleSemanticDigest !==
+    "3043bbc27d05a43bcf5d1d6dbdb3c8b357d6c8cb29f426abc9afc1f959845c25"
+  ) astFailures.push("primitive_module_semantic_digest_mismatch");
+  if (parserBindingWriteReferences.length) {
+    astFailures.push("parser_binding_write_detected");
+  }
+  if (!bindingWriteReferencesSelfTest()) {
+    astFailures.push("binding_write_reference_self_test_failed");
+  }
+  if (writeModelAst.parseDiagnostics.length) astFailures.push("write_model_parse_diagnostics");
+  if (!typeOwnershipEvidence.valid) {
+    astFailures.push("canonical_type_ownership_invalid");
+  }
+  if (!vitestTestCaseEvidenceSelfTest()) {
+    astFailures.push("vitest_test_case_evidence_self_test_failed");
+  }
+  if (!hasNamedImport(
+    workerAst,
+    "./api-worker/policyViolationWorkOrderPrimitives",
+    "policyViolationWorkOrdersInputFromRequest",
+    false
+  )) astFailures.push("worker_runtime_import_missing");
+  if (hasNamedImport(
+    workerAst,
+    "./api-worker/policyViolationWorkOrderPrimitives",
+    "WorkerPolicyViolationWorkOrdersInput",
+    true
+  )) astFailures.push("worker_unused_type_import_present");
+  for (const [modulePath, binding] of [
+    ["./launchInputPrimitives", "launchInputSafeText"],
+    ["./requestPrimitives", "isRecord"],
+    ["./requestPrimitives", "workerPathParamPattern"],
+    ["./workerErrors", "WorkerAuthorizationError"]
+  ]) {
+    if (!hasNamedImport(primitivesAst, modulePath, binding, false)) {
+      astFailures.push(`primitives_runtime_import_missing:${modulePath}:${binding}`);
+    }
+  }
+  if (!hasNamedImport(
+    writeModelAst,
+    "./policyViolationWorkOrderPrimitives",
+    "WorkerPolicyViolationWorkOrdersInput",
+    true
+  )) astFailures.push("write_model_type_import_missing");
+  if (!hasTypeReExport(
+    writeModelAst,
+    "./policyViolationWorkOrderPrimitives",
+    "WorkerPolicyViolationWorkOrdersInput"
+  )) astFailures.push("write_model_type_reexport_missing");
+
+  const expectedDeclarationDigests = {
+    WorkerPolicyViolationWorkOrdersInput:
+      "dcdbf9bc7d7349624312d3198fb553567a896942dad92e2659992f7f284f399f",
+    policyViolationWorkOrdersInputFromRequest:
+      "970ffb26d2664a484c734b37f29eeaf98587396150c9d5c64343d2913b05825a"
+  };
+  const printer = ts.createPrinter({
+    newLine: ts.NewLineKind.LineFeed,
+    removeComments: true
+  });
+
+  function declarationDigest(name) {
+    const declaration = primitivesAst.statements.find(
+      (statement) =>
+        (ts.isFunctionDeclaration(statement) || ts.isTypeAliasDeclaration(statement)) &&
+        statement.name?.text === name
+    );
+    if (!declaration) return undefined;
+    const normalized = printer
+      .printNode(ts.EmitHint.Unspecified, declaration, primitivesAst)
+      .replace(/^export /, "");
+    return createHash("sha256").update(normalized).digest("hex");
+  }
+  for (const [name, expectedDigest] of Object.entries(expectedDeclarationDigests)) {
+    if (declarationDigest(name) !== expectedDigest) {
+      astFailures.push(`declaration_digest_mismatch:${name}`);
+    }
+  }
+
+  const routeWiringInput = {
+    optionName: "inputFromRequest",
+    parserModulePath: "./api-worker/policyViolationWorkOrderPrimitives",
+    parserName: "policyViolationWorkOrdersInputFromRequest",
+    registrarModulePath: "./api-worker/policyViolationWorkOrderWriteRoutes",
+    registrarName: "registerWorkerPolicyViolationWorkOrderWriteRoutes"
+  };
+  if (!hasExactWorkerRouteParserWiring(apiWorkerSource, routeWiringInput)) {
+    astFailures.push("route_wiring_missing");
+  }
+
+  const fixtureImports = `import { registerWorkerPolicyViolationWorkOrderWriteRoutes } from "./api-worker/policyViolationWorkOrderWriteRoutes";
+import { policyViolationWorkOrdersInputFromRequest } from "./api-worker/policyViolationWorkOrderPrimitives";`;
+  const invalidRouteFixtures = [
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerPolicyViolationWorkOrderWriteRoutes(app, { inputFromRequest: wrongParser }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerPolicyViolationWorkOrderWriteRoutes(app, { inputFromRequest: policyViolationWorkOrdersInputFromRequest }); registerWorkerPolicyViolationWorkOrderWriteRoutes(app, { inputFromRequest: policyViolationWorkOrdersInputFromRequest }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerPolicyViolationWorkOrderWriteRoutes(app, { inputFromRequest: policyViolationWorkOrdersInputFromRequest, ...{ inputFromRequest: wrongParser } }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerPolicyViolationWorkOrderWriteRoutes(app, { inputFromRequest: policyViolationWorkOrdersInputFromRequest, ["inputFrom" + "Request"]: wrongParser }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; const inputFromRequest = policyViolationWorkOrdersInputFromRequest; registerWorkerPolicyViolationWorkOrderWriteRoutes(app, { inputFromRequest }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerPolicyViolationWorkOrderWriteRoutes(app, { inputFromRequest() { return policyViolationWorkOrdersInputFromRequest(new Request("https://example.test")); } }); return app; }`,
+    `import * as routes from "./api-worker/policyViolationWorkOrderWriteRoutes";\nimport * as parsers from "./api-worker/policyViolationWorkOrderPrimitives";\nfunction createApiWorkerApp() { const app = {}; routes.registerWorkerPolicyViolationWorkOrderWriteRoutes(app, { inputFromRequest: parsers.policyViolationWorkOrdersInputFromRequest }); return app; }`,
+    `async function createApiWorkerApp() { const app = {}; const routes = await import("./api-worker/policyViolationWorkOrderWriteRoutes"); const parsers = await import("./api-worker/policyViolationWorkOrderPrimitives"); routes.registerWorkerPolicyViolationWorkOrderWriteRoutes(app, { inputFromRequest: parsers.policyViolationWorkOrdersInputFromRequest }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; if (Math.random()) return app; registerWorkerPolicyViolationWorkOrderWriteRoutes(app, { inputFromRequest: policyViolationWorkOrdersInputFromRequest }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; return app; registerWorkerPolicyViolationWorkOrderWriteRoutes(app, { inputFromRequest: policyViolationWorkOrdersInputFromRequest }); }`
+  ];
+  for (const source of invalidRouteFixtures) {
+    if (hasExactWorkerRouteParserWiring(source, routeWiringInput)) {
+      astFailures.push("route_wiring_negative_fixture_false_positive");
+    }
+  }
+
+  const registrarCallGraph = routeRegistrarCallGraphEvidence({
+    registrarExportName: "registerWorkerPolicyViolationWorkOrderWriteRoutes",
+    registrarModuleFileName: "policyViolationWorkOrderWriteRoutes.ts"
+  });
+  if (!registrarCallGraph.valid) {
+    astFailures.push(
+      `registrar_call_graph_invalid:${registrarCallGraph.callSites.length}:${registrarCallGraph.valueReferences.length}:${registrarCallGraph.moduleReferences.length}:${registrarCallGraph.unexpectedModuleReferences.length}:${registrarCallGraph.dynamicModuleAccesses.length}:${registrarCallGraph.forbiddenRequireReferences.length}`
+    );
+  }
+
+  if (
+    astFailures.length ||
+    missingWorkerFragments.length ||
+    missingPrimitivesFragments.length ||
+    !testDeclarationEvidence.valid ||
+    !testExecutionEvidence.valid ||
+    unsafeWorkerFragments.length ||
+    unsafeWriteModelFragments.length
+  ) {
+    return failed("cloudflare-api-worker-policy-violation-work-order-primitives-boundary", {
+      astFailures,
+      missingPrimitivesFragments,
+      missingWorkerFragments,
+      moduleSemanticDigest,
+      parserBindingWriteReferences,
+      testDeclarationEvidence,
+      testExecutionEvidence,
+      typeOwnershipEvidence,
+      unsafeWorkerFragments,
+      unsafeWriteModelFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-policy-violation-work-order-primitives-boundary", {
+    astValidated: true,
+    bindingWriteSelfTestValidated: bindingWriteReferencesSelfTest(),
+    declarationDigests: Object.keys(expectedDeclarationDigests).length,
+    dynamicModuleClassifierValidated: registrarCallGraph.dynamicModuleClassifierValidated,
+    esmOnlyRequirePolicyValidated: registrarCallGraph.esmOnlyRequirePolicyValidated,
+    moduleSemanticDigest,
+    registrarCallSites: registrarCallGraph.callSites.length,
+    registrarModuleReferences: registrarCallGraph.moduleReferences.length,
+    registrarValueReferences: registrarCallGraph.valueReferences.length,
+    testCasesValidated: testExecutionEvidence.executedTestCount,
+    testEvidenceSelfTestValidated: vitestTestCaseEvidenceSelfTest(),
+    typeReferencesValidated: typeOwnershipEvidence.canonicalReferenceCount,
+    module: path.relative(rootDir, apiWorkerPolicyViolationWorkOrderPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerPolicyViolationWorkOrderPrimitivesTestPath)
+  });
+}
+
 function checkApiWorkerAssignmentSubmissionPrimitivesBoundary(
   apiWorkerSource,
   submissionWriteModelSource,
@@ -20159,6 +20489,8 @@ async function main() {
     apiWorkerLmsReadinessPrimitivesTestSource,
     apiWorkerPolicyViolationStatusPrimitivesSource,
     apiWorkerPolicyViolationStatusPrimitivesTestSource,
+    apiWorkerPolicyViolationWorkOrderPrimitivesSource,
+    apiWorkerPolicyViolationWorkOrderPrimitivesTestSource,
     apiWorkerAssignmentSubmissionPrimitivesSource,
     apiWorkerAssignmentSubmissionPrimitivesTestSource,
     apiWorkerAssignmentSubmissionReviewPrimitivesSource,
@@ -20457,6 +20789,8 @@ async function main() {
       fs.readFile(apiWorkerLmsReadinessPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerPolicyViolationStatusPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerPolicyViolationStatusPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerPolicyViolationWorkOrderPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerPolicyViolationWorkOrderPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAssignmentSubmissionPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerAssignmentSubmissionPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAssignmentSubmissionReviewPrimitivesPath, "utf8"),
@@ -20544,6 +20878,7 @@ async function main() {
     apiWorkerAssignmentLmsSyncPrimitivesSource,
     apiWorkerLmsReadinessPrimitivesSource,
     apiWorkerPolicyViolationStatusPrimitivesSource,
+    apiWorkerPolicyViolationWorkOrderPrimitivesSource,
     apiWorkerAssignmentSubmissionPrimitivesSource,
     apiWorkerAssignmentSubmissionReviewPrimitivesSource,
     apiWorkerTemplateAssignmentPrimitivesSource,
@@ -20903,6 +21238,13 @@ async function main() {
       apiWorkerLaunchReadinessWriteModelSource,
       apiWorkerPolicyViolationStatusPrimitivesSource,
       apiWorkerPolicyViolationStatusPrimitivesTestSource,
+      behaviorReport
+    ),
+    checkApiWorkerPolicyViolationWorkOrderPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerCustomerComplianceWriteModelSource,
+      apiWorkerPolicyViolationWorkOrderPrimitivesSource,
+      apiWorkerPolicyViolationWorkOrderPrimitivesTestSource,
       behaviorReport
     ),
     checkApiWorkerAssignmentSubmissionPrimitivesBoundary(
