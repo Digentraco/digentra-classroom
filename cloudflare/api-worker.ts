@@ -4,6 +4,7 @@ import { secureHeaders } from "hono/secure-headers";
 import { Client } from "pg";
 import type { QueryResultRow } from "pg";
 import { registerWorkerAccessReviewCompletionWriteRoutes } from "./api-worker/accessReviewCompletionWriteRoutes";
+import { accessReviewCompletionInputFromRequest } from "./api-worker/accessReviewCompletionPrimitives";
 import { registerWorkerAccessReviewCreationWriteRoutes } from "./api-worker/accessReviewCreationWriteRoutes";
 import { accessReviewCreationInputFromRequest } from "./api-worker/accessReviewCreationPrimitives";
 import { accessReviewHardeningInputFromRequest } from "./api-worker/accessReviewHardeningPrimitives";
@@ -580,10 +581,6 @@ type EnterpriseIncidentTimelineEventType =
   | "runbook_updated"
   | "work_order_created";
 type EnterpriseIncidentSlaStatus = "on_track" | "due_soon" | "breached" | "resolved";
-type WorkerAccessReviewCompletionInput = {
-  completionNote: string;
-  resolvedFindingIds?: string[];
-};
 type WorkerCreateEnterpriseInvitationInput = {
   email: string;
   expiresInDays: number;
@@ -9626,79 +9623,6 @@ function normalizeWorkerStaffRoles(
   }
 
   return normalized;
-}
-
-async function accessReviewCompletionInputFromRequest(
-  request: Request
-): Promise<WorkerAccessReviewCompletionInput> {
-  const contentLength = request.headers.get("Content-Length");
-
-  if (contentLength && Number(contentLength) > 65_536) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
-
-  if (contentType && !contentType.includes("application/json")) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const rawBody = await request.text();
-
-  if (rawBody.length > 65_536) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  let parsed: unknown;
-
-  try {
-    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
-  } catch {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (
-    !isRecord(parsed) ||
-    Object.keys(parsed).some((key) => key !== "completionNote" && key !== "resolvedFindingIds")
-  ) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (
-    parsed.completionNote !== undefined &&
-    typeof parsed.completionNote !== "string"
-  ) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const completionNote = nonEmptyString(parsed.completionNote);
-
-  if (!completionNote || completionNote.length < 3 || completionNote.length > 800) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (parsed.resolvedFindingIds === undefined) {
-    return { completionNote };
-  }
-
-  if (!Array.isArray(parsed.resolvedFindingIds) || parsed.resolvedFindingIds.length > 200) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const resolvedFindingIds = Array.from(new Set(parsed.resolvedFindingIds.map((id) => {
-    const candidate = nonEmptyString(id);
-
-    if (!candidate || candidate.length > 140 || !workerPathParamPattern.test(candidate)) {
-      throw new WorkerAuthorizationError(400, "invalid_request_body");
-    }
-
-    return candidate;
-  })));
-
-  return {
-    completionNote,
-    resolvedFindingIds
-  };
 }
 
 function workerPathParam(value: string | undefined): string {

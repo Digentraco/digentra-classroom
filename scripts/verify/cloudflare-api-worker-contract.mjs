@@ -16,8 +16,8 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Revalidated at Slice S44ao (2026-07-10): verifier count 27,661 lines.
-const apiWorkerMaxLines = 27600;
+// Revalidated at Slice S44ar (2026-07-10): verifier count 27,441 lines.
+const apiWorkerMaxLines = 27500;
 const enterpriseApiContractPath = path.join(
   rootDir,
   "src",
@@ -1598,6 +1598,18 @@ const apiWorkerAccessReviewHardeningPrimitivesTestPath = path.join(
   "api-worker",
   "accessReviewHardeningPrimitives.test.ts"
 );
+const apiWorkerAccessReviewCompletionPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "accessReviewCompletionPrimitives.ts"
+);
+const apiWorkerAccessReviewCompletionPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "accessReviewCompletionPrimitives.test.ts"
+);
 const apiWorkerAssignmentSubmissionPrimitivesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1889,6 +1901,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "accessControlWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "accessReviewCreationWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "accessReviewCreationPrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "accessReviewCompletionPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "accessReviewHardeningPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "accessReviewCompletionWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "accessReviewHardeningWriteRoutes.test.ts"),
@@ -16935,6 +16948,345 @@ import { accessReviewHardeningInputFromRequest } from "./api-worker/accessReview
   });
 }
 
+function checkApiWorkerAccessReviewCompletionPrimitivesBoundary(
+  apiWorkerSource,
+  accessReviewWriteModelSource,
+  accessReviewCompletionPrimitivesSource,
+  accessReviewCompletionPrimitivesTestSource,
+  behaviorReport
+) {
+  const forbiddenWorkerFragments = [
+    "type WorkerAccessReviewCompletionInput =",
+    "async function accessReviewCompletionInputFromRequest("
+  ];
+  const requiredWorkerFragments = [
+    "./api-worker/accessReviewCompletionPrimitives",
+    "inputFromRequest: accessReviewCompletionInputFromRequest"
+  ];
+  const requiredPrimitivesFragments = [
+    "./requestPrimitives",
+    "./workerErrors",
+    "export type WorkerAccessReviewCompletionInput =",
+    "export async function accessReviewCompletionInputFromRequest(",
+    "Number(contentLength) > 65_536",
+    "contentType.includes(\"application/json\")",
+    "rawBody.length > 65_536",
+    "key !== \"completionNote\"",
+    "key !== \"resolvedFindingIds\"",
+    "typeof parsed.completionNote !== \"string\"",
+    "completionNote.length < 3 || completionNote.length > 800",
+    "parsed.resolvedFindingIds.length > 200",
+    "candidate.length > 140",
+    "workerPathParamPattern.test(candidate)",
+    "new WorkerAuthorizationError(400, \"invalid_request_body\")"
+  ];
+  const testSuiteTitle = "Worker access review completion primitives";
+  const requiredTestTitles = [
+    "accepts and trims a completion note while omitting unresolved finding ids",
+    "accepts exact note and finding-id boundaries with stable deduplication",
+    "rejects missing, blank, non-string, short, and oversized completion notes",
+    "accepts empty and exact 200-item finding lists",
+    "rejects invalid finding collections and identifiers",
+    "rejects unknown keys, identity injection, array roots, and malformed JSON",
+    "rejects non-JSON content and oversized declared or actual bodies",
+    "accepts missing content type and exact declared or actual body limits"
+  ];
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingWorkerFragments = requiredWorkerFragments.filter((fragment) =>
+    !apiWorkerSource.includes(fragment)
+  );
+  const missingPrimitivesFragments = requiredPrimitivesFragments.filter(
+    (fragment) => !accessReviewCompletionPrimitivesSource.includes(fragment)
+  );
+  const unsafeWriteModelFragments = [
+    "type WorkerAccessReviewCompletionInput ="
+  ].filter((fragment) => accessReviewWriteModelSource.includes(fragment));
+  const testFilePath = path.join(
+    "cloudflare",
+    "api-worker",
+    "accessReviewCompletionPrimitives.test.ts"
+  );
+  const testDeclarationEvidence = executableVitestTestDeclarationEvidence({
+    expectedSemanticDigest:
+      "2a605d87ba37b733ae41b004b5ca8f31052f71af50c79419aef1ebf5ef9362b1",
+    parserModulePath: "./accessReviewCompletionPrimitives",
+    parserName: "accessReviewCompletionInputFromRequest",
+    suiteTitle: testSuiteTitle,
+    testFilePath,
+    testSource: accessReviewCompletionPrimitivesTestSource,
+    testTitles: requiredTestTitles
+  });
+  const testExecutionEvidence = executedVitestTestCaseEvidence(behaviorReport, {
+    suiteTitle: testSuiteTitle,
+    testFilePath,
+    testTitles: requiredTestTitles
+  });
+  const workerAst = ts.createSourceFile(
+    "cloudflare/api-worker.ts",
+    apiWorkerSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const primitivesAst = ts.createSourceFile(
+    "cloudflare/api-worker/accessReviewCompletionPrimitives.ts",
+    accessReviewCompletionPrimitivesSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const writeModelAst = ts.createSourceFile(
+    "cloudflare/api-worker/accessReviewWriteModel.ts",
+    accessReviewWriteModelSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const moduleSemanticDigest = semanticTypescriptSourceDigest(
+    accessReviewCompletionPrimitivesSource,
+    "cloudflare/api-worker/accessReviewCompletionPrimitives.ts"
+  );
+  const parserBindingWriteReferences = bindingWriteReferences(
+    primitivesAst,
+    "accessReviewCompletionInputFromRequest"
+  );
+  const writeModelReadinessUseSite =
+    "FunctionDeclaration:accessReviewReadinessCompletionInput#implementation";
+  const writeModelSignatureUseSite =
+    "FunctionDeclaration:createAccessReviewWriteModel#implementation/TypeLiteral/MethodSignature:completeAccessReviewInPostgres#signature/Parameter:input/TypeLiteral/PropertySignature:requestBody";
+  const writeModelTransactionUseSite =
+    "FunctionDeclaration:createAccessReviewWriteModel#implementation/Block/FunctionDeclaration:completeAccessReviewInTransaction#implementation/Parameter:input/TypeLiteral/PropertySignature:requestBody";
+  const writeModelImplementationUseSite =
+    "FunctionDeclaration:createAccessReviewWriteModel#implementation/Block/FunctionDeclaration:completeAccessReviewInPostgres#implementation/Parameter:input/TypeLiteral/PropertySignature:requestBody";
+  const typeOwnershipEvidence = canonicalCloudflareTypeOwnershipEvidence({
+    canonicalModulePath: path.join(
+      "cloudflare",
+      "api-worker",
+      "accessReviewCompletionPrimitives.ts"
+    ),
+    consumerTypeUseSites: {
+      [path.join("cloudflare", "api-worker", "accessReviewWriteModel.ts")]: [
+        writeModelReadinessUseSite,
+        writeModelSignatureUseSite,
+        writeModelTransactionUseSite,
+        writeModelImplementationUseSite
+      ]
+    },
+    typeName: "WorkerAccessReviewCompletionInput",
+    wrappedConsumerTypeUseSites: {
+      [path.join("cloudflare", "api-worker", "accessReviewWriteModel.ts")]: [
+        writeModelReadinessUseSite
+      ]
+    }
+  });
+  const astFailures = [];
+
+  function hasNamedImport(ast, modulePath, binding, typeOnly) {
+    return ast.statements.some(
+      (statement) =>
+        ts.isImportDeclaration(statement) &&
+        ts.isStringLiteral(statement.moduleSpecifier) &&
+        statement.moduleSpecifier.text === modulePath &&
+        statement.importClause?.namedBindings &&
+        ts.isNamedImports(statement.importClause.namedBindings) &&
+        statement.importClause.namedBindings.elements.some(
+          (element) =>
+            (statement.importClause.isTypeOnly || element.isTypeOnly) === typeOnly &&
+            !element.propertyName &&
+            element.name.text === binding
+        )
+    );
+  }
+
+  function hasTypeReExport(ast, modulePath, binding) {
+    return ast.statements.some(
+      (statement) =>
+        ts.isExportDeclaration(statement) &&
+        statement.moduleSpecifier &&
+        ts.isStringLiteral(statement.moduleSpecifier) &&
+        statement.moduleSpecifier.text === modulePath &&
+        statement.exportClause &&
+        ts.isNamedExports(statement.exportClause) &&
+        statement.exportClause.elements.some(
+          (element) =>
+            (statement.isTypeOnly || element.isTypeOnly) &&
+            !element.propertyName &&
+            element.name.text === binding
+        )
+    );
+  }
+
+  if (workerAst.parseDiagnostics.length) astFailures.push("worker_parse_diagnostics");
+  if (primitivesAst.parseDiagnostics.length) astFailures.push("primitives_parse_diagnostics");
+  if (writeModelAst.parseDiagnostics.length) astFailures.push("write_model_parse_diagnostics");
+  if (
+    moduleSemanticDigest !==
+    "c442341f0270474142318a801e4515e7333f79c98731ecb80dd139d9c7870640"
+  ) astFailures.push("primitive_module_semantic_digest_mismatch");
+  if (parserBindingWriteReferences.length) {
+    astFailures.push("parser_binding_write_detected");
+  }
+  if (!bindingWriteReferencesSelfTest()) {
+    astFailures.push("binding_write_reference_self_test_failed");
+  }
+  if (!typeOwnershipEvidence.valid) {
+    astFailures.push("canonical_type_ownership_invalid");
+  }
+  if (!vitestTestCaseEvidenceSelfTest()) {
+    astFailures.push("vitest_test_case_evidence_self_test_failed");
+  }
+  if (!hasNamedImport(
+    workerAst,
+    "./api-worker/accessReviewCompletionPrimitives",
+    "accessReviewCompletionInputFromRequest",
+    false
+  )) astFailures.push("worker_runtime_import_missing");
+  if (hasNamedImport(
+    workerAst,
+    "./api-worker/accessReviewCompletionPrimitives",
+    "WorkerAccessReviewCompletionInput",
+    true
+  )) astFailures.push("worker_unused_type_import_present");
+  for (const binding of ["isRecord", "nonEmptyString", "workerPathParamPattern"]) {
+    if (!hasNamedImport(primitivesAst, "./requestPrimitives", binding, false)) {
+      astFailures.push(`primitives_runtime_import_missing:${binding}`);
+    }
+  }
+  if (!hasNamedImport(
+    primitivesAst,
+    "./workerErrors",
+    "WorkerAuthorizationError",
+    false
+  )) astFailures.push("primitives_worker_error_import_missing");
+  if (!hasNamedImport(
+    writeModelAst,
+    "./accessReviewCompletionPrimitives",
+    "WorkerAccessReviewCompletionInput",
+    true
+  )) astFailures.push("write_model_type_import_missing");
+  if (!hasTypeReExport(
+    writeModelAst,
+    "./accessReviewCompletionPrimitives",
+    "WorkerAccessReviewCompletionInput"
+  )) astFailures.push("write_model_type_reexport_missing");
+
+  const expectedDeclarationDigests = {
+    WorkerAccessReviewCompletionInput:
+      "154e059a18eca15e68a57664dcabed8e838503aa4d4b502c60187e997d8975db",
+    accessReviewCompletionInputFromRequest:
+      "0b1fc0927877ab874ee12c378dc1a319bc1526206fde0882dc38b767f797ca80"
+  };
+  const printer = ts.createPrinter({
+    newLine: ts.NewLineKind.LineFeed,
+    removeComments: true
+  });
+
+  function declarationDigest(name) {
+    const declaration = primitivesAst.statements.find(
+      (statement) =>
+        (ts.isFunctionDeclaration(statement) || ts.isTypeAliasDeclaration(statement)) &&
+        statement.name?.text === name
+    );
+    if (!declaration) return undefined;
+    const normalized = printer
+      .printNode(ts.EmitHint.Unspecified, declaration, primitivesAst)
+      .replace(/^export /, "");
+    return createHash("sha256").update(normalized).digest("hex");
+  }
+  for (const [name, expectedDigest] of Object.entries(expectedDeclarationDigests)) {
+    if (declarationDigest(name) !== expectedDigest) {
+      astFailures.push(`declaration_digest_mismatch:${name}`);
+    }
+  }
+
+  const routeWiringInput = {
+    optionName: "inputFromRequest",
+    parserModulePath: "./api-worker/accessReviewCompletionPrimitives",
+    parserName: "accessReviewCompletionInputFromRequest",
+    registrarModulePath: "./api-worker/accessReviewCompletionWriteRoutes",
+    registrarName: "registerWorkerAccessReviewCompletionWriteRoutes"
+  };
+  if (!hasExactWorkerRouteParserWiring(apiWorkerSource, routeWiringInput)) {
+    astFailures.push("route_wiring_missing");
+  }
+
+  const fixtureImports = `import { registerWorkerAccessReviewCompletionWriteRoutes } from "./api-worker/accessReviewCompletionWriteRoutes";
+import { accessReviewCompletionInputFromRequest } from "./api-worker/accessReviewCompletionPrimitives";`;
+  const invalidRouteFixtures = [
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerAccessReviewCompletionWriteRoutes(app, { inputFromRequest: wrongParser }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerAccessReviewCompletionWriteRoutes(app, { inputFromRequest: accessReviewCompletionInputFromRequest }); registerWorkerAccessReviewCompletionWriteRoutes(app, { inputFromRequest: accessReviewCompletionInputFromRequest }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerAccessReviewCompletionWriteRoutes(app, { inputFromRequest: accessReviewCompletionInputFromRequest, ...{ inputFromRequest: wrongParser } }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerAccessReviewCompletionWriteRoutes(app, { inputFromRequest: accessReviewCompletionInputFromRequest, ["inputFrom" + "Request"]: wrongParser }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; const inputFromRequest = accessReviewCompletionInputFromRequest; registerWorkerAccessReviewCompletionWriteRoutes(app, { inputFromRequest }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerAccessReviewCompletionWriteRoutes(app, { inputFromRequest() { return accessReviewCompletionInputFromRequest(new Request("https://example.test")); } }); return app; }`,
+    `import * as routes from "./api-worker/accessReviewCompletionWriteRoutes";\nimport * as parsers from "./api-worker/accessReviewCompletionPrimitives";\nfunction createApiWorkerApp() { const app = {}; routes.registerWorkerAccessReviewCompletionWriteRoutes(app, { inputFromRequest: parsers.accessReviewCompletionInputFromRequest }); return app; }`,
+    `async function createApiWorkerApp() { const app = {}; const routes = await import("./api-worker/accessReviewCompletionWriteRoutes"); const parsers = await import("./api-worker/accessReviewCompletionPrimitives"); routes.registerWorkerAccessReviewCompletionWriteRoutes(app, { inputFromRequest: parsers.accessReviewCompletionInputFromRequest }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; if (Math.random()) return app; registerWorkerAccessReviewCompletionWriteRoutes(app, { inputFromRequest: accessReviewCompletionInputFromRequest }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; return app; registerWorkerAccessReviewCompletionWriteRoutes(app, { inputFromRequest: accessReviewCompletionInputFromRequest }); }`
+  ];
+  for (const source of invalidRouteFixtures) {
+    if (hasExactWorkerRouteParserWiring(source, routeWiringInput)) {
+      astFailures.push("route_wiring_negative_fixture_false_positive");
+    }
+  }
+
+  const registrarCallGraph = routeRegistrarCallGraphEvidence({
+    registrarExportName: "registerWorkerAccessReviewCompletionWriteRoutes",
+    registrarModuleFileName: "accessReviewCompletionWriteRoutes.ts"
+  });
+  if (!registrarCallGraph.valid) {
+    astFailures.push(
+      `registrar_call_graph_invalid:${registrarCallGraph.callSites.length}:${registrarCallGraph.valueReferences.length}:${registrarCallGraph.moduleReferences.length}:${registrarCallGraph.unexpectedModuleReferences.length}:${registrarCallGraph.dynamicModuleAccesses.length}:${registrarCallGraph.forbiddenRequireReferences.length}`
+    );
+  }
+
+  if (
+    astFailures.length ||
+    missingPrimitivesFragments.length ||
+    missingWorkerFragments.length ||
+    !testDeclarationEvidence.valid ||
+    !testExecutionEvidence.valid ||
+    unsafeWorkerFragments.length ||
+    unsafeWriteModelFragments.length
+  ) {
+    return failed("cloudflare-api-worker-access-review-completion-primitives-boundary", {
+      astFailures,
+      missingPrimitivesFragments,
+      missingWorkerFragments,
+      moduleSemanticDigest,
+      parserBindingWriteReferences,
+      testDeclarationEvidence,
+      testExecutionEvidence,
+      typeOwnershipEvidence,
+      unsafeWorkerFragments,
+      unsafeWriteModelFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-access-review-completion-primitives-boundary", {
+    astValidated: true,
+    bindingWriteSelfTestValidated: bindingWriteReferencesSelfTest(),
+    declarationDigests: Object.keys(expectedDeclarationDigests).length,
+    dynamicModuleClassifierValidated: registrarCallGraph.dynamicModuleClassifierValidated,
+    esmOnlyRequirePolicyValidated: registrarCallGraph.esmOnlyRequirePolicyValidated,
+    moduleSemanticDigest,
+    registrarCallSites: registrarCallGraph.callSites.length,
+    registrarModuleReferences: registrarCallGraph.moduleReferences.length,
+    registrarValueReferences: registrarCallGraph.valueReferences.length,
+    testCasesValidated: testExecutionEvidence.executedTestCount,
+    testEvidenceSelfTestValidated: vitestTestCaseEvidenceSelfTest(),
+    typeReferencesValidated: typeOwnershipEvidence.canonicalReferenceCount,
+    wrappedTypeReferencesValidated:
+      typeOwnershipEvidence.wrappedCanonicalTypeUseSites.length,
+    wrappedTypeUseSiteEvidenceSelfTestValidated:
+      typeOwnershipEvidence.wrappedTypeUseSiteEvidenceSelfTestValidated,
+    module: path.relative(rootDir, apiWorkerAccessReviewCompletionPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerAccessReviewCompletionPrimitivesTestPath)
+  });
+}
+
 
 function checkApiWorkerAssignmentSubmissionPrimitivesBoundary(
   apiWorkerSource,
@@ -22679,6 +23031,8 @@ async function main() {
     apiWorkerAccessReviewCreationPrimitivesTestSource,
     apiWorkerAccessReviewHardeningPrimitivesSource,
     apiWorkerAccessReviewHardeningPrimitivesTestSource,
+    apiWorkerAccessReviewCompletionPrimitivesSource,
+    apiWorkerAccessReviewCompletionPrimitivesTestSource,
     apiWorkerAssignmentSubmissionPrimitivesSource,
     apiWorkerAssignmentSubmissionPrimitivesTestSource,
     apiWorkerAssignmentSubmissionReviewPrimitivesSource,
@@ -22989,6 +23343,8 @@ async function main() {
       fs.readFile(apiWorkerAccessReviewCreationPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAccessReviewHardeningPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerAccessReviewHardeningPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerAccessReviewCompletionPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerAccessReviewCompletionPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAssignmentSubmissionPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerAssignmentSubmissionPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAssignmentSubmissionReviewPrimitivesPath, "utf8"),
@@ -23082,6 +23438,7 @@ async function main() {
     apiWorkerLaunchReadinessHardeningPrimitivesSource,
     apiWorkerAccessReviewCreationPrimitivesSource,
     apiWorkerAccessReviewHardeningPrimitivesSource,
+    apiWorkerAccessReviewCompletionPrimitivesSource,
     apiWorkerAssignmentSubmissionPrimitivesSource,
     apiWorkerAssignmentSubmissionReviewPrimitivesSource,
     apiWorkerTemplateAssignmentPrimitivesSource,
@@ -23489,6 +23846,13 @@ async function main() {
       apiWorkerAccessReviewWriteModelSource,
       apiWorkerAccessReviewHardeningPrimitivesSource,
       apiWorkerAccessReviewHardeningPrimitivesTestSource,
+      behaviorReport
+    ),
+    checkApiWorkerAccessReviewCompletionPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerAccessReviewWriteModelSource,
+      apiWorkerAccessReviewCompletionPrimitivesSource,
+      apiWorkerAccessReviewCompletionPrimitivesTestSource,
       behaviorReport
     ),
     checkApiWorkerAssignmentSubmissionPrimitivesBoundary(

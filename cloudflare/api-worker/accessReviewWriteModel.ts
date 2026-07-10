@@ -1,4 +1,5 @@
 import type { QueryResultRow } from "pg";
+import type { WorkerAccessReviewCompletionInput } from "./accessReviewCompletionPrimitives";
 import type { WorkerAccessReviewCreationInput } from "./accessReviewCreationPrimitives";
 import type { WorkerAccessReviewHardeningInput } from "./accessReviewHardeningPrimitives";
 import { isRecord, isoTimestamp, nonEmptyString, nonNegativeInteger } from "./requestPrimitives";
@@ -7,6 +8,7 @@ import { buildEnterpriseSessionRiskAssessment } from "../../src/features/enterpr
 import type { PostgresClientLike } from "./postgresTransaction";
 import { withWorkerPostgresTransaction } from "./postgresTransaction";
 
+export type { WorkerAccessReviewCompletionInput } from "./accessReviewCompletionPrimitives";
 export type { WorkerAccessReviewCreationInput } from "./accessReviewCreationPrimitives";
 export type { WorkerAccessReviewHardeningInput } from "./accessReviewHardeningPrimitives";
 
@@ -93,11 +95,6 @@ export type WorkerAccessReview = {
   totalStaffAccounts: number;
   totalStudentAccounts: number;
   resolvedFindingCount?: number;
-};
-
-export type WorkerAccessReviewCompletionInput = {
-  completionNote: string;
-  resolvedFindingIds?: string[];
 };
 
 export type WorkerAccessReviewCounts = {
