@@ -32,6 +32,48 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-11: Commit `5b3585d3` completed Slice S44bf by extracting the AI
+  outbox read status/limit query parser and canonical
+  `EnterpriseOutboxEventStatus` into
+  `cloudflare/api-worker/aiOutboxReadQueryPrimitives.ts` (43 lines). The new
+  boundary reuses the existing generic `AiOutboxEventsFilter` from
+  `aiJobsMediaReadModel.ts` instead of creating a duplicate filter contract.
+  The shell imports only the parser for the existing read registrar; outbox
+  read SQL, permission enforcement, session authority, tenant GUC/RLS,
+  response mapping, evidence, and audit ownership remain unchanged.
+
+  `aiOutboxReadQueryPrimitives.test.ts` captured a missing-module RED state and
+  then added nine direct cases covering empty filters, all four statuses,
+  whitespace normalization, exact 1/100 limit boundaries, blank status,
+  duplicate parameters, unknown/case-mismatched statuses, malformed and out-
+  of-range limits, and ignored identity-shaped parameters. Four declaration
+  digests and the legacy parser parity digest (`0b2fed36...a6c`) match the pre-
+  split behavior. The S44bf gate also pins primitive (`5fa4905c...b9a`), test
+  (`c1f77220...61d`), and canonical filter declaration (`5945e722...b88`)
+  digests; four filter and six status references; three exact helper call
+  sites; parser/helper/import binding-write safety; one reachable registrar;
+  16 fail-closed route-wiring fixtures; and executed nine-test identity.
+
+  Local verification passed: focused parser/read-route/read-model/queue tests
+  26/26, `npm run typecheck`, `npm run verify:cloudflare-api-worker` 133/133
+  with 237 Worker test files / 3,432 test cases, full `npm test` with 668 test
+  files / 6,098 test cases, `npm run lint`, route-auth 138/138, object-auth
+  55/55, side-effect policy 13/13, SAST/SARIF with zero findings or warnings,
+  dependency audit with zero vulnerabilities, SecOps provenance 30/30,
+  Cloudflare deployment contract 8/8, and a local production-config Wrangler
+  dry-run. Post-runtime-commit security scanners and tracked-source SecOps
+  passed. During the slice, tracked-source SecOps rejected two S44be negative-
+  test secret-pattern fixtures; commit `5eac2aaa` marked them as intentional
+  rejection fixtures without changing their semantic test digest, and SecOps
+  then returned 30/30. A follow-up pipeline item remains to scan staged and
+  untracked candidate source before commit rather than relying only on tracked
+  files. The shell is 26,223 lines under the unchanged 26,300-line ratchet,
+  with 596 functions, 259 type aliases, zero dead aliases, and zero classes.
+  Route/response behavior, production feature flags, outbox SQL, session proof,
+  tenant/RLS, object authorization, credentials, Cloudflare remote state,
+  managed PostgreSQL, and production deployment did not change. Managed
+  PostgreSQL and live production evidence remain pending.
+
 - 2026-07-11: Commit `7e046006` recorded Slice S44be continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger. The record
