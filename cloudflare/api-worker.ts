@@ -8733,9 +8733,17 @@ async function aiModelConfigWriteInputFromRequest(
     throw new WorkerAuthorizationError(400, "invalid_request_body");
   }
 
-  const providerKey = aiModelConfigProviderKey(parsed.providerKey);
-  const modality = aiModelConfigModality(parsed.modality);
-  const status = parsed.status === undefined ? undefined : aiModelConfigStatus(parsed.status);
+  let providerKey: EnterpriseAiProviderKey;
+  let modality: EnterpriseAiJobModality;
+  let status: EnterpriseAiModelConfigStatus | undefined;
+
+  try {
+    providerKey = aiModelConfigProviderKey(parsed.providerKey);
+    modality = aiModelConfigModality(parsed.modality);
+    status = parsed.status === undefined ? undefined : aiModelConfigStatus(parsed.status);
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
 
   return {
     capabilities: aiModelConfigPolicyInputObject(parsed.capabilities),

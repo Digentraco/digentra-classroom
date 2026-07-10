@@ -60418,6 +60418,46 @@ describe("Cloudflare API Worker", () => {
     expect(createPostgresClient).not.toHaveBeenCalled();
   });
 
+  it("rejects invalid Worker AI model config vocabularies before PostgreSQL", async () => {
+    for (const invalidField of [
+      { modality: "document" },
+      { providerKey: "anthropic" },
+      { status: "active" }
+    ]) {
+      const createPostgresClient = vi.fn();
+      const worker = createApiWorkerApp({
+        createPostgresClient: createPostgresClient as never
+      });
+      const response = await worker.fetch(
+        new Request("https://api.digentra.example/api/enterprise/ai/model-configs", {
+          body: JSON.stringify({
+            displayName: "Gemini Classroom Text",
+            modality: "text",
+            modelId: "gemini-3.5-flash",
+            providerKey: "google",
+            ...invalidField
+          }),
+          headers: {
+            "Content-Type": "application/json",
+            "X-Digentra-Session-Token": createWorkerSessionProof().token,
+            "X-Digentra-Tenant-Id": "tenant_northview"
+          },
+          method: "PUT"
+        }),
+        aiModelConfigsWritePreviewEnv(),
+        context()
+      );
+      const body = await response.json() as { error: string; success: boolean };
+
+      expect(response.status).toBe(400);
+      expect(body).toEqual({
+        error: "invalid_request_body",
+        success: false
+      });
+      expect(createPostgresClient).not.toHaveBeenCalled();
+    }
+  });
+
   it("upserts Worker AI model configs through Hyperdrive with security authority", async () => {
     const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
     const sessionProof = createWorkerSessionProof();
