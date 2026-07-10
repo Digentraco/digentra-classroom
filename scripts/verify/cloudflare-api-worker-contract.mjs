@@ -11173,11 +11173,23 @@ function staticPropertyNamesForExpression(checker, node) {
 let cloudflareTypeOwnershipProgramContextCache;
 
 function canonicalTypeUseSiteNodeSegment(node) {
+  if (ts.isSourceFile(node)) return undefined;
+  if (ts.isBlock(node)) return "Block";
+  if (ts.isTypeLiteralNode(node)) return "TypeLiteral";
+  if (ts.isFunctionTypeNode(node)) return "FunctionType";
+  if (ts.isCallSignatureDeclaration(node)) return "CallSignature";
+  if (ts.isConstructSignatureDeclaration(node)) return "ConstructSignature";
+  if (ts.isArrowFunction(node)) return "ArrowFunction";
   const supported =
     ts.isTypeAliasDeclaration(node) ||
+    ts.isInterfaceDeclaration(node) ||
+    ts.isClassDeclaration(node) ||
     ts.isFunctionDeclaration(node) ||
+    ts.isFunctionExpression(node) ||
+    ts.isMethodDeclaration(node) ||
     ts.isMethodSignature(node) ||
     ts.isPropertySignature(node) ||
+    ts.isPropertyDeclaration(node) ||
     ts.isVariableDeclaration(node) ||
     ts.isParameter(node);
   if (
@@ -11186,8 +11198,10 @@ function canonicalTypeUseSiteNodeSegment(node) {
     (!ts.isIdentifier(node.name) &&
       !ts.isStringLiteral(node.name) &&
       !ts.isNumericLiteral(node.name))
-  ) return undefined;
-  const declarationIdentity = ts.isFunctionDeclaration(node)
+  ) return ts.SyntaxKind[node.kind];
+  const declarationIdentity = ts.isFunctionDeclaration(node) ||
+    ts.isFunctionExpression(node) ||
+    ts.isMethodDeclaration(node)
     ? node.body
       ? "#implementation"
       : "#overload"
@@ -11202,8 +11216,18 @@ function canonicalTypeUseSiteIdentitySelfTest() {
     "canonical-type-use-site-fixture.ts",
     `type Canonical = {};
 type Shadow = {};
-function mutate(input: Canonical): void;
-function mutate(input: Shadow): void {}`,
+function overloaded(input: Canonical): void;
+function overloaded(input: Shadow): void {}
+function createModel(): void {
+  {
+    function mutate(input: Canonical): void {}
+  }
+  switch (1) {
+    case 1:
+      function mutate(input: Canonical): void {}
+  }
+  function mutate(input: Shadow): void {}
+}`,
     ts.ScriptTarget.Latest,
     true,
     ts.ScriptKind.TS
@@ -11226,11 +11250,17 @@ function mutate(input: Shadow): void {}`,
   }
   visit(ast);
   return (
-    useSites.length === 2 &&
+    useSites.length === 5 &&
     useSites[0] ===
-      "FunctionDeclaration:mutate#overload/Parameter:input" &&
+      "FunctionDeclaration:overloaded#overload/Parameter:input" &&
     useSites[1] ===
-      "FunctionDeclaration:mutate#implementation/Parameter:input"
+      "FunctionDeclaration:overloaded#implementation/Parameter:input" &&
+    useSites[2] ===
+      "FunctionDeclaration:createModel#implementation/Block/Block/FunctionDeclaration:mutate#implementation/Parameter:input" &&
+    useSites[3] ===
+      "FunctionDeclaration:createModel#implementation/Block/SwitchStatement/CaseBlock/CaseClause/FunctionDeclaration:mutate#implementation/Parameter:input" &&
+    useSites[4] ===
+      "FunctionDeclaration:createModel#implementation/Block/FunctionDeclaration:mutate#implementation/Parameter:input"
   );
 }
 
@@ -11597,8 +11627,8 @@ function isRequireDerivedExpression(checker, expression, seenSymbols = new Set()
   ) {
     current = current.expression;
   }
+  if (isCommonJsRequireReference(checker, current)) return true;
   if (ts.isIdentifier(current)) {
-    if (current.text === "require") return true;
     const symbol = checker.getSymbolAtLocation(current);
     if (!symbol || seenSymbols.has(symbol)) return false;
     seenSymbols.add(symbol);
@@ -11609,6 +11639,10 @@ function isRequireDerivedExpression(checker, expression, seenSymbols = new Set()
         isRequireDerivedExpression(checker, declaration.initializer, seenSymbols)
     );
   }
+  if (
+    ts.isCallExpression(current) &&
+    isNodeCreateRequireFactoryDerivedExpression(checker, current.expression)
+  ) return true;
   if (
     ts.isPropertyAccessExpression(current) &&
     ["apply", "bind", "call"].includes(current.name.text)
@@ -11639,38 +11673,238 @@ function isRequireDerivedExpression(checker, expression, seenSymbols = new Set()
   return false;
 }
 
-function isForbiddenRequireReference(node) {
-  if (ts.isIdentifier(node) && node.text === "require") {
-    return !(
-      ts.isPropertyAccessExpression(node.parent) &&
-      node.parent.name === node
+function unaliasedCheckerSymbol(checker, symbol) {
+  let current = symbol;
+  const seen = new Set();
+  while (current && (current.flags & ts.SymbolFlags.Alias) !== 0) {
+    if (seen.has(current)) return undefined;
+    seen.add(current);
+    const next = checker.getAliasedSymbol(current);
+    if (!next || next === current) break;
+    current = next;
+  }
+  return current;
+}
+
+function isNodeLoaderSymbol(checker, symbol, expectedName) {
+  const resolved = unaliasedCheckerSymbol(checker, symbol);
+  return (resolved?.declarations ?? []).some((declaration) => {
+    const sourcePath = declaration.getSourceFile().fileName.replaceAll("\\", "/");
+    return declaration.getSourceFile().isDeclarationFile &&
+      sourcePath.includes("/@types/node/") &&
+      declaration.name &&
+      ts.isIdentifier(declaration.name) &&
+      declaration.name.text === expectedName;
+  });
+}
+
+function isNodeCommonJsLoaderSymbol(checker, symbol) {
+  return isNodeLoaderSymbol(checker, symbol, "require");
+}
+
+function isNodeCreateRequireFactorySymbol(checker, symbol) {
+  return isNodeLoaderSymbol(checker, symbol, "createRequire");
+}
+
+function isNodeCreateRequireFactoryReference(checker, node) {
+  if (ts.isIdentifier(node)) {
+    const symbol = checker.getSymbolAtLocation(node);
+    return Boolean(symbol && isNodeCreateRequireFactorySymbol(checker, symbol));
+  }
+  if (
+    ts.isPropertyAccessExpression(node) &&
+    node.name.text === "createRequire"
+  ) {
+    const symbol = checker.getSymbolAtLocation(node.name);
+    return Boolean(symbol && isNodeCreateRequireFactorySymbol(checker, symbol));
+  }
+  if (ts.isElementAccessExpression(node) && node.argumentExpression) {
+    const propertyNames = staticPropertyNamesForExpression(
+      checker,
+      node.argumentExpression
     );
+    if (!propertyNames.includes("createRequire")) return false;
+    const symbol = checker.getTypeAtLocation(node.expression).getProperty("createRequire");
+    return Boolean(symbol && isNodeCreateRequireFactorySymbol(checker, symbol));
   }
-  if (ts.isPropertyAccessExpression(node) && node.name.text === "require") {
-    return true;
+  return false;
+}
+
+function isNodeCreateRequireFactoryDerivedExpression(
+  checker,
+  expression,
+  seenSymbols = new Set()
+) {
+  let current = expression;
+  while (
+    ts.isParenthesizedExpression(current) ||
+    ts.isAsExpression(current) ||
+    ts.isSatisfiesExpression(current) ||
+    ts.isNonNullExpression(current) ||
+    ts.isTypeAssertionExpression(current)
+  ) {
+    current = current.expression;
   }
-  return (
-    ts.isElementAccessExpression(node) &&
-    node.argumentExpression !== undefined &&
-    staticStringExpressionValue(node.argumentExpression) === "require"
+  if (isNodeCreateRequireFactoryReference(checker, current)) return true;
+  if (!ts.isIdentifier(current)) return false;
+  const symbol = checker.getSymbolAtLocation(current);
+  if (!symbol || seenSymbols.has(symbol)) return false;
+  seenSymbols.add(symbol);
+  return (symbol.declarations ?? []).some(
+    (declaration) =>
+      ts.isVariableDeclaration(declaration) &&
+      declaration.initializer &&
+      isNodeCreateRequireFactoryDerivedExpression(
+        checker,
+        declaration.initializer,
+        seenSymbols
+      )
   );
 }
 
+function isCommonJsRequireReference(checker, node) {
+  if (ts.isIdentifier(node) && node.text === "require") {
+    const symbol = checker.getSymbolAtLocation(node);
+    return symbol === undefined || isNodeCommonJsLoaderSymbol(checker, symbol);
+  }
+  if (isNodeCreateRequireFactoryReference(checker, node)) return true;
+  if (
+    ts.isPropertyAccessExpression(node) &&
+    node.name.text === "require"
+  ) {
+    const symbol = checker.getSymbolAtLocation(node.name);
+    return Boolean(symbol && isNodeCommonJsLoaderSymbol(checker, symbol));
+  }
+  if (
+    ts.isElementAccessExpression(node) &&
+    node.argumentExpression &&
+    staticPropertyNamesForExpression(checker, node.argumentExpression).includes("require")
+  ) {
+    const receiverType = checker.getTypeAtLocation(node.expression);
+    const symbol = receiverType.getProperty("require");
+    return Boolean(symbol && isNodeCommonJsLoaderSymbol(checker, symbol));
+  }
+  return false;
+}
+
+function isForbiddenRequireReference(checker, node) {
+  if (ts.isIdentifier(node)) {
+    return !(
+      ts.isPropertyAccessExpression(node.parent) &&
+      node.parent.name === node
+    ) && isCommonJsRequireReference(checker, node);
+  }
+  return isCommonJsRequireReference(checker, node);
+}
+
 function forbiddenRequireReferenceSelfTest() {
-  const sourceFile = ts.createSourceFile(
-    "forbidden-require-reference-fixture.ts",
-    'const holder = { load: require }; globalThis.require; globalThis["require"]; const text = "require";',
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.TS
+  const sourceFileName = path.resolve(rootDir, "forbidden-require-reference-fixture.ts");
+  const nodeDeclarationsFileName = path.resolve(
+    rootDir,
+    "node_modules",
+    "@types",
+    "node",
+    "module.d.ts"
   );
+  const source = `declare const policy: { require(value: string): unknown };
+declare const schema: { require(value: string): unknown };
+const holder = { load: require };
+globalThis.require;
+globalThis["require"];
+module.require;
+module["require"];
+const key = "require" as const;
+const moduleLoader = module[key];
+const factoryLoader = createRequire("fixture");
+const makeRequire = createRequire;
+const renamedFactoryLoader = makeRequire("fixture");
+moduleLoader("./target");
+factoryLoader("./target");
+renamedFactoryLoader("./target");
+policy.require("scope");
+schema["require"]("field");
+function localRequireIsNotCommonJs() {
+  const require = (value: string) => value;
+  return require("local");
+}
+function localReceiversAreNotCommonJs(
+  module: any,
+  globalThis: any,
+  createRequire: (value: string) => (specifier: string) => string
+) {
+  module.require("scope");
+  module["require"]("scope");
+  globalThis.require("scope");
+  globalThis["require"]("scope");
+  const localFactoryLoader = createRequire("local");
+  return localFactoryLoader("scope");
+}
+const text = "require";`;
+  const nodeDeclarations = `declare function require(id: string): unknown;
+declare function createRequire(filename: string): (id: string) => unknown;
+declare const globalThis: { require(id: string): unknown };
+declare const module: { require(id: string): unknown };`;
+  const options = {
+    module: ts.ModuleKind.ESNext,
+    noLib: true,
+    noResolve: true,
+    target: ts.ScriptTarget.Latest
+  };
+  const host = ts.createCompilerHost(options, true);
+  const sources = new Map([
+    [sourceFileName, source],
+    [nodeDeclarationsFileName, nodeDeclarations]
+  ]);
+  host.fileExists = (candidate) => sources.has(path.resolve(candidate));
+  host.readFile = (candidate) => sources.get(path.resolve(candidate));
+  host.getSourceFile = (candidate, languageVersion) => {
+    const content = sources.get(path.resolve(candidate));
+    return content === undefined
+      ? undefined
+      : ts.createSourceFile(candidate, content, languageVersion, true, ts.ScriptKind.TS);
+  };
+  host.writeFile = () => {};
+  const program = ts.createProgram(
+    [sourceFileName, nodeDeclarationsFileName],
+    options,
+    host
+  );
+  const sourceFile = program.getSourceFile(sourceFileName);
+  if (!sourceFile || program.getSyntacticDiagnostics(sourceFile).length) return false;
+  const checker = program.getTypeChecker();
   const references = [];
+  const derivedLoaderCalls = [];
   function visit(node) {
-    if (isForbiddenRequireReference(node)) references.push(node);
+    if (isForbiddenRequireReference(checker, node)) references.push(node);
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      [
+        "moduleLoader",
+        "factoryLoader",
+        "renamedFactoryLoader",
+        "localFactoryLoader"
+      ].includes(
+        node.expression.text
+      ) &&
+      isRequireDerivedExpression(checker, node.expression)
+    ) derivedLoaderCalls.push(node.expression.text);
     ts.forEachChild(node, visit);
   }
   visit(sourceFile);
-  return references.length === 3;
+  return JSON.stringify(references.map((node) => node.getText(sourceFile))) ===
+      JSON.stringify([
+        "require",
+        "globalThis.require",
+        'globalThis["require"]',
+        "module.require",
+        'module["require"]',
+        "module[key]",
+        "createRequire",
+        "createRequire"
+      ]) &&
+    JSON.stringify(derivedLoaderCalls) ===
+      JSON.stringify(["moduleLoader", "factoryLoader", "renamedFactoryLoader"]);
 }
 
 let dynamicRegistrarModuleAccessSelfTestCache;
@@ -11681,7 +11915,6 @@ function dynamicRegistrarModuleAccessSelfTest() {
   }
   const fileName = path.resolve(rootDir, "dynamic-registrar-access-fixture.ts");
   const source = `declare const runtimePath: string;
-declare function require(path: string): unknown;
 const loader = require;
 const chainedLoader = loader;
 import("./unrelated");
@@ -11918,7 +12151,7 @@ function routeRegistrarCallGraphEvidence(input) {
       }
 
       function visit(node) {
-        if (isForbiddenRequireReference(node)) {
+        if (isForbiddenRequireReference(checker, node)) {
           forbiddenRequireReferences.push(referenceAt(node));
         }
         if (ts.isImportDeclaration(node)) {
@@ -13425,6 +13658,47 @@ function semanticTypescriptSourceDigest(source, filePath) {
 }
 
 function bindingWriteReferences(ast, bindingName) {
+  const sourceFileName = path.resolve(rootDir, ast.fileName);
+  const source = ast.getFullText();
+  const options = {
+    module: ts.ModuleKind.ESNext,
+    noLib: true,
+    noResolve: true,
+    target: ts.ScriptTarget.Latest
+  };
+  const host = ts.createCompilerHost(options, true);
+  host.fileExists = (candidate) => path.resolve(candidate) === sourceFileName;
+  host.readFile = (candidate) =>
+    path.resolve(candidate) === sourceFileName ? source : undefined;
+  host.getSourceFile = (candidate, languageVersion) =>
+    path.resolve(candidate) === sourceFileName
+      ? ts.createSourceFile(candidate, source, languageVersion, true, ts.ScriptKind.TS)
+      : undefined;
+  host.writeFile = () => {};
+  const program = ts.createProgram([sourceFileName], options, host);
+  const sourceFile = program.getSourceFile(sourceFileName);
+  if (!sourceFile) return [{ line: 0, reason: "source_file_missing" }];
+  const checker = program.getTypeChecker();
+  const declaration = sourceFile.statements.find(
+    (statement) =>
+      (ts.isFunctionDeclaration(statement) ||
+        ts.isClassDeclaration(statement) ||
+        ts.isVariableStatement(statement)) &&
+      (ts.isVariableStatement(statement)
+        ? statement.declarationList.declarations.some(
+            (item) => ts.isIdentifier(item.name) && item.name.text === bindingName
+          )
+        : statement.name?.text === bindingName)
+  );
+  const declarationName = declaration && ts.isVariableStatement(declaration)
+    ? declaration.declarationList.declarations.find(
+        (item) => ts.isIdentifier(item.name) && item.name.text === bindingName
+      )?.name
+    : declaration?.name;
+  const bindingSymbol = declarationName && ts.isIdentifier(declarationName)
+    ? checker.getSymbolAtLocation(declarationName)
+    : undefined;
+  if (!bindingSymbol) return [{ line: 0, reason: "binding_symbol_missing" }];
   const references = [];
 
   function unwrapTarget(node) {
@@ -13442,8 +13716,43 @@ function bindingWriteReferences(ast, bindingName) {
   }
 
   function record(node) {
-    const position = ast.getLineAndCharacterOfPosition(node.getStart(ast));
+    const position = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
     references.push({ line: position.line + 1 });
+  }
+
+  function recordWriteTarget(node) {
+    const target = unwrapTarget(node);
+    if (ts.isIdentifier(target)) {
+      if (checker.getSymbolAtLocation(target) === bindingSymbol) record(target);
+      return;
+    }
+    if (ts.isArrayLiteralExpression(target)) {
+      for (const element of target.elements) {
+        if (ts.isOmittedExpression(element)) continue;
+        recordWriteTarget(ts.isSpreadElement(element) ? element.expression : element);
+      }
+      return;
+    }
+    if (ts.isObjectLiteralExpression(target)) {
+      for (const property of target.properties) {
+        if (ts.isShorthandPropertyAssignment(property)) {
+          if (checker.getShorthandAssignmentValueSymbol(property) === bindingSymbol) {
+            record(property.name);
+          }
+        } else if (ts.isPropertyAssignment(property)) {
+          recordWriteTarget(property.initializer);
+        } else if (ts.isSpreadAssignment(property)) {
+          recordWriteTarget(property.expression);
+        }
+      }
+      return;
+    }
+    if (
+      ts.isBinaryExpression(target) &&
+      target.operatorToken.kind === ts.SyntaxKind.EqualsToken
+    ) {
+      recordWriteTarget(target.left);
+    }
   }
 
   function visit(node) {
@@ -13452,19 +13761,49 @@ function bindingWriteReferences(ast, bindingName) {
       node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
       node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
     ) {
-      const target = unwrapTarget(node.left);
-      if (ts.isIdentifier(target) && target.text === bindingName) record(target);
+      recordWriteTarget(node.left);
     } else if (
       (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
       [ts.SyntaxKind.PlusPlusToken, ts.SyntaxKind.MinusMinusToken].includes(node.operator)
     ) {
-      const target = unwrapTarget(node.operand);
-      if (ts.isIdentifier(target) && target.text === bindingName) record(target);
+      recordWriteTarget(node.operand);
+    } else if (
+      (ts.isForInStatement(node) || ts.isForOfStatement(node)) &&
+      !ts.isVariableDeclarationList(node.initializer)
+    ) {
+      recordWriteTarget(node.initializer);
     }
     ts.forEachChild(node, visit);
   }
-  visit(ast);
+  visit(sourceFile);
   return references;
+}
+
+function bindingWriteReferencesSelfTest() {
+  const source = `export function canonicalParser(): void {}
+declare const replacement: { canonicalParser: typeof canonicalParser };
+declare const replacements: Array<typeof canonicalParser>;
+declare const replacementObjects: Array<{ canonicalParser: typeof canonicalParser }>;
+({ canonicalParser } = replacement);
+[canonicalParser] = replacements;
+for (canonicalParser of replacements) {}
+for ({ canonicalParser } of replacementObjects) {}
+canonicalParser++;
+function localShadowWritesAreIgnored(): void {
+  let canonicalParser = 0;
+  ({ canonicalParser } = { canonicalParser: 1 });
+  for (canonicalParser of [1]) {}
+}`;
+  const ast = ts.createSourceFile(
+    "binding-write-reference-fixture.ts",
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const references = bindingWriteReferences(ast, "canonicalParser");
+  return references.length === 5 &&
+    new Set(references.map((reference) => reference.line)).size === 5;
 }
 
 function executableVitestTestDeclarationEvidence(input) {
@@ -13860,22 +14199,22 @@ function checkApiWorkerPolicyViolationStatusPrimitivesBoundary(
     ),
     consumerTypeUseSites: {
       [path.join("cloudflare", "api-worker.ts")]: [
-        "FunctionDeclaration:applyWorkerPolicyViolationStatusUpdate#implementation/Parameter:input/PropertySignature:request",
+        "FunctionDeclaration:applyWorkerPolicyViolationStatusUpdate#implementation/Parameter:input/TypeLiteral/PropertySignature:request",
         "FunctionDeclaration:policyViolationStatusAuditAction#implementation/Parameter:request",
-        "FunctionDeclaration:policyViolationStatusAuditMetadata#implementation/Parameter:input/PropertySignature:request"
+        "FunctionDeclaration:policyViolationStatusAuditMetadata#implementation/Parameter:input/TypeLiteral/PropertySignature:request"
       ],
       [path.join("cloudflare", "api-worker", "customerComplianceWriteModel.ts")]: [
-        "TypeAliasDeclaration:CustomerComplianceWriteModelDependencies/MethodSignature:applyWorkerPolicyViolationStatusUpdate#signature/Parameter:input/PropertySignature:request",
-        "TypeAliasDeclaration:CustomerComplianceWriteModelDependencies/MethodSignature:policyViolationStatusAuditAction#signature/Parameter:request",
-        "TypeAliasDeclaration:CustomerComplianceWriteModelDependencies/MethodSignature:policyViolationStatusAuditMetadata#signature/Parameter:input/PropertySignature:request",
-        "FunctionDeclaration:createCustomerComplianceWriteModel#implementation/MethodSignature:updatePolicyViolationStatusInPostgres#signature/Parameter:input/PropertySignature:requestBody",
-        "FunctionDeclaration:createCustomerComplianceWriteModel#implementation/FunctionDeclaration:updatePolicyViolationStatusInPostgres#implementation/Parameter:input/PropertySignature:requestBody"
+        "TypeAliasDeclaration:CustomerComplianceWriteModelDependencies/TypeLiteral/MethodSignature:applyWorkerPolicyViolationStatusUpdate#signature/Parameter:input/TypeLiteral/PropertySignature:request",
+        "TypeAliasDeclaration:CustomerComplianceWriteModelDependencies/TypeLiteral/MethodSignature:policyViolationStatusAuditAction#signature/Parameter:request",
+        "TypeAliasDeclaration:CustomerComplianceWriteModelDependencies/TypeLiteral/MethodSignature:policyViolationStatusAuditMetadata#signature/Parameter:input/TypeLiteral/PropertySignature:request",
+        "FunctionDeclaration:createCustomerComplianceWriteModel#implementation/TypeLiteral/MethodSignature:updatePolicyViolationStatusInPostgres#signature/Parameter:input/TypeLiteral/PropertySignature:requestBody",
+        "FunctionDeclaration:createCustomerComplianceWriteModel#implementation/Block/FunctionDeclaration:updatePolicyViolationStatusInPostgres#implementation/Parameter:input/TypeLiteral/PropertySignature:requestBody"
       ],
       [path.join("cloudflare", "api-worker", "launchReadinessWriteModel.ts")]: [
-        "TypeAliasDeclaration:LaunchReadinessWriteModelDependencies/MethodSignature:applyWorkerPolicyViolationStatusUpdate#signature/Parameter:input/PropertySignature:request",
-        "TypeAliasDeclaration:LaunchReadinessWriteModelDependencies/MethodSignature:policyViolationStatusAuditAction#signature/Parameter:request",
-        "TypeAliasDeclaration:LaunchReadinessWriteModelDependencies/MethodSignature:policyViolationStatusAuditMetadata#signature/Parameter:input/PropertySignature:request",
-        "FunctionDeclaration:createLaunchReadinessWriteModel#implementation/FunctionDeclaration:hardenPolicyReadinessInPostgres#implementation/VariableDeclaration:requestBody"
+        "TypeAliasDeclaration:LaunchReadinessWriteModelDependencies/TypeLiteral/MethodSignature:applyWorkerPolicyViolationStatusUpdate#signature/Parameter:input/TypeLiteral/PropertySignature:request",
+        "TypeAliasDeclaration:LaunchReadinessWriteModelDependencies/TypeLiteral/MethodSignature:policyViolationStatusAuditAction#signature/Parameter:request",
+        "TypeAliasDeclaration:LaunchReadinessWriteModelDependencies/TypeLiteral/MethodSignature:policyViolationStatusAuditMetadata#signature/Parameter:input/TypeLiteral/PropertySignature:request",
+        "FunctionDeclaration:createLaunchReadinessWriteModel#implementation/Block/FunctionDeclaration:hardenPolicyReadinessInPostgres#implementation/Block/ReturnStatement/CallExpression/ObjectLiteralExpression/PropertyAssignment/ArrowFunction/Block/ForOfStatement/Block/FirstStatement/VariableDeclarationList/VariableDeclaration:requestBody"
       ]
     },
     typeName: "WorkerPolicyViolationStatusInput"
@@ -13925,6 +14264,9 @@ function checkApiWorkerPolicyViolationStatusPrimitivesBoundary(
   ) astFailures.push("primitive_module_semantic_digest_mismatch");
   if (parserBindingWriteReferences.length) {
     astFailures.push("parser_binding_write_detected");
+  }
+  if (!bindingWriteReferencesSelfTest()) {
+    astFailures.push("binding_write_reference_self_test_failed");
   }
   if (customerComplianceWriteModelAst.parseDiagnostics.length) {
     astFailures.push("customer_compliance_write_model_parse_diagnostics");
@@ -14070,6 +14412,7 @@ import { policyViolationStatusInputFromRequest } from "./api-worker/policyViolat
 
   return passed("cloudflare-api-worker-policy-violation-status-primitives-boundary", {
     astValidated: true,
+    bindingWriteSelfTestValidated: bindingWriteReferencesSelfTest(),
     declarationDigests: Object.keys(expectedDeclarationDigests).length,
     dynamicModuleClassifierValidated: registrarCallGraph.dynamicModuleClassifierValidated,
     esmOnlyRequirePolicyValidated: registrarCallGraph.esmOnlyRequirePolicyValidated,
