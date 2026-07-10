@@ -86,7 +86,7 @@ Out of scope (do not touch during this plan):
 The route layer is done. This plan is exclusively about the **command/query
 layer and the shell**.
 
-### 3a. Current status (2026-07-10, commit `7a3702ca` -- Slice S44ba landed, Wave 10 continuing)
+### 3a. Current status (2026-07-10, commit `dd524a81` -- Slice S44bb landed, Wave 10 continuing)
 
 Per section 2 rule 1, the verifier report is the source of truth; this table
 is a convenience snapshot refreshed at each wave close, not a replacement for
@@ -97,22 +97,22 @@ section 2 rule 2 regardless of this table.
 
 | Metric | Value | Source |
 | --- | --- | --- |
-| `cloudflare/api-worker.ts` lines | 26,706 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
-| Total functions in entrypoint | 609 | TypeScript AST declaration audit |
-| Top-level type aliases | 266 total / 0 zero-consumer | TypeScript AST + identifier reference-count audit |
+| `cloudflare/api-worker.ts` lines | 26,573 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
+| Total functions in entrypoint | 603 | TypeScript AST declaration audit |
+| Top-level type aliases | 265 total / 0 zero-consumer | TypeScript AST + identifier reference-count audit |
 | Top-level classes | 0 | TypeScript AST declaration audit after S44b |
 | Write commands `*InPostgres` still inline | 0 | `rg -c '^async function \w+InPostgres\('` |
 | Read models `read*FromPostgres` still inline | 0 | `rg -c '^async function read\w+FromPostgres\('` |
 | SQL constants `*Sql` still inline | 86 | `rg -c '^const \w+Sql = '` |
 | Route register calls (already modular) | 113 | `rg -c 'registerWorker\w+\(app'` |
-| Files under `cloudflare/api-worker/` | 464 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
-| Worker behavior tests (contract-scoped) | 232 files / 3,387 tests, all green | `work/cloudflare-api-worker-vitest-report.json` |
-| Full repo test suite | 663 files / 6,053 tests, all green | `npm test` |
+| Files under `cloudflare/api-worker/` | 466 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
+| Worker behavior tests (contract-scoped) | 233 files / 3,396 tests, all green | `work/cloudflare-api-worker-vitest-report.json` |
+| Full repo test suite | 664 files / 6,062 tests, all green | `npm test` |
 | Route migration status | 138 canonical, 138 moved, 0 missing writes | contract report (unchanged — route layer was already done) |
-| `verify:cloudflare-api-worker` checks | 128/128 passing | contract report |
-| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44ba landed) | this plan + hardening ledger |
+| `verify:cloudflare-api-worker` checks | 129/129 passing | contract report |
+| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44bb landed) | this plan + hardening ledger |
 
-Since baseline: entrypoint down 37,348 lines (-58.3%), 732 functions removed,
+Since baseline: entrypoint down 37,481 lines (-58.5%), 738 functions removed,
 97 `*InPostgres` commands and all 40 `read*FromPostgres` models extracted, 195 SQL
 constants moved with their owners before S40, then 3 session/RBAC SQL constants
 moved with the authority boundary and 4 API idempotency SQL constants moved in
@@ -188,6 +188,7 @@ cloudflare/api-worker/
   renewalReadinessHardeningPrimitives.ts ← LANDED S44ay (`b57894df`): renewal-hardening parser/type
   districtLaunchUnitActionPrimitives.ts ← LANDED S44az (`4d3a53ea`): district unit action parser/types/vocabulary
   studentIdentityPrimitives.ts          ← LANDED S44ba (`7a3702ca`): student-create parser/type/shared identifier
+  classroomIdentityPrimitives.ts        ← LANDED S44bb (`dd524a81`): classroom-create parser/type/shared roster validators
   assignmentSubmissionPrimitives.ts  ← LANDED S44af (`1c3a6592`): submission parser/helpers/type
   assignmentSubmissionReviewPrimitives.ts ← LANDED S44ag (`7e217365`): review parser/helpers/types
 ```
@@ -1389,13 +1390,57 @@ credentials, Cloudflare remote state, managed PostgreSQL, and production
 deployment did not move. Managed PostgreSQL and live production evidence
 remain pending.
 
+S44bb (`dd524a81`) moved the bounded classroom-create parser, canonical
+`WorkerCreateClassroomInput`, private classroom name/identifier helpers,
+private seven-subject vocabulary, and shared grade-level/student-count/subject-
+focus validators into `classroomIdentityPrimitives.ts` (143 lines). The shell
+imports the parser for the existing classroom-create registrar and the three
+shared validators for the still-inline roster classroom/student row parsers.
+`rosterIdentityWriteModel.ts` type-imports and re-exports the canonical input
+while retaining classroom SQL, session authority, tenant UUID/RLS, teacher and
+organization-unit object authorization, transaction, mutation, evidence, and
+audit ownership.
+
+The missing-module RED test became nine direct cases covering normalization,
+default student count, optional organization-unit omission, all subject values,
+stable deduplication, exact name/grade/id/count/collection boundaries, invalid
+names/grades/ids/counts/subjects, unknown fields, identity/secret injection,
+every non-object JSON root, malformed/non-JSON input, missing Content-Type, and
+exact/oversized declared and actual 8,192-character envelopes. Input
+(`b1e096ef...b7b`), vocabulary (`f208c15f...b18`), name
+(`e96c2e08...e4b`), grade (`2dffd41f...4a2`), identifier
+(`c661c987...35c`), count (`4a78dfd1...16b`), subject-focus
+(`c999473d...085`), and parser (`519fe494...3e4`) normalized-AST digests match
+the pre-split declarations exactly. The S44bb gate also pins the primitive
+(`ddec6ee2...cb0`) and test (`4759a3ea...60f`) semantic digests, seven
+canonical type references with zero wrappers, parser/helper/import binding-
+write safety, the exact 11 helper/vocabulary call sites across shell and
+primitive module, one reachable canonical registrar, robust negative route-
+wiring fixtures, and executed nine-test identity.
+
+Focused parser/route/write-model tests passed 51/51; Worker verification passed
+129/129 with 233 files / 3,396 tests; full tests passed 664 files / 6,062 tests;
+typecheck, lint, route-auth 138/138, object-auth 55/55, side-effect policy
+13/13, SAST/SARIF with zero findings or warnings, dependency audit with zero
+vulnerabilities, SecOps provenance 30/30, Cloudflare deployment contract 8/8,
+and a local production-config Wrangler dry-run passed. Post-runtime-commit
+Semgrep, Gitleaks, and OSV Scanner evidence reports zero blocked findings or
+vulnerabilities; Semgrep still reports 10 non-fatal pre-existing TSX partial-
+parse warnings. The shell reached 26,573 lines and the ratchet tightened from
+26,800 to 26,600, with 603 functions, 265 top-level type aliases, zero dead
+aliases, and zero classes. Route/response behavior, production feature flags,
+classroom/roster SQL and mutation order, session proof, tenant/RLS, object
+authorization, credentials, Cloudflare remote state, managed PostgreSQL, and
+production deployment did not move. Managed PostgreSQL and live production
+evidence remain pending.
+
 ## 11. Line-count ratchet gate (added in Slice S1, tightened every wave)
 
 `scripts/verify/cloudflare-api-worker-contract.mjs` has a check
 `api-worker-entrypoint-line-budget`:
 
 ```js
-const apiWorkerMaxLines = 26800; // ratchet: lower after each wave, never raise
+const apiWorkerMaxLines = 26600; // ratchet: lower after each wave, never raise
 ```
 
 - Fails when `apiWorkerSource.split("\n").length > apiWorkerMaxLines`.
@@ -1585,6 +1630,10 @@ against the same fixture/report before deleting any orchestration logic.
   and the shared student/classroom/organization-unit identifier validator,
   reducing the entrypoint to 26,706 lines under the unchanged 26,800 ratchet
   (`7a3702ca`).
+  S44bb extracted classroom-create identity parsing, its canonical request
+  type, subject vocabulary, and shared roster grade/count/subject validators,
+  reducing the entrypoint to 26,573 lines and tightening the ratchet from
+  26,800 to 26,600 (`dd524a81`).
 - Expected trajectory (indicative, not contractual, re-baselined from the
   Wave 4 actual): W5–W6 ≈ 47k, W7 ≈ 40k, W8 ≈ 31k, W9 ≈ 27k, W10 = measured
   floor.

@@ -32,6 +32,50 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `dd524a81` completed Slice S44bb by extracting the
+  bounded classroom-create parser, canonical `WorkerCreateClassroomInput`,
+  private classroom name/identifier helpers, private seven-subject vocabulary,
+  and shared grade-level/student-count/subject-focus validators into
+  `cloudflare/api-worker/classroomIdentityPrimitives.ts` (143 lines). The shell
+  imports the parser for the existing classroom-create registrar and the three
+  shared validators for the still-inline roster classroom/student row parsers.
+  `rosterIdentityWriteModel.ts` type-imports and re-exports the canonical input
+  while retaining classroom SQL, session authority, tenant UUID/RLS, teacher
+  and organization-unit object authorization, transaction, mutation, evidence,
+  and audit ownership.
+
+  `classroomIdentityPrimitives.test.ts` captured a missing-module RED state and
+  then added nine direct cases covering normalization, default student count,
+  optional organization-unit omission, all subject values, stable
+  deduplication, exact name/grade/id/count/collection boundaries, invalid
+  names/grades/ids/counts/subjects, unknown fields, identity/secret injection,
+  every non-object JSON root, malformed/non-JSON input, missing Content-Type,
+  and exact/oversized declared and actual 8,192-character envelopes. All eight
+  normalized TypeScript AST SHA-256 declaration digests match the pre-split
+  shell/write-model declarations exactly. The S44bb gate also pins primitive
+  (`ddec6ee2...cb0`) and test (`4759a3ea...60f`) semantic digests, seven
+  canonical type references with zero wrappers, parser/helper/import binding-
+  write safety, the exact 11 helper/vocabulary call sites, one reachable
+  canonical registrar, robust negative route-wiring fixtures, and executed
+  nine-test identity.
+
+  Local verification passed: focused parser/route/write-model tests 51/51,
+  `npm run typecheck`, `npm run verify:cloudflare-api-worker` 129/129 with 233
+  Worker test files / 3,396 test cases, full `npm test` with 664 test files /
+  6,062 test cases, `npm run lint`, route-auth 138/138, object-auth 55/55,
+  side-effect policy 13/13, SAST/SARIF with zero findings or warnings,
+  dependency audit with zero vulnerabilities, SecOps provenance 30/30,
+  Cloudflare deployment contract 8/8, and a local production-config Wrangler
+  dry-run. Post-runtime-commit Semgrep, Gitleaks, and OSV Scanner evidence
+  contains zero blocked findings or vulnerabilities; 10 non-fatal pre-existing
+  TSX partial-parse warnings remain explicit. The shell is 26,573 lines under
+  the tightened 26,600-line ratchet, with 603 functions, 265 type aliases,
+  zero dead aliases, and zero classes. Route and response behavior, production
+  feature flags, classroom/roster SQL and mutation order, session proof,
+  tenant/RLS, object authorization, credentials, Cloudflare remote state,
+  managed PostgreSQL, and production deployment did not change. Managed
+  PostgreSQL and live production evidence remain pending.
+
 - 2026-07-10: Commit `59d506f4` recorded Slice S44ba continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger. The record
