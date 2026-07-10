@@ -1,10 +1,12 @@
 import type { QueryResultRow } from "pg";
+import type { WorkerAssignmentDeliveryInput } from "./assignmentDeliveryPrimitives";
 import type { WorkerAssignmentSubmissionInput } from "./assignmentSubmissionPrimitives";
 import type { WorkerAssignmentSubmissionReviewInput } from "./assignmentSubmissionReviewPrimitives";
 import { isoTimestamp, isRecord, nonEmptyString, nonNegativeInteger, stringArray } from "./requestPrimitives";
 import type { PostgresClientLike } from "./postgresTransaction";
 import { withWorkerPostgresTransaction } from "./postgresTransaction";
 
+export type { WorkerAssignmentDeliveryInput } from "./assignmentDeliveryPrimitives";
 export type { WorkerAssignmentSubmissionInput } from "./assignmentSubmissionPrimitives";
 export type {
   WorkerAssignmentSubmissionReviewInput,
@@ -24,13 +26,13 @@ export type {
  * `WorkerSessionAuthority`, `PolicyDecision`, `WorkerTemplateAssignmentClassroom`,
  * `WorkerLmsIntegration`, `WorkerTemplateAssignmentSecurityPolicy`,
  * `WorkerAssignmentDeliveryReadiness`, `WorkerStudentAssignment`, the
- * delivery request-body types and result types are shared with dozens
+ * result types are shared with dozens
  * of other still-inline monolith flows, so this module defines its own
  * structurally-compatible local copies rather than importing the monolith's,
  * per the established "shared types stay, new module gets a compatible local
- * copy" rule. The assignment-submission and submission-review request types
- * are now imported from and re-exported through their canonical primitive
- * owners.
+ * copy" rule. The assignment-delivery, assignment-submission, and
+ * submission-review request types are now imported from and re-exported
+ * through their canonical primitive owners.
  *
  * `assignmentDeliveryAssignmentFromRow` (+ its private helper
  * `assignmentDeliveryClassroomIdFromSettings`), `assignmentDeliveryPolicyDecision`,
@@ -215,11 +217,6 @@ export type WorkerAssignmentSubmissionReviewScore = {
   masteryBand?: MasteryBand;
   rubricScores?: unknown[];
   score: number;
-};
-
-export type WorkerAssignmentDeliveryInput = {
-  action: "close" | "publish" | "remind";
-  note?: string;
 };
 
 export type WorkerAssignmentDeliveryResult = {
