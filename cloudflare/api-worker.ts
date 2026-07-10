@@ -9756,6 +9756,13 @@ async function accessReviewHardeningInputFromRequest(
     throw new WorkerAuthorizationError(400, "invalid_request_body");
   }
 
+  if (
+    parsed.completionNote !== undefined &&
+    typeof parsed.completionNote !== "string"
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
   const completionNote = nonEmptyString(parsed.completionNote);
 
   if (

@@ -44274,6 +44274,37 @@ describe("Cloudflare API Worker", () => {
     expect(createPostgresClient).not.toHaveBeenCalled();
   });
 
+  it("rejects non-string Worker access review hardening completion notes before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+
+    for (const completionNote of [null, 0, true, {}, []]) {
+      const response = await worker.fetch(
+        new Request("https://api.digentra.example/api/enterprise/security/access-review-hardening", {
+          body: JSON.stringify({ completionNote }),
+          headers: {
+            "Content-Type": "application/json",
+            "X-Digentra-Session-Token": createWorkerSessionProof().token,
+            "X-Digentra-Tenant-Id": "tenant_northview"
+          },
+          method: "POST"
+        }),
+        accessReviewHardeningWritePreviewEnv(),
+        context()
+      );
+
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toEqual({
+        error: "invalid_request_body",
+        success: false
+      });
+    }
+
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
   it("hardens Worker access review readiness with create and complete in one PostgreSQL transaction", async () => {
     const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
     const actorUuid = legacyIdToUuid("enterprise_user", "user_admin");

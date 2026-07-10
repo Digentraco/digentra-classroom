@@ -16462,6 +16462,112 @@ import { accessReviewCreationInputFromRequest, accessReviewIsoInput } from "./ap
   });
 }
 
+function checkApiWorkerAccessReviewHardeningCompletionNoteTypeGuard(
+  parserSource,
+  apiWorkerTestSource,
+  behaviorReport
+) {
+  const parserAst = ts.createSourceFile(
+    "cloudflare/api-worker.ts",
+    parserSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const testFilePath = path.join("cloudflare", "api-worker.test.ts");
+  const testAst = ts.createSourceFile(
+    testFilePath,
+    apiWorkerTestSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const testTitle =
+    "rejects non-string Worker access review hardening completion notes before opening PostgreSQL";
+  const printer = ts.createPrinter({
+    newLine: ts.NewLineKind.LineFeed,
+    removeComments: true
+  });
+  const parserDeclarations = parserAst.statements.filter(
+    (statement) =>
+      ts.isFunctionDeclaration(statement) &&
+      statement.name?.text === "accessReviewHardeningInputFromRequest"
+  );
+  const parserDeclarationDigest = parserDeclarations.length === 1
+    ? createHash("sha256").update(
+        printer
+          .printNode(ts.EmitHint.Unspecified, parserDeclarations[0], parserAst)
+          .replace(/^export /, "")
+      ).digest("hex")
+    : undefined;
+  const testDeclarations = [];
+
+  function collectTestDeclarations(node) {
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === "it" &&
+      node.arguments[0] &&
+      ts.isStringLiteral(node.arguments[0]) &&
+      node.arguments[0].text === testTitle
+    ) {
+      testDeclarations.push(node);
+    }
+    ts.forEachChild(node, collectTestDeclarations);
+  }
+  collectTestDeclarations(testAst);
+  const testDeclarationDigest = testDeclarations.length === 1
+    ? createHash("sha256").update(
+        printer.printNode(ts.EmitHint.Unspecified, testDeclarations[0], testAst)
+      ).digest("hex")
+    : undefined;
+  const parserBindingWriteReferences = bindingWriteReferences(
+    parserAst,
+    "accessReviewHardeningInputFromRequest"
+  );
+  const testExecutionEvidence = executedVitestTestCaseEvidence(behaviorReport, {
+    suiteTitle: "Cloudflare API Worker",
+    testFilePath,
+    testTitles: [testTitle]
+  });
+  const failures = [];
+
+  if (parserAst.parseDiagnostics.length) failures.push("parser_source_parse_diagnostics");
+  if (testAst.parseDiagnostics.length) failures.push("test_source_parse_diagnostics");
+  if (
+    parserDeclarationDigest !==
+    "f150c340644ab69ea15ed81f071a8a880798b8daeb85cd5c9208e569b74b28c8"
+  ) failures.push("parser_declaration_digest_mismatch");
+  if (
+    testDeclarationDigest !==
+    "5ead60633f1acfc51631b0d605c6df6ba00a406c902fc3ad206580fce403c7a9"
+  ) failures.push("test_declaration_digest_mismatch");
+  if (parserBindingWriteReferences.length) failures.push("parser_binding_write_detected");
+  if (!bindingWriteReferencesSelfTest()) failures.push("binding_write_reference_self_test_failed");
+  if (!vitestTestCaseEvidenceSelfTest()) failures.push("test_execution_evidence_self_test_failed");
+  if (!testExecutionEvidence.valid) failures.push("test_execution_evidence_invalid");
+
+  if (failures.length) {
+    return failed("cloudflare-api-worker-access-review-hardening-completion-note-type-guard", {
+      failures,
+      parserBindingWriteReferences,
+      parserDeclarationDigest,
+      parserDeclarationCount: parserDeclarations.length,
+      testDeclarationCount: testDeclarations.length,
+      testDeclarationDigest,
+      testExecutionEvidence
+    });
+  }
+
+  return passed("cloudflare-api-worker-access-review-hardening-completion-note-type-guard", {
+    bindingWriteSelfTestValidated: bindingWriteReferencesSelfTest(),
+    parserDeclarationDigest,
+    testCasesValidated: testExecutionEvidence.executedTestCount,
+    testDeclarationDigest,
+    testEvidenceSelfTestValidated: vitestTestCaseEvidenceSelfTest()
+  });
+}
+
 
 function checkApiWorkerAssignmentSubmissionPrimitivesBoundary(
   apiWorkerSource,
@@ -22999,6 +23105,11 @@ async function main() {
       apiWorkerAccessReviewWriteModelSource,
       apiWorkerAccessReviewCreationPrimitivesSource,
       apiWorkerAccessReviewCreationPrimitivesTestSource,
+      behaviorReport
+    ),
+    checkApiWorkerAccessReviewHardeningCompletionNoteTypeGuard(
+      apiWorkerSource,
+      apiWorkerTestSource,
       behaviorReport
     ),
     checkApiWorkerAssignmentSubmissionPrimitivesBoundary(
