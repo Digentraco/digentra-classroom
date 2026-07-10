@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import ts from "typescript";
@@ -15,8 +16,8 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Revalidated at Slice S44ae (2026-07-10): verifier count 28,397 lines.
-const apiWorkerMaxLines = 28400;
+// Revalidated at Slice S44ag (2026-07-10): verifier count 28,195 lines.
+const apiWorkerMaxLines = 28200;
 const enterpriseApiContractPath = path.join(
   rootDir,
   "src",
@@ -1489,6 +1490,18 @@ const apiWorkerAssignmentSubmissionPrimitivesTestPath = path.join(
   "api-worker",
   "assignmentSubmissionPrimitives.test.ts"
 );
+const apiWorkerAssignmentSubmissionReviewPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "assignmentSubmissionReviewPrimitives.ts"
+);
+const apiWorkerAssignmentSubmissionReviewPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "assignmentSubmissionReviewPrimitives.test.ts"
+);
 const apiWorkerTemplateUsePrimitivesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1892,6 +1905,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "approvalStatusPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "assignmentRubricPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "assignmentSubmissionPrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "assignmentSubmissionReviewPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "templateAssignmentPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "templateUsePrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "templateVersionPrimitives.test.ts"),
@@ -10981,20 +10995,28 @@ const three = assignmentSubmissionIdentifier;`,
   }
   if (primitivesAst.parseDiagnostics.length) astFailures.push("primitives_parse_diagnostics");
 
+  if (!hasNamedImport({
+    ast: workerAst,
+    binding: "assignmentSubmissionInputFromRequest",
+    exported: "assignmentSubmissionInputFromRequest",
+    modulePath: "./api-worker/assignmentSubmissionPrimitives",
+    typeOnly: false
+  })) {
+    astFailures.push("runtime_import_missing:assignmentSubmissionInputFromRequest");
+  }
   for (const binding of [
     "assignmentSubmissionIdentifier",
-    "assignmentSubmissionInputFromRequest",
     "assignmentSubmissionPayloadError",
     "assignmentSubmissionText"
   ]) {
-    if (!hasNamedImport({
+    if (hasNamedImport({
       ast: workerAst,
       binding,
       exported: binding,
       modulePath: "./api-worker/assignmentSubmissionPrimitives",
       typeOnly: false
     })) {
-      astFailures.push(`runtime_import_missing:${binding}`);
+      astFailures.push(`stale_runtime_import:${binding}`);
     }
   }
   if (hasNamedImport({
@@ -11095,9 +11117,9 @@ const three = assignmentSubmissionIdentifier;`,
     astFailures.push("allowlist_expansion_false_positive");
   }
   const expectedShellCallCounts = {
-    assignmentSubmissionIdentifier: 1,
-    assignmentSubmissionPayloadError: 10,
-    assignmentSubmissionText: 2
+    assignmentSubmissionIdentifier: 0,
+    assignmentSubmissionPayloadError: 0,
+    assignmentSubmissionText: 0
   };
   for (const [name, expectedCount] of Object.entries(expectedShellCallCounts)) {
     if (callExpressionCount(workerAst, name) !== expectedCount) {
@@ -11128,6 +11150,697 @@ const three = assignmentSubmissionIdentifier;`,
     astValidated: true,
     module: path.relative(rootDir, apiWorkerAssignmentSubmissionPrimitivesPath),
     tests: path.relative(rootDir, apiWorkerAssignmentSubmissionPrimitivesTestPath)
+  });
+}
+
+function checkApiWorkerAssignmentSubmissionReviewPrimitivesBoundary(
+  apiWorkerSource,
+  submissionWriteModelSource,
+  assignmentSubmissionReviewPrimitivesSource,
+  assignmentSubmissionReviewPrimitivesTestSource
+) {
+  const forbiddenWorkerFragments = [
+    "type WorkerAssignmentSubmissionReviewRubricScoreInput =",
+    "type WorkerAssignmentSubmissionReviewInput =",
+    "function assignmentSubmissionReviewScore(",
+    "function optionalAssignmentSubmissionReviewBoolean(",
+    "function assignmentSubmissionReviewRubricScoreInput(",
+    "async function assignmentSubmissionReviewInputFromRequest("
+  ];
+  const requiredPrimitivesFragments = [
+    "./assignmentSubmissionPrimitives",
+    "./requestPrimitives",
+    "export type WorkerAssignmentSubmissionReviewRubricScoreInput =",
+    "export type WorkerAssignmentSubmissionReviewInput =",
+    "export function assignmentSubmissionReviewScore(",
+    "export function optionalAssignmentSubmissionReviewBoolean(",
+    "export function assignmentSubmissionReviewRubricScoreInput(",
+    "export async function assignmentSubmissionReviewInputFromRequest(",
+    "assignmentSubmissionText(value.feedback, 300)",
+    "assignmentSubmissionIdentifier(value.criterionId)",
+    "assignmentSubmissionReviewScore(value.score, 0, 100)",
+    "Number(contentLength) > 8192",
+    "rawBody.length > 8192",
+    "parsed.rubricScores.length > 8",
+    "assignmentSubmissionText(parsed.feedback, 1200)"
+  ];
+  const requiredTestFragments = [
+    "Worker assignment submission review primitives",
+    "accepts finite scores at exact inclusive bounds without coercion",
+    "preserves optional review booleans without coercion",
+    "normalizes rubric score input and omits blank optional feedback",
+    "rejects invalid rubric score structure and field values",
+    "parses and normalizes a complete review payload",
+    "parses the required review fields without inventing optionals",
+    "accepts exact field and rubric collection maxima",
+    "rejects invalid score relationships and rubric collections",
+    "rejects malformed, non-object, non-JSON, unknown, and missing fields",
+    "enforces exact declared and actual 8192-character body limits"
+  ];
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const unsafeWriteModelFragments = [
+    "export type WorkerAssignmentSubmissionReviewRubricScoreInput =",
+    "export type WorkerAssignmentSubmissionReviewInput ="
+  ].filter((fragment) => submissionWriteModelSource.includes(fragment));
+  const missingPrimitivesFragments = requiredPrimitivesFragments.filter(
+    (fragment) => !assignmentSubmissionReviewPrimitivesSource.includes(fragment)
+  );
+  const missingTestFragments = requiredTestFragments.filter(
+    (fragment) => !assignmentSubmissionReviewPrimitivesTestSource.includes(fragment)
+  );
+  const workerAst = ts.createSourceFile(
+    "cloudflare/api-worker.ts",
+    apiWorkerSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const writeModelAst = ts.createSourceFile(
+    "cloudflare/api-worker/submissionWriteModel.ts",
+    submissionWriteModelSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const primitivesAst = ts.createSourceFile(
+    "cloudflare/api-worker/assignmentSubmissionReviewPrimitives.ts",
+    assignmentSubmissionReviewPrimitivesSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const typeOnlyFixtureAst = ts.createSourceFile(
+    "assignment-submission-review-type-only-fixture.ts",
+    'import { type assignmentSubmissionReviewInputFromRequest } from "./api-worker/assignmentSubmissionReviewPrimitives";',
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const wrongRouteFixtureAst = ts.createSourceFile(
+    "assignment-submission-review-wrong-route-fixture.ts",
+    `registerWorkerAssignmentSubmissionReviewWriteRoutes(app, {
+  inputFromRequest: assignmentSubmissionInputFromRequest
+});`,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const duplicateRouteFixtureAst = ts.createSourceFile(
+    "assignment-submission-review-duplicate-route-fixture.ts",
+    `registerWorkerAssignmentSubmissionReviewWriteRoutes(app, {
+  inputFromRequest: assignmentSubmissionReviewInputFromRequest
+});
+registerWorkerAssignmentSubmissionReviewWriteRoutes(app, {
+  inputFromRequest: assignmentSubmissionInputFromRequest
+});`,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const aliasedReExportFixtureAst = ts.createSourceFile(
+    "assignment-submission-review-aliased-reexport-fixture.ts",
+    `export type {
+  OtherReviewInput as WorkerAssignmentSubmissionReviewInput,
+  OtherRubricInput as WorkerAssignmentSubmissionReviewRubricScoreInput
+} from "./assignmentSubmissionReviewPrimitives";`,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const expandedAllowlistFixtureAst = ts.createSourceFile(
+    "assignment-submission-review-expanded-allowlist-fixture.ts",
+    `export function assignmentSubmissionReviewRubricScoreInput(value: unknown) {
+  if (Object.keys(value).some((key) =>
+    key !== "criterionId" && key !== "feedback" && key !== "score" && key !== "tenantId"
+  )) throw new Error("invalid");
+}
+export async function assignmentSubmissionReviewInputFromRequest(request: Request) {
+  const parsed = await request.json();
+  if (Object.keys(parsed).some((key) =>
+    key !== "feedback" && key !== "maxScore" && key !== "returnToStudent" &&
+    key !== "rubricScores" && key !== "score" && key !== "tenantId"
+  )) throw new Error("invalid");
+}`,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const allowlistBypassFixtureAst = ts.createSourceFile(
+    "assignment-submission-review-allowlist-bypass-fixture.ts",
+    `export function assignmentSubmissionReviewRubricScoreInput(value: unknown) {
+  Object.keys(value).some((key) =>
+    key !== "criterionId" && key !== "feedback" && key !== "score"
+  );
+  if (Object.keys(value).some((key) => key === "tenantId")) {
+    throw assignmentSubmissionPayloadError(400, "invalid_request_body");
+  }
+}
+export async function assignmentSubmissionReviewInputFromRequest(request: Request) {
+  const parsed = await request.json();
+  Object.keys(parsed).some((key) =>
+    key !== "feedback" && key !== "maxScore" && key !== "returnToStudent" &&
+    key !== "rubricScores" && key !== "score"
+  );
+  if (Object.keys(parsed).some((key) => key === "tenantId")) {
+    throw assignmentSubmissionPayloadError(400, "invalid_request_body");
+  }
+}`,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const conditionalThrowBypassFixtureAst = ts.createSourceFile(
+    "assignment-submission-review-conditional-throw-bypass-fixture.ts",
+    `export function assignmentSubmissionReviewRubricScoreInput(value: unknown) {
+  if (Object.keys(value).some((key) =>
+    key !== "criterionId" && key !== "feedback" && key !== "score"
+  )) {
+    if (false) {
+      throw assignmentSubmissionPayloadError(400, "invalid_request_body");
+    }
+  }
+}
+export async function assignmentSubmissionReviewInputFromRequest(request: Request) {
+  const parsed = await request.json();
+  if (Object.keys(parsed).some((key) =>
+    key !== "feedback" && key !== "maxScore" && key !== "returnToStudent" &&
+    key !== "rubricScores" && key !== "score"
+  )) {
+    if (false) {
+      throw assignmentSubmissionPayloadError(400, "invalid_request_body");
+    }
+  }
+}`,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const wrongObjectAllowlistFixtureAst = ts.createSourceFile(
+    "assignment-submission-review-wrong-object-allowlist-fixture.ts",
+    `export function assignmentSubmissionReviewRubricScoreInput(value: unknown) {
+  Object.keys(value).some((key) =>
+    key !== "criterionId" && key !== "feedback" && key !== "score"
+  );
+  if (Object.keys({}).some((key) =>
+    key !== "criterionId" && key !== "feedback" && key !== "score"
+  )) {
+    throw assignmentSubmissionPayloadError(400, "invalid_request_body");
+  }
+}
+export async function assignmentSubmissionReviewInputFromRequest(request: Request) {
+  const parsed = await request.json();
+  Object.keys(parsed).some((key) =>
+    key !== "feedback" && key !== "maxScore" && key !== "returnToStudent" &&
+    key !== "rubricScores" && key !== "score"
+  );
+  if (Object.keys({}).some((key) =>
+    key !== "feedback" && key !== "maxScore" && key !== "returnToStudent" &&
+    key !== "rubricScores" && key !== "score"
+  )) {
+    throw assignmentSubmissionPayloadError(400, "invalid_request_body");
+  }
+}`,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const swallowedThrowBypassFixtureAst = ts.createSourceFile(
+    "assignment-submission-review-swallowed-throw-bypass-fixture.ts",
+    `export function assignmentSubmissionReviewRubricScoreInput(value: unknown) {
+  try {
+    if (Object.keys(value).some((key) =>
+      key !== "criterionId" && key !== "feedback" && key !== "score"
+    )) {
+      throw assignmentSubmissionPayloadError(400, "invalid_request_body");
+    }
+  } catch {}
+}
+export async function assignmentSubmissionReviewInputFromRequest(request: Request) {
+  const parsed = await request.json();
+  try {
+    if (Object.keys(parsed).some((key) =>
+      key !== "feedback" && key !== "maxScore" && key !== "returnToStudent" &&
+      key !== "rubricScores" && key !== "score"
+    )) {
+      throw assignmentSubmissionPayloadError(400, "invalid_request_body");
+    }
+  } catch {}
+}`,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const earlyReturnBypassFixtureAst = ts.createSourceFile(
+    "assignment-submission-review-early-return-bypass-fixture.ts",
+    `export function assignmentSubmissionReviewRubricScoreInput(value: unknown) {
+  if ("extension" in value) return { criterionId: "criterion_001", score: 4 };
+  if (Object.keys(value).some((key) =>
+    key !== "criterionId" && key !== "feedback" && key !== "score"
+  )) {
+    throw assignmentSubmissionPayloadError(400, "invalid_request_body");
+  }
+  return value;
+}
+export async function assignmentSubmissionReviewInputFromRequest(request: Request) {
+  const parsed = await request.json();
+  if ("extension" in parsed) return { feedback: "Reviewed", maxScore: 10, score: 8 };
+  if (Object.keys(parsed).some((key) =>
+    key !== "feedback" && key !== "maxScore" && key !== "returnToStudent" &&
+    key !== "rubricScores" && key !== "score"
+  )) {
+    throw assignmentSubmissionPayloadError(400, "invalid_request_body");
+  }
+  return parsed;
+}`,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const astFailures = [];
+
+  function hasNamedImport(ast, modulePath, binding, typeOnly) {
+    return ast.statements.some((statement) =>
+      ts.isImportDeclaration(statement) &&
+      ts.isStringLiteral(statement.moduleSpecifier) &&
+      statement.moduleSpecifier.text === modulePath &&
+      statement.importClause?.namedBindings &&
+      ts.isNamedImports(statement.importClause.namedBindings) &&
+      statement.importClause.namedBindings.elements.some((element) =>
+        (statement.importClause.isTypeOnly || element.isTypeOnly) === typeOnly &&
+        element.name.text === binding &&
+        (element.propertyName?.text ?? element.name.text) === binding
+      )
+    );
+  }
+
+  function hasTypeReExports(ast, modulePath, names) {
+    return names.every((name) => ast.statements.some((statement) =>
+      ts.isExportDeclaration(statement) &&
+      statement.exportClause &&
+      ts.isNamedExports(statement.exportClause) &&
+      statement.moduleSpecifier &&
+      ts.isStringLiteral(statement.moduleSpecifier) &&
+      statement.moduleSpecifier.text === modulePath &&
+      statement.exportClause.elements.some((element) =>
+        (statement.isTypeOnly || element.isTypeOnly) &&
+        element.name.text === name &&
+        (element.propertyName?.text ?? element.name.text) === name
+      )
+    ));
+  }
+
+  function hasExactRouteWiring(ast, parserName) {
+    let registrationCount = 0;
+    let canonicalParserCount = 0;
+    function visit(node) {
+      if (
+        ts.isCallExpression(node) &&
+        ts.isIdentifier(node.expression) &&
+        node.expression.text === "registerWorkerAssignmentSubmissionReviewWriteRoutes"
+      ) {
+        registrationCount += 1;
+        if (node.arguments.length >= 2 && ts.isObjectLiteralExpression(node.arguments[1])) {
+          const canonical = node.arguments[1].properties.some((property) =>
+            ts.isPropertyAssignment(property) &&
+            ((ts.isIdentifier(property.name) && property.name.text === "inputFromRequest") ||
+              (ts.isStringLiteral(property.name) && property.name.text === "inputFromRequest")) &&
+            ts.isIdentifier(property.initializer) &&
+            property.initializer.text === parserName
+          );
+          if (canonical) canonicalParserCount += 1;
+        }
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(ast);
+    return registrationCount === 1 && canonicalParserCount === 1;
+  }
+
+  function exportedFunctionHas(ast, name, fragments) {
+    const declaration = ast.statements.find((statement) =>
+      ts.isFunctionDeclaration(statement) && statement.name?.text === name
+    );
+    if (
+      !declaration ||
+      !ts.isFunctionDeclaration(declaration) ||
+      !declaration.body ||
+      !declaration.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)
+    ) return false;
+    const source = declaration.body.getText(ast);
+    return fragments.every((fragment) => source.includes(fragment));
+  }
+
+  function exactRejectedKeys(ast, functionName, expectedTargetName, expectedKeys) {
+    const declaration = ast.statements.find((statement) =>
+      ts.isFunctionDeclaration(statement) && statement.name?.text === functionName
+    );
+    if (!declaration || !ts.isFunctionDeclaration(declaration) || !declaration.body) return false;
+    const matchingPredicates = [];
+
+    function hasCanonicalInvalidBodyThrow(statement) {
+      const candidate = ts.isBlock(statement) && statement.statements.length === 1
+        ? statement.statements[0]
+        : statement;
+
+      return ts.isThrowStatement(candidate) &&
+        Boolean(candidate.expression) &&
+        ts.isCallExpression(candidate.expression) &&
+        ts.isIdentifier(candidate.expression.expression) &&
+        candidate.expression.expression.text === "assignmentSubmissionPayloadError" &&
+        candidate.expression.arguments.length === 2 &&
+        ts.isNumericLiteral(candidate.expression.arguments[0]) &&
+        candidate.expression.arguments[0].text === "400" &&
+        ts.isStringLiteral(candidate.expression.arguments[1]) &&
+        candidate.expression.arguments[1].text === "invalid_request_body";
+    }
+
+    function isBoundToRejectingIf(call) {
+      let current = call;
+
+      while (current.parent && current.parent !== declaration.body) {
+        const parent = current.parent;
+
+        if (ts.isParenthesizedExpression(parent)) {
+          current = parent;
+          continue;
+        }
+
+        if (
+          ts.isBinaryExpression(parent) &&
+          parent.operatorToken.kind === ts.SyntaxKind.BarBarToken &&
+          (parent.left === current || parent.right === current)
+        ) {
+          current = parent;
+          continue;
+        }
+
+        return ts.isIfStatement(parent) &&
+          parent.expression === current &&
+          parent.parent === declaration.body &&
+          hasCanonicalInvalidBodyThrow(parent.thenStatement);
+      }
+
+      return false;
+    }
+
+    function collectConjunctionKeys(node, keyName, keys) {
+      const candidate = ts.isParenthesizedExpression(node) ? node.expression : node;
+
+      if (
+        ts.isBinaryExpression(candidate) &&
+        candidate.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
+      ) {
+        return collectConjunctionKeys(candidate.left, keyName, keys) &&
+          collectConjunctionKeys(candidate.right, keyName, keys);
+      }
+
+      if (
+        ts.isBinaryExpression(candidate) &&
+        candidate.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken &&
+        ts.isIdentifier(candidate.left) &&
+        candidate.left.text === keyName &&
+        ts.isStringLiteral(candidate.right)
+      ) {
+        keys.add(candidate.right.text);
+        return true;
+      }
+
+      return false;
+    }
+
+    function visit(node) {
+      if (
+        ts.isCallExpression(node) &&
+        ts.isPropertyAccessExpression(node.expression) &&
+        node.expression.name.text === "some" &&
+        ts.isCallExpression(node.expression.expression) &&
+        ts.isPropertyAccessExpression(node.expression.expression.expression) &&
+        ts.isIdentifier(node.expression.expression.expression.expression) &&
+        node.expression.expression.expression.expression.text === "Object" &&
+        node.expression.expression.expression.name.text === "keys" &&
+        node.expression.expression.arguments.length === 1 &&
+        ts.isIdentifier(node.expression.expression.arguments[0]) &&
+        node.expression.expression.arguments[0].text === expectedTargetName &&
+        node.arguments.length === 1 &&
+        (ts.isArrowFunction(node.arguments[0]) || ts.isFunctionExpression(node.arguments[0])) &&
+        node.arguments[0].parameters.length === 1 &&
+        ts.isIdentifier(node.arguments[0].parameters[0].name)
+      ) {
+        const callback = node.arguments[0];
+        const expression = ts.isBlock(callback.body)
+          ? callback.body.statements.length === 1 && ts.isReturnStatement(callback.body.statements[0])
+            ? callback.body.statements[0].expression
+            : undefined
+          : callback.body;
+        if (expression && isBoundToRejectingIf(node)) {
+          const keys = new Set();
+          matchingPredicates.push({
+            keys,
+            pureConjunction: collectConjunctionKeys(
+              expression,
+              node.arguments[0].parameters[0].name.text,
+              keys
+            )
+          });
+        }
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(declaration.body);
+    return matchingPredicates.length === 1 &&
+      matchingPredicates[0].pureConjunction &&
+      matchingPredicates[0].keys.size === expectedKeys.length &&
+      expectedKeys.every((key) => matchingPredicates[0].keys.has(key));
+  }
+
+  function typeShape(ast, name) {
+    const declaration = ast.statements.find((statement) =>
+      ts.isTypeAliasDeclaration(statement) && statement.name.text === name
+    );
+    if (
+      !declaration ||
+      !ts.isTypeAliasDeclaration(declaration) ||
+      !ts.isTypeLiteralNode(declaration.type) ||
+      !declaration.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)
+    ) return undefined;
+    return Object.fromEntries(declaration.type.members.filter(ts.isPropertySignature).map((property) => [
+      ts.isIdentifier(property.name) || ts.isStringLiteral(property.name) ? property.name.text : "",
+      `${property.questionToken ? "optional" : "required"}:${property.type?.getText(ast) ?? "missing"}`
+    ]));
+  }
+
+  const expectedDeclarationDigests = {
+    WorkerAssignmentSubmissionReviewRubricScoreInput:
+      "082fc819bc89c77a50cd9f3ae9c7d40a169aef29789c86cb27b6f7f34621e940",
+    WorkerAssignmentSubmissionReviewInput:
+      "b2b2b16bbc868f7bf52344328b43ff94203e83f681d888785849be52caaceaf6",
+    assignmentSubmissionReviewScore:
+      "eb4cecbb0b246bb7ff8d9c2b2cfeb53918b18e5c93cbe600e77070fe407b105b",
+    optionalAssignmentSubmissionReviewBoolean:
+      "d221936422adb6eceaf26eb6f79d1bdadad70a95c110ebad48ae8ee199ae5d5e",
+    assignmentSubmissionReviewRubricScoreInput:
+      "bfa7ced31a47b64f8a1b724fb767044adb8d5e1fd083775fc12df599e5e8a2c7",
+    assignmentSubmissionReviewInputFromRequest:
+      "749ab707ce8f7465631f27c789f0cffd375f12a07d87e7729478fb95f3eac57d"
+  };
+  const declarationPrinter = ts.createPrinter({
+    newLine: ts.NewLineKind.LineFeed,
+    removeComments: true
+  });
+
+  function declarationDigest(ast, name) {
+    const declaration = ast.statements.find((statement) =>
+      (ts.isFunctionDeclaration(statement) || ts.isTypeAliasDeclaration(statement)) &&
+      statement.name?.text === name
+    );
+    if (!declaration) return undefined;
+    const normalized = declarationPrinter
+      .printNode(ts.EmitHint.Unspecified, declaration, ast)
+      .replace(/^export /, "");
+    return createHash("sha256").update(normalized).digest("hex");
+  }
+
+  if (workerAst.parseDiagnostics.length) astFailures.push("worker_parse_diagnostics");
+  if (writeModelAst.parseDiagnostics.length) astFailures.push("write_model_parse_diagnostics");
+  if (primitivesAst.parseDiagnostics.length) astFailures.push("primitives_parse_diagnostics");
+  for (const [name, expectedDigest] of Object.entries(expectedDeclarationDigests)) {
+    if (declarationDigest(primitivesAst, name) !== expectedDigest) {
+      astFailures.push(`declaration_digest_mismatch:${name}`);
+    }
+  }
+  for (const name of [
+    "assignmentSubmissionReviewRubricScoreInput",
+    "assignmentSubmissionReviewInputFromRequest"
+  ]) {
+    if (declarationDigest(earlyReturnBypassFixtureAst, name) === expectedDeclarationDigests[name]) {
+      astFailures.push(`declaration_digest_early_return_false_positive:${name}`);
+    }
+  }
+  if (!hasNamedImport(
+    workerAst,
+    "./api-worker/assignmentSubmissionReviewPrimitives",
+    "assignmentSubmissionReviewInputFromRequest",
+    false
+  )) astFailures.push("runtime_import_missing");
+  if (hasNamedImport(
+    typeOnlyFixtureAst,
+    "./api-worker/assignmentSubmissionReviewPrimitives",
+    "assignmentSubmissionReviewInputFromRequest",
+    false
+  )) astFailures.push("runtime_import_type_only_false_positive");
+  for (const binding of [
+    "assignmentSubmissionIdentifier",
+    "assignmentSubmissionPayloadError",
+    "assignmentSubmissionText"
+  ]) {
+    if (!hasNamedImport(
+      primitivesAst,
+      "./assignmentSubmissionPrimitives",
+      binding,
+      false
+    )) astFailures.push(`shared_helper_import_missing:${binding}`);
+  }
+  if (!hasNamedImport(primitivesAst, "./requestPrimitives", "isRecord", false)) {
+    astFailures.push("is_record_import_missing");
+  }
+  const typeNames = [
+    "WorkerAssignmentSubmissionReviewInput",
+    "WorkerAssignmentSubmissionReviewRubricScoreInput"
+  ];
+  if (!hasNamedImport(
+    writeModelAst,
+    "./assignmentSubmissionReviewPrimitives",
+    "WorkerAssignmentSubmissionReviewInput",
+    true
+  )) astFailures.push("write_model_type_import_missing:WorkerAssignmentSubmissionReviewInput");
+  if (hasNamedImport(
+    writeModelAst,
+    "./assignmentSubmissionReviewPrimitives",
+    "WorkerAssignmentSubmissionReviewRubricScoreInput",
+    true
+  )) astFailures.push("write_model_unused_rubric_score_type_import");
+  if (!hasTypeReExports(writeModelAst, "./assignmentSubmissionReviewPrimitives", typeNames)) {
+    astFailures.push("write_model_type_reexports_missing");
+  }
+  if (hasTypeReExports(
+    aliasedReExportFixtureAst,
+    "./assignmentSubmissionReviewPrimitives",
+    typeNames
+  )) astFailures.push("type_reexport_alias_false_positive");
+  if (!hasExactRouteWiring(workerAst, "assignmentSubmissionReviewInputFromRequest")) {
+    astFailures.push("route_wiring_missing");
+  }
+  if (hasExactRouteWiring(wrongRouteFixtureAst, "assignmentSubmissionReviewInputFromRequest")) {
+    astFailures.push("route_wiring_false_positive");
+  }
+  if (hasExactRouteWiring(duplicateRouteFixtureAst, "assignmentSubmissionReviewInputFromRequest")) {
+    astFailures.push("route_wiring_duplicate_false_positive");
+  }
+  if (JSON.stringify(typeShape(primitivesAst, "WorkerAssignmentSubmissionReviewRubricScoreInput")) !==
+    JSON.stringify({ criterionId: "required:string", feedback: "optional:string", score: "required:number" })) {
+    astFailures.push("rubric_score_type_shape_invalid");
+  }
+  if (JSON.stringify(typeShape(primitivesAst, "WorkerAssignmentSubmissionReviewInput")) !==
+    JSON.stringify({
+      feedback: "required:string",
+      maxScore: "required:number",
+      returnToStudent: "optional:boolean",
+      rubricScores: "optional:WorkerAssignmentSubmissionReviewRubricScoreInput[]",
+      score: "required:number"
+    })) {
+    astFailures.push("review_type_shape_invalid");
+  }
+  if (!exportedFunctionHas(primitivesAst, "assignmentSubmissionReviewScore", [
+    'typeof value !== "number"',
+    "Number.isFinite(value)",
+    "value < min || value > max",
+    'assignmentSubmissionPayloadError(400, "invalid_request_body")'
+  ])) astFailures.push("score_policy_missing");
+  if (!exportedFunctionHas(primitivesAst, "optionalAssignmentSubmissionReviewBoolean", [
+    "value === undefined || value === null",
+    'typeof value !== "boolean"',
+    'assignmentSubmissionPayloadError(400, "invalid_request_body")'
+  ])) astFailures.push("boolean_policy_missing");
+  if (!exportedFunctionHas(primitivesAst, "assignmentSubmissionReviewRubricScoreInput", [
+    "isRecord(value)",
+    "Object.keys(value).some",
+    "assignmentSubmissionText(value.feedback, 300)",
+    "assignmentSubmissionIdentifier(value.criterionId)",
+    "assignmentSubmissionReviewScore(value.score, 0, 100)"
+  ])) astFailures.push("rubric_score_policy_missing");
+  if (!exportedFunctionHas(primitivesAst, "assignmentSubmissionReviewInputFromRequest", [
+    'request.headers.get("Content-Length")',
+    "Number(contentLength) > 8192",
+    'request.headers.get("Content-Type")',
+    'contentType.includes("application/json")',
+    "rawBody.length > 8192",
+    "JSON.parse(rawBody)",
+    "isRecord(parsed)",
+    "Object.keys(parsed).some",
+    "assignmentSubmissionReviewScore(parsed.score, 0, 100)",
+    "assignmentSubmissionReviewScore(parsed.maxScore, 1, 100)",
+    "score > maxScore",
+    "parsed.rubricScores !== undefined",
+    "!Array.isArray(parsed.rubricScores)",
+    "parsed.rubricScores.length > 8",
+    "Array.isArray(parsed.rubricScores)",
+    "parsed.rubricScores.map(assignmentSubmissionReviewRubricScoreInput)",
+    "optionalAssignmentSubmissionReviewBoolean(parsed.returnToStudent)",
+    "assignmentSubmissionText(parsed.feedback, 1200)"
+  ])) astFailures.push("parser_envelope_or_policy_missing");
+  const rubricKeys = ["criterionId", "feedback", "score"];
+  const reviewKeys = ["feedback", "maxScore", "returnToStudent", "rubricScores", "score"];
+  if (!exactRejectedKeys(
+    primitivesAst,
+    "assignmentSubmissionReviewRubricScoreInput",
+    "value",
+    rubricKeys
+  )) {
+    astFailures.push("rubric_score_allowlist_invalid");
+  }
+  if (!exactRejectedKeys(
+    primitivesAst,
+    "assignmentSubmissionReviewInputFromRequest",
+    "parsed",
+    reviewKeys
+  )) {
+    astFailures.push("review_allowlist_invalid");
+  }
+  if (
+    exactRejectedKeys(expandedAllowlistFixtureAst, "assignmentSubmissionReviewRubricScoreInput", "value", rubricKeys) ||
+    exactRejectedKeys(expandedAllowlistFixtureAst, "assignmentSubmissionReviewInputFromRequest", "parsed", reviewKeys) ||
+    exactRejectedKeys(allowlistBypassFixtureAst, "assignmentSubmissionReviewRubricScoreInput", "value", rubricKeys) ||
+    exactRejectedKeys(allowlistBypassFixtureAst, "assignmentSubmissionReviewInputFromRequest", "parsed", reviewKeys) ||
+    exactRejectedKeys(conditionalThrowBypassFixtureAst, "assignmentSubmissionReviewRubricScoreInput", "value", rubricKeys) ||
+    exactRejectedKeys(conditionalThrowBypassFixtureAst, "assignmentSubmissionReviewInputFromRequest", "parsed", reviewKeys) ||
+    exactRejectedKeys(wrongObjectAllowlistFixtureAst, "assignmentSubmissionReviewRubricScoreInput", "value", rubricKeys) ||
+    exactRejectedKeys(wrongObjectAllowlistFixtureAst, "assignmentSubmissionReviewInputFromRequest", "parsed", reviewKeys) ||
+    exactRejectedKeys(swallowedThrowBypassFixtureAst, "assignmentSubmissionReviewRubricScoreInput", "value", rubricKeys) ||
+    exactRejectedKeys(swallowedThrowBypassFixtureAst, "assignmentSubmissionReviewInputFromRequest", "parsed", reviewKeys)
+  ) astFailures.push("allowlist_expansion_false_positive");
+
+  if (
+    astFailures.length ||
+    unsafeWorkerFragments.length ||
+    unsafeWriteModelFragments.length ||
+    missingPrimitivesFragments.length ||
+    missingTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-assignment-submission-review-primitives-boundary", {
+      astFailures,
+      missingPrimitivesFragments,
+      missingTestFragments,
+      unsafeWorkerFragments,
+      unsafeWriteModelFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-assignment-submission-review-primitives-boundary", {
+    astValidated: true,
+    module: path.relative(rootDir, apiWorkerAssignmentSubmissionReviewPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerAssignmentSubmissionReviewPrimitivesTestPath)
   });
 }
 
@@ -15619,6 +16332,8 @@ async function main() {
     apiWorkerAssignmentRubricPrimitivesTestSource,
     apiWorkerAssignmentSubmissionPrimitivesSource,
     apiWorkerAssignmentSubmissionPrimitivesTestSource,
+    apiWorkerAssignmentSubmissionReviewPrimitivesSource,
+    apiWorkerAssignmentSubmissionReviewPrimitivesTestSource,
     apiWorkerTemplateAssignmentPrimitivesSource,
     apiWorkerTemplateAssignmentPrimitivesTestSource,
     apiWorkerTemplateUsePrimitivesSource,
@@ -15907,6 +16622,8 @@ async function main() {
       fs.readFile(apiWorkerAssignmentRubricPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAssignmentSubmissionPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerAssignmentSubmissionPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerAssignmentSubmissionReviewPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerAssignmentSubmissionReviewPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerTemplateAssignmentPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerTemplateAssignmentPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerTemplateUsePrimitivesPath, "utf8"),
@@ -15987,6 +16704,7 @@ async function main() {
     apiWorkerTemplateWriteModelSource,
     apiWorkerAssignmentRubricPrimitivesSource,
     apiWorkerAssignmentSubmissionPrimitivesSource,
+    apiWorkerAssignmentSubmissionReviewPrimitivesSource,
     apiWorkerTemplateAssignmentPrimitivesSource,
     apiWorkerTemplateUsePrimitivesSource,
     apiWorkerTemplateVersionPrimitivesSource,
@@ -16324,6 +17042,12 @@ async function main() {
       apiWorkerSubmissionWriteModelSource,
       apiWorkerAssignmentSubmissionPrimitivesSource,
       apiWorkerAssignmentSubmissionPrimitivesTestSource
+    ),
+    checkApiWorkerAssignmentSubmissionReviewPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerSubmissionWriteModelSource,
+      apiWorkerAssignmentSubmissionReviewPrimitivesSource,
+      apiWorkerAssignmentSubmissionReviewPrimitivesTestSource
     ),
     checkApiWorkerTemplateAssignmentPrimitivesBoundary(
       apiWorkerSource,
