@@ -32,6 +32,55 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `d2e4f082` completed Slice S44av by extracting the
+  bounded launch-operations policy parser and canonical
+  `WorkerLaunchOperationsPolicyInput` into
+  `cloudflare/api-worker/launchOperationsPolicyPrimitives.ts` (84 lines).
+  The shell imports only the parser for the existing registrar;
+  `tenantSettingsWriteModel.ts` type-imports and re-exports the canonical
+  input while retaining launch-policy SQL, session authority,
+  `implementation.manage`, tenant UUID/RLS, transaction, persistence,
+  operational-record, and audit ownership. Normalized TypeScript AST SHA-256
+  values for the input (`70e317a0...529`) and parser
+  (`73ac3fc5...8ae`) match the pre-split shell declarations exactly.
+
+  `launchOperationsPolicyPrimitives.test.ts` captured a missing-module RED
+  state and then added nine direct cases covering complete policy
+  preservation, exact numeric boundaries and independent booleans,
+  missing/unknown/identity/secret fields, invalid switch and numeric values,
+  every non-object JSON root, empty/malformed/non-JSON input, missing
+  Content-Type, and exact/oversized declared and actual 4,096-character
+  envelopes. The S44av gate pins both declaration digests, complete primitive
+  (`05656e8a...ff9`) and test (`4b14a243...45b`) semantic digests, six
+  canonical type references, zero wrapped uses, parser binding-write safety,
+  one reachable canonical registrar, robust negative route-wiring fixtures,
+  and executed nine-test identity.
+
+  Local verification passed: focused parser/route/write-model tests 22/22,
+  `npm run typecheck`, `npm run verify:cloudflare-api-worker` 123/123 with 227
+  Worker test files / 3,343 test cases, full `npm test` with 658 test files /
+  6,009 test cases, `npm run lint`, route-auth 138/138, object-auth 55/55,
+  side-effect policy 13/13, SAST/SARIF with zero findings, dependency audit
+  with zero vulnerabilities, Cloudflare deployment contract 8/8, and a local
+  production-config Wrangler dry-run. Post-runtime-commit Semgrep, Gitleaks,
+  and OSV Scanner evidence contains zero blocked findings or vulnerabilities;
+  10 non-fatal pre-existing TSX partial-parse warnings remain explicit. The
+  shell is 27,163 lines under the tightened 27,200-line ratchet, with 617
+  functions, 272 type aliases, zero dead aliases, and zero classes. Route and
+  response behavior, production feature flags, policy SQL and mutation order,
+  session proof, tenant/RLS, credentials, Cloudflare remote state, and
+  production deployment did not change. Managed PostgreSQL and live production
+  evidence remain pending.
+
+- 2026-07-10: Commit `11c02ef9` restored the enterprise security-scanner gate
+  before S44av by classifying 13 confirmed synthetic historical Worker write-
+  model fixture findings through exact commit/file/rule/line fingerprints.
+  No file-wide or rule-wide allowlist was added. Semgrep, Gitleaks, and OSV
+  Scanner passed with zero blocked findings or vulnerabilities. Semgrep still
+  reports 10 non-fatal pre-existing TSX partial-parse warnings; this ledger does
+  not treat those warnings as complete scan coverage or live production
+  evidence.
+
 - 2026-07-10: Commit `9ce00fd8` recorded Slice S44au continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger. The record
