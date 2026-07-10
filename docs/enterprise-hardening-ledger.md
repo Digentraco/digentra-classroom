@@ -32,6 +32,19 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-11: Commit `2943f32f` recorded Slice S44bg continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger. The record
+  binds prerequisite behavior fix `503ecd88`, runtime extraction `6fad076e`,
+  and exact scanner-classification fixes `603d67dd` / `1387b302` to the
+  missing-module RED, corrected declaration parity, canonical input ownership,
+  direct create/rollback tests, retained HTTP integration proof, fail-closed
+  route wiring, complete local verification, the tightened monotonic 26,000-
+  line ratchet, staged and post-commit secret scanning, and the no-remote-state/
+  no-production-deployment boundary. Managed PostgreSQL and live production
+  evidence remain pending; the record does not upgrade local/static proof to
+  production approval.
+
 - 2026-07-11: Commit `6fad076e` completed Slice S44bg by extracting the AI
   model-config create and policy-rollback request parsers plus canonical
   `AiModelConfigWriteInput` and `AiModelConfigPolicyRollbackInput` into
