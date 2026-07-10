@@ -3,9 +3,12 @@ import { isRecord, isoTimestamp, nonEmptyString, stringArray } from "./requestPr
 import { assertNoOutboxSecretFields } from "./aiOutboxEventPrimitives";
 import type { PostgresClientLike } from "./postgresTransaction";
 import { withWorkerPostgresTransaction } from "./postgresTransaction";
+import type { WorkerCreateStudentInput } from "./studentIdentityPrimitives";
+
+export type { WorkerCreateStudentInput } from "./studentIdentityPrimitives";
 
 /**
- * These types are shared with dozens of other still-inline monolith flows
+ * The remaining local types are shared with dozens of still-inline monolith flows
  * (the request-body parsers for these three routes, the S10 invitation
  * write model, and the still-inline roster-sync/IdP-directory-import
  * flows all reuse the same input/authority/organization-unit shapes), so
@@ -35,13 +38,6 @@ export type WorkerCreateClassroomInput = {
   studentCount: number;
   subjectFocus: string[];
   teacherId: string;
-};
-
-export type WorkerCreateStudentInput = {
-  classroomId: string;
-  gradeLevel: string;
-  name: string;
-  organizationUnitId?: string;
 };
 
 export type WorkerTeacherSeat = {
