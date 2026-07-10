@@ -32,6 +32,14 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `3cd7dd89` recorded Slice S44am continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `1e118d9d` user-deprovision primitive extraction, exact AST parity, direct
+  parser tests, complete local verification, unchanged 28,000-line ratchet,
+  and no-remote-state/live-evidence boundary survive context compaction and
+  satisfy the continuity ledger gate.
+
 - 2026-07-10: Commit `1e118d9d` completed Slice S44am by extracting
   `WorkerDeprovisionUserInput` and the bounded user-deprovision request parser
   into `cloudflare/api-worker/userDeprovisionPrimitives.ts` (59 lines).
