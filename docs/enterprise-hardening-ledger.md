@@ -32,6 +32,16 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `74741ecc` recorded Slice S44ao continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger. The record
+  binds the dedicated verifier maintenance commit `6e024685` and runtime
+  extraction commit `5e9d79e5` to exact normalized-AST parity, fail-closed
+  wrapped type-ownership evidence, direct parser tests, complete local
+  verification, the unchanged 28,000-line ratchet, and the explicit no-remote-
+  state/no-production-deployment boundary. Live production evidence remains
+  pending.
+
 - 2026-07-10: Commit `5e9d79e5` completed Slice S44ao by extracting
   `WorkerLaunchReadinessHardeningInput` and the bounded launch-readiness
   hardening parser into
