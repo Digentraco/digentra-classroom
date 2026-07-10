@@ -14,7 +14,7 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Revalidated at Slice S44v (2026-07-10): actual 29,186 lines.
+// Revalidated at Slice S44w (2026-07-10): actual 29,122 lines.
 const apiWorkerMaxLines = 29200;
 const enterpriseApiContractPath = path.join(
   rootDir,
@@ -419,6 +419,18 @@ const apiWorkerTenantLaunchActivationPrimitivesTestPath = path.join(
   "cloudflare",
   "api-worker",
   "tenantLaunchActivationPrimitives.test.ts"
+);
+const apiWorkerTenantLaunchSignOffPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "tenantLaunchSignOffPrimitives.ts"
+);
+const apiWorkerTenantLaunchSignOffPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "tenantLaunchSignOffPrimitives.test.ts"
 );
 const apiWorkerIdpDirectoryWriteModelPath = path.join(
   rootDir,
@@ -1712,6 +1724,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "launchApprovalWorkOrdersPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "tenantLaunchActivationPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "tenantLaunchActivationWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "tenantLaunchSignOffPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "tenantLaunchSignOffWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "launchWorkOrderWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "customerComplianceWriteModel.test.ts"),
@@ -7011,7 +7024,7 @@ function checkApiWorkerLaunchInputPrimitivesBoundary(
     unsafeWriteModelFragments.length ||
     missingPrimitivesFragments.length ||
     missingTestFragments.length ||
-    launchInputSafeTextReferenceCount !== 13
+    launchInputSafeTextReferenceCount !== 12
   ) {
     return failed("cloudflare-api-worker-launch-input-primitives-boundary", {
       launchInputSafeTextReferenceCount,
@@ -7196,6 +7209,97 @@ function checkApiWorkerTenantLaunchActivationPrimitivesBoundary(
   return passed("cloudflare-api-worker-tenant-launch-activation-primitives-boundary", {
     module: path.relative(rootDir, apiWorkerTenantLaunchActivationPrimitivesPath),
     tests: path.relative(rootDir, apiWorkerTenantLaunchActivationPrimitivesTestPath)
+  });
+}
+
+function checkApiWorkerTenantLaunchSignOffPrimitivesBoundary(
+  apiWorkerSource,
+  launchReadinessWriteModelSource,
+  tenantLaunchSignOffPrimitivesSource,
+  tenantLaunchSignOffPrimitivesTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/tenantLaunchSignOffPrimitives",
+    "type WorkerTenantLaunchSignOffInput",
+    "inputFromRequest: tenantLaunchSignOffInputFromRequest"
+  ];
+  const forbiddenWorkerFragments = [
+    "type WorkerTenantLaunchSignOffInput =",
+    "async function tenantLaunchSignOffInputFromRequest("
+  ];
+  const requiredWriteModelFragments = [
+    "import type { WorkerTenantLaunchSignOffInput } from \"./tenantLaunchSignOffPrimitives\";"
+  ];
+  const forbiddenWriteModelFragments = [
+    "type WorkerTenantLaunchSignOffInput ="
+  ];
+  const requiredPrimitivesFragments = [
+    "./launchInputPrimitives",
+    "./requestPrimitives",
+    "./workerErrors",
+    "export type WorkerTenantLaunchSignOffInput =",
+    "export async function tenantLaunchSignOffInputFromRequest(",
+    "Number(contentLength) > 2048",
+    "contentType.includes(\"application/json\")",
+    "rawBody.length > 2048",
+    "key !== \"acknowledgeWarnings\"",
+    "key !== \"acknowledgeCriticalRisks\"",
+    "key !== \"note\"",
+    "typeof parsed.acknowledgeWarnings !== \"boolean\"",
+    "typeof parsed.acknowledgeCriticalRisks !== \"boolean\"",
+    "launchInputSafeText(parsed.note, 800)",
+    "new WorkerAuthorizationError(400, \"invalid_request_body\")"
+  ];
+  const requiredTestFragments = [
+    "Worker tenant launch sign-off primitives",
+    "accepts required warning acknowledgement values",
+    "normalizes optional critical-risk acknowledgement and notes",
+    "rejects missing or invalid acknowledgement values",
+    "enforces note length and control-character safety",
+    "rejects malformed structures and unknown keys",
+    "enforces JSON content type and declared request bounds",
+    "accepts exactly 2048 body characters and rejects larger bodies"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingWriteModelFragments = requiredWriteModelFragments.filter(
+    (fragment) => !launchReadinessWriteModelSource.includes(fragment)
+  );
+  const unsafeWriteModelFragments = forbiddenWriteModelFragments.filter((fragment) =>
+    launchReadinessWriteModelSource.includes(fragment)
+  );
+  const missingPrimitivesFragments = requiredPrimitivesFragments.filter(
+    (fragment) => !tenantLaunchSignOffPrimitivesSource.includes(fragment)
+  );
+  const missingTestFragments = requiredTestFragments.filter(
+    (fragment) => !tenantLaunchSignOffPrimitivesTestSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingWriteModelFragments.length ||
+    unsafeWriteModelFragments.length ||
+    missingPrimitivesFragments.length ||
+    missingTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-tenant-launch-sign-off-primitives-boundary", {
+      missingPrimitivesFragments,
+      missingTestFragments,
+      missingWorkerFragments,
+      missingWriteModelFragments,
+      unsafeWorkerFragments,
+      unsafeWriteModelFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-tenant-launch-sign-off-primitives-boundary", {
+    module: path.relative(rootDir, apiWorkerTenantLaunchSignOffPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerTenantLaunchSignOffPrimitivesTestPath)
   });
 }
 
@@ -13035,6 +13139,8 @@ async function main() {
     apiWorkerLaunchApprovalWorkOrdersPrimitivesTestSource,
     apiWorkerTenantLaunchActivationPrimitivesSource,
     apiWorkerTenantLaunchActivationPrimitivesTestSource,
+    apiWorkerTenantLaunchSignOffPrimitivesSource,
+    apiWorkerTenantLaunchSignOffPrimitivesTestSource,
     apiWorkerIdpDirectoryWriteModelSource,
     apiWorkerDataGovernanceWriteModelSource,
     apiWorkerTenantSettingsWriteModelSource,
@@ -13305,6 +13411,8 @@ async function main() {
       fs.readFile(apiWorkerLaunchApprovalWorkOrdersPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerTenantLaunchActivationPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerTenantLaunchActivationPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerTenantLaunchSignOffPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerTenantLaunchSignOffPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerIdpDirectoryWriteModelPath, "utf8"),
       fs.readFile(apiWorkerDataGovernanceWriteModelPath, "utf8"),
       fs.readFile(apiWorkerTenantSettingsWriteModelPath, "utf8"),
@@ -13563,6 +13671,7 @@ async function main() {
     apiWorkerLaunchInputPrimitivesSource,
     apiWorkerLaunchApprovalWorkOrdersPrimitivesSource,
     apiWorkerTenantLaunchActivationPrimitivesSource,
+    apiWorkerTenantLaunchSignOffPrimitivesSource,
     apiWorkerIdpDirectoryWriteModelSource,
     apiWorkerDataGovernanceWriteModelSource,
     apiWorkerTenantSettingsWriteModelSource,
@@ -14036,6 +14145,12 @@ async function main() {
       apiWorkerLaunchReadinessWriteModelSource,
       apiWorkerTenantLaunchActivationPrimitivesSource,
       apiWorkerTenantLaunchActivationPrimitivesTestSource
+    ),
+    checkApiWorkerTenantLaunchSignOffPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerLaunchReadinessWriteModelSource,
+      apiWorkerTenantLaunchSignOffPrimitivesSource,
+      apiWorkerTenantLaunchSignOffPrimitivesTestSource
     ),
     checkApiWorkerIdpDirectoryWriteModelBoundary(
       apiWorkerSource,

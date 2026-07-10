@@ -5,6 +5,7 @@ import type { WorkerImplementationStepStatus } from "./implementationChecklistPr
 import type { WorkerPolicyReadinessHardeningInput } from "./launchInputPrimitives";
 import type { WorkerLaunchApprovalWorkOrdersInput } from "./launchApprovalWorkOrdersPrimitives";
 import type { WorkerTenantLaunchActivationInput } from "./tenantLaunchActivationPrimitives";
+import type { WorkerTenantLaunchSignOffInput } from "./tenantLaunchSignOffPrimitives";
 
 /**
  * Slice S27 extracts the launch readiness / launch approval / adoption /
@@ -198,12 +199,6 @@ export type WorkerAdoptionReadinessHardeningInput = WorkerLaunchApprovalHardenin
 type WorkerRenewalReadinessHardeningInput = WorkerAdoptionReadinessHardeningInput & {
   completeOpenWorkOrders?: boolean;
   exportFormat?: EnterpriseReportFormat;
-};
-
-type WorkerTenantLaunchSignOffInput = {
-  acknowledgeCriticalRisks?: boolean;
-  acknowledgeWarnings: boolean;
-  note?: string;
 };
 
 type WorkerTenantPlanUpdateInput = JsonObject & {
