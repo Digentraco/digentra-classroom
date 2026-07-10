@@ -248,6 +248,7 @@ import {
   aiOperationsEvidenceFiltersFromRequest,
   boundedIntegerQueryParam
 } from "./api-worker/queryPrimitives";
+import { usageReportPeriodFromRequest } from "./api-worker/usageReportQueryPrimitives";
 import { enforceWorkerAppRateLimit } from "./api-worker/appRateLimit";
 import { aiMediaAssetLifecycleInputFromRequest } from "./api-worker/aiMediaLifecyclePrimitives";
 import { aiSafetyHardeningInputFromRequest } from "./api-worker/aiSafetyHardeningPrimitives";
@@ -17992,49 +17993,6 @@ async function analyticsFromRow(row: AnalyticsRow): Promise<UsageAnalytics> {
     byResourceType,
     pdfExportsThisMonth,
     resourcesGeneratedThisMonth
-  };
-}
-
-function usageReportDateQueryParam(
-  params: URLSearchParams,
-  key: "periodEnd" | "periodStart"
-): string | undefined {
-  if (params.getAll(key).length > 1) {
-    throw new WorkerAuthorizationError(400, "invalid_query_parameter");
-  }
-
-  const value = params.get(key);
-
-  if (value === null) {
-    return undefined;
-  }
-
-  const timestamp = isoTimestamp(value);
-
-  if (!timestamp) {
-    throw new WorkerAuthorizationError(400, "invalid_query_parameter");
-  }
-
-  return timestamp;
-}
-
-function usageReportPeriodFromRequest(request: Request): {
-  periodEnd: string;
-  periodStart: string;
-} {
-  const params = new URL(request.url).searchParams;
-  const periodEnd = usageReportDateQueryParam(params, "periodEnd") ?? new Date().toISOString();
-  const periodStart =
-    usageReportDateQueryParam(params, "periodStart") ??
-    new Date(Date.parse(periodEnd) - 30 * 24 * 60 * 60 * 1000).toISOString();
-
-  if (Date.parse(periodStart) > Date.parse(periodEnd)) {
-    throw new WorkerAuthorizationError(400, "invalid_query_parameter");
-  }
-
-  return {
-    periodEnd,
-    periodStart
   };
 }
 

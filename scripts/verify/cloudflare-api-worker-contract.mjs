@@ -14,8 +14,8 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Revalidated at Slice S44y (2026-07-10): actual 29,007 lines.
-const apiWorkerMaxLines = 29100;
+// Revalidated at Slice S44z (2026-07-10): actual 28,965 lines.
+const apiWorkerMaxLines = 29000;
 const enterpriseApiContractPath = path.join(
   rootDir,
   "src",
@@ -1200,6 +1200,18 @@ const apiWorkerQueryPrimitivesTestPath = path.join(
   "api-worker",
   "queryPrimitives.test.ts"
 );
+const apiWorkerUsageReportQueryPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "usageReportQueryPrimitives.ts"
+);
+const apiWorkerUsageReportQueryPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "usageReportQueryPrimitives.test.ts"
+);
 const apiWorkerAppRateLimitPath = path.join(
   rootDir,
   "cloudflare",
@@ -1795,6 +1807,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "runtimeGuards.test.ts"),
   path.join("cloudflare", "api-worker", "workerErrors.test.ts"),
   path.join("cloudflare", "api-worker", "queryPrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "usageReportQueryPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "appRateLimit.test.ts"),
   path.join("cloudflare", "api-worker", "workerConfig.test.ts"),
   path.join("cloudflare", "api-worker", "aiMediaLifecyclePrimitives.test.ts"),
@@ -8729,6 +8742,78 @@ function checkApiWorkerQueryPrimitivesBoundary(
   });
 }
 
+function checkApiWorkerUsageReportQueryPrimitivesBoundary(
+  apiWorkerSource,
+  usageReportQueryPrimitivesSource,
+  usageReportQueryPrimitivesTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/usageReportQueryPrimitives",
+    "periodFromRequest: usageReportPeriodFromRequest"
+  ];
+  const forbiddenWorkerFragments = [
+    "function usageReportDateQueryParam(",
+    "function usageReportPeriodFromRequest("
+  ];
+  const requiredPrimitivesFragments = [
+    "./requestPrimitives",
+    "./workerErrors",
+    "export type UsageReportPeriod =",
+    "function usageReportDateQueryParam(",
+    "key: \"periodEnd\" | \"periodStart\"",
+    "params.getAll(key).length > 1",
+    "isoTimestamp(value)",
+    "export function usageReportPeriodFromRequest(",
+    "new URL(request.url).searchParams",
+    "new Date().toISOString()",
+    "30 * 24 * 60 * 60 * 1000",
+    "Date.parse(periodStart) > Date.parse(periodEnd)",
+    "new WorkerAuthorizationError(400, \"invalid_query_parameter\")"
+  ];
+  const requiredTestFragments = [
+    "Worker usage report query primitives",
+    "normalizes explicit report period timestamps",
+    "derives a 30-day start when only periodEnd is supplied",
+    "uses current time as periodEnd when only periodStart is supplied",
+    "rejects a future periodStart when periodEnd defaults to current time",
+    "defaults to a 30-day window ending at the current time",
+    "rejects duplicate period parameters",
+    "rejects blank and invalid timestamps",
+    "rejects periods whose start is after their end"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingPrimitivesFragments = requiredPrimitivesFragments.filter(
+    (fragment) => !usageReportQueryPrimitivesSource.includes(fragment)
+  );
+  const missingTestFragments = requiredTestFragments.filter(
+    (fragment) => !usageReportQueryPrimitivesTestSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingPrimitivesFragments.length ||
+    missingTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-usage-report-query-primitives-boundary", {
+      missingPrimitivesFragments,
+      missingTestFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-usage-report-query-primitives-boundary", {
+    module: path.relative(rootDir, apiWorkerUsageReportQueryPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerUsageReportQueryPrimitivesTestPath)
+  });
+}
+
 function checkApiWorkerAppRateLimitBoundary(
   apiWorkerSource,
   appRateLimitSource,
@@ -13474,6 +13559,8 @@ async function main() {
     apiWorkerWorkerErrorsTestSource,
     apiWorkerQueryPrimitivesSource,
     apiWorkerQueryPrimitivesTestSource,
+    apiWorkerUsageReportQueryPrimitivesSource,
+    apiWorkerUsageReportQueryPrimitivesTestSource,
     apiWorkerAppRateLimitSource,
     apiWorkerAppRateLimitTestSource,
     apiWorkerWorkerConfigSource,
@@ -13750,6 +13837,8 @@ async function main() {
       fs.readFile(apiWorkerWorkerErrorsTestPath, "utf8"),
       fs.readFile(apiWorkerQueryPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerQueryPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerUsageReportQueryPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerUsageReportQueryPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAppRateLimitPath, "utf8"),
       fs.readFile(apiWorkerAppRateLimitTestPath, "utf8"),
       fs.readFile(apiWorkerWorkerConfigPath, "utf8"),
@@ -14008,6 +14097,7 @@ async function main() {
     apiWorkerRuntimeGuardsSource,
     apiWorkerWorkerErrorsSource,
     apiWorkerQueryPrimitivesSource,
+    apiWorkerUsageReportQueryPrimitivesSource,
     apiWorkerAppRateLimitSource,
     apiWorkerWorkerConfigSource
   ].join("\n");
@@ -14064,6 +14154,11 @@ async function main() {
       apiWorkerSource,
       apiWorkerQueryPrimitivesSource,
       apiWorkerQueryPrimitivesTestSource
+    ),
+    checkApiWorkerUsageReportQueryPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerUsageReportQueryPrimitivesSource,
+      apiWorkerUsageReportQueryPrimitivesTestSource
     ),
     checkApiWorkerAppRateLimitBoundary(
       apiWorkerSource,
