@@ -5,11 +5,8 @@ import { Client } from "pg";
 import type { QueryResultRow } from "pg";
 import { registerWorkerAccessReviewCompletionWriteRoutes } from "./api-worker/accessReviewCompletionWriteRoutes";
 import { registerWorkerAccessReviewCreationWriteRoutes } from "./api-worker/accessReviewCreationWriteRoutes";
-import {
-  accessReviewCreationInputFromRequest,
-  accessReviewIsoInput
-} from "./api-worker/accessReviewCreationPrimitives";
-import type { WorkerAccessReviewCreationInput } from "./api-worker/accessReviewCreationPrimitives";
+import { accessReviewCreationInputFromRequest } from "./api-worker/accessReviewCreationPrimitives";
+import { accessReviewHardeningInputFromRequest } from "./api-worker/accessReviewHardeningPrimitives";
 import { registerWorkerAccessReviewHardeningWriteRoutes } from "./api-worker/accessReviewHardeningWriteRoutes";
 import { registerWorkerAccessControlWriteRoutes } from "./api-worker/accessControlWriteRoutes";
 import { registerWorkerAdoptionReadinessHardeningWriteRoutes } from "./api-worker/adoptionReadinessHardeningWriteRoutes";
@@ -586,9 +583,6 @@ type EnterpriseIncidentSlaStatus = "on_track" | "due_soon" | "breached" | "resol
 type WorkerAccessReviewCompletionInput = {
   completionNote: string;
   resolvedFindingIds?: string[];
-};
-type WorkerAccessReviewHardeningInput = WorkerAccessReviewCreationInput & {
-  completionNote?: string;
 };
 type WorkerCreateEnterpriseInvitationInput = {
   email: string;
@@ -9704,79 +9698,6 @@ async function accessReviewCompletionInputFromRequest(
   return {
     completionNote,
     resolvedFindingIds
-  };
-}
-
-async function accessReviewHardeningInputFromRequest(
-  request: Request
-): Promise<WorkerAccessReviewHardeningInput> {
-  const contentLength = request.headers.get("Content-Length");
-
-  if (contentLength && Number(contentLength) > 4096) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
-
-  if (contentType && !contentType.includes("application/json")) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const rawBody = await request.text();
-
-  if (rawBody.length > 4096) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  let parsed: unknown;
-
-  try {
-    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
-  } catch {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (
-    !isRecord(parsed) ||
-    Object.keys(parsed).some((key) =>
-      key !== "completionNote" && key !== "periodEnd" && key !== "periodStart"
-    )
-  ) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const periodStart = accessReviewIsoInput(parsed.periodStart);
-  const periodEnd = accessReviewIsoInput(parsed.periodEnd);
-
-  if (
-    periodStart &&
-    periodEnd &&
-    new Date(periodStart).getTime() > new Date(periodEnd).getTime()
-  ) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (
-    parsed.completionNote !== undefined &&
-    typeof parsed.completionNote !== "string"
-  ) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const completionNote = nonEmptyString(parsed.completionNote);
-
-  if (
-    parsed.completionNote !== undefined &&
-    completionNote &&
-    (completionNote.length < 3 || completionNote.length > 800)
-  ) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  return {
-    ...(completionNote ? { completionNote } : {}),
-    ...(periodEnd ? { periodEnd } : {}),
-    ...(periodStart ? { periodStart } : {})
   };
 }
 

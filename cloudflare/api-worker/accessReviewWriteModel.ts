@@ -1,5 +1,6 @@
 import type { QueryResultRow } from "pg";
 import type { WorkerAccessReviewCreationInput } from "./accessReviewCreationPrimitives";
+import type { WorkerAccessReviewHardeningInput } from "./accessReviewHardeningPrimitives";
 import { isRecord, isoTimestamp, nonEmptyString, nonNegativeInteger } from "./requestPrimitives";
 import { sha256Hex } from "./cryptoPrimitives";
 import { buildEnterpriseSessionRiskAssessment } from "../../src/features/enterprise/enterpriseSessionSecurityPolicy";
@@ -7,6 +8,7 @@ import type { PostgresClientLike } from "./postgresTransaction";
 import { withWorkerPostgresTransaction } from "./postgresTransaction";
 
 export type { WorkerAccessReviewCreationInput } from "./accessReviewCreationPrimitives";
+export type { WorkerAccessReviewHardeningInput } from "./accessReviewHardeningPrimitives";
 
 /**
  * These types are shared with dozens of other still-inline monolith read
@@ -96,10 +98,6 @@ export type WorkerAccessReview = {
 export type WorkerAccessReviewCompletionInput = {
   completionNote: string;
   resolvedFindingIds?: string[];
-};
-
-export type WorkerAccessReviewHardeningInput = WorkerAccessReviewCreationInput & {
-  completionNote?: string;
 };
 
 export type WorkerAccessReviewCounts = {
