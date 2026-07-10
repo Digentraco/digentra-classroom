@@ -32,6 +32,13 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `501bdef` recorded Slice S44ae continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `b073813` assignment-rubric primitive, exact allowlist/score AST gate, 28,400
+  line ratchet, zero-warning SAST evidence, and no-remote-state boundary
+  survive context compaction and satisfy the continuity-ledger gate.
+
 - 2026-07-10: Commit `b073813` completed Slice S44ae by extracting
   `WorkerAssignmentRubricCriterionInput`, `WorkerAssignmentRubricInput`, the
   bounded rubric JSON parser, criterion parser, standard-id normalizer, safe-
