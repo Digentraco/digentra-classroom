@@ -32,6 +32,37 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `3a889a4b` completed Slice S44aj by extracting
+  `WorkerLmsReadinessHardeningInput`, its strict optional-boolean validator,
+  and bounded LMS readiness-hardening request parsing into
+  `cloudflare/api-worker/lmsReadinessPrimitives.ts` (96 lines).
+  `lmsSyncWriteModel.ts` now consumes and re-exports the canonical request type
+  through a type-only boundary, while the shell injects only the parser into
+  the existing LMS readiness route. The request allowlist, explicit false
+  preservation, actionable-command requirement, integration identifier
+  validation, note policy, and 4,096-character envelope limits remain intact.
+
+  `lmsReadinessPrimitives.test.ts` adds 10 direct tests covering strict
+  booleans, normalization, each actionable command, empty/all-false commands,
+  exact identifier/note boundaries, unknown-key and identity injection
+  rejection, malformed/non-JSON input, and exact/oversized declared and actual
+  body limits. The fail-closed boundary gate registers the behavior test,
+  includes the primitive in combined Worker source, prevents duplicate
+  shell/write-model ownership, pins three moved declarations by normalized
+  SHA-256 digest, proves canonical runtime/type-only imports and type
+  re-export, and rejects parser wiring bypass fixtures across the non-test
+  Cloudflare TypeScript graph.
+
+  Local verification passed: focused primitive/route tests 17/17,
+  `npm run typecheck`, `npm run verify:cloudflare-api-worker` 110/110 with 215
+  behavior files / 3,244 tests, full `npm test` 646 files / 5,910 tests,
+  `npm run lint -- --max-warnings=0`, `npm audit --audit-level=moderate` with
+  0 vulnerabilities, and `git diff --check`. The shell reached 27,978 lines
+  and the ratchet tightened from 28,100 to 28,000. No SQL, auth, tenant/RLS,
+  transaction, LMS mutation, evidence, audit, response behavior, Cloudflare
+  state, credentials, production deployment, or managed PostgreSQL smoke
+  changed. Live production evidence remains pending.
+
 - 2026-07-10: Commit `d4e5d2f` recorded Slice S44ai continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the
