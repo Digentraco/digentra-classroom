@@ -3,8 +3,10 @@ import { isRecord, isoTimestamp, nonEmptyString, stringArray } from "./requestPr
 import { assertNoOutboxSecretFields } from "./aiOutboxEventPrimitives";
 import type { PostgresClientLike } from "./postgresTransaction";
 import { withWorkerPostgresTransaction } from "./postgresTransaction";
+import type { WorkerCreateClassroomInput } from "./classroomIdentityPrimitives";
 import type { WorkerCreateStudentInput } from "./studentIdentityPrimitives";
 
+export type { WorkerCreateClassroomInput } from "./classroomIdentityPrimitives";
 export type { WorkerCreateStudentInput } from "./studentIdentityPrimitives";
 
 /**
@@ -29,15 +31,6 @@ export type WorkerCreateTeacherSeatInput = {
   name: string;
   organizationUnitId?: string;
   roles: EnterpriseRole[];
-};
-
-export type WorkerCreateClassroomInput = {
-  gradeLevel: string;
-  name: string;
-  organizationUnitId?: string;
-  studentCount: number;
-  subjectFocus: string[];
-  teacherId: string;
 };
 
 export type WorkerTeacherSeat = {

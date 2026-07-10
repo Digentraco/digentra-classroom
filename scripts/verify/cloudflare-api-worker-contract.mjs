@@ -17,7 +17,7 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
 // Revalidated at Slice S44az (2026-07-10): verifier count 26,791 lines.
-const apiWorkerMaxLines = 26800;
+const apiWorkerMaxLines = 26600;
 const enterpriseApiContractPath = path.join(
   rootDir,
   "src",
@@ -559,6 +559,18 @@ const apiWorkerClassroomCreateWriteRoutesPath = path.join(
   "cloudflare",
   "api-worker",
   "classroomCreateWriteRoutes.ts"
+);
+const apiWorkerClassroomIdentityPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "classroomIdentityPrimitives.ts"
+);
+const apiWorkerClassroomIdentityPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "classroomIdentityPrimitives.test.ts"
 );
 const apiWorkerStudentCreateWriteRoutesPath = path.join(
   rootDir,
@@ -1999,6 +2011,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "lmsSyncRetryPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "teacherSeatWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "classroomCreateWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "classroomIdentityPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "studentCreateWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "studentIdentityPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "assignmentCreateWriteRoutes.test.ts"),
@@ -18790,6 +18803,511 @@ import { createStudentInputFromRequest, workerStudentIdentifier } from "./api-wo
   });
 }
 
+function checkApiWorkerClassroomIdentityPrimitivesBoundary(
+  apiWorkerSource,
+  rosterIdentityWriteModelSource,
+  classroomIdentityPrimitivesSource,
+  classroomIdentityPrimitivesTestSource,
+  behaviorReport
+) {
+  const forbiddenWorkerFragments = [
+    "type WorkerCreateClassroomInput =",
+    "const workerClassroomSubjects =",
+    "function workerClassroomName(",
+    "function workerClassroomGradeLevel(",
+    "function workerClassroomIdentifier(",
+    "function workerClassroomStudentCount(",
+    "function workerClassroomSubjectFocus(",
+    "async function createClassroomInputFromRequest("
+  ];
+  const requiredWorkerFragments = [
+    "./api-worker/classroomIdentityPrimitives",
+    "inputFromRequest: createClassroomInputFromRequest"
+  ];
+  const requiredPrimitivesFragments = [
+    "./requestPrimitives",
+    "./workerErrors",
+    "export type WorkerCreateClassroomInput =",
+    "const workerClassroomSubjects = new Set([",
+    "function workerClassroomName(",
+    "export function workerClassroomGradeLevel(",
+    "function workerClassroomIdentifier(",
+    "export function workerClassroomStudentCount(",
+    "export function workerClassroomSubjectFocus(",
+    "export async function createClassroomInputFromRequest(",
+    "Number(contentLength) > 8192",
+    "contentType.includes(\"application/json\")",
+    "rawBody.length > 8192",
+    "Object.keys(parsed).some((key) =>",
+    "workerClassroomSubjects.has(subject)",
+    "teacherId: workerClassroomIdentifier(parsed.teacherId)",
+    "new WorkerAuthorizationError(400, \"invalid_request_body\")"
+  ];
+  const requiredWriteModelFragments = [
+    "import type { WorkerCreateClassroomInput } from \"./classroomIdentityPrimitives\";",
+    "export type { WorkerCreateClassroomInput } from \"./classroomIdentityPrimitives\";"
+  ];
+  const testSuiteTitle = "Worker classroom identity primitives";
+  const requiredTestTitles = [
+    "normalizes classroom fields and deduplicates subject focus",
+    "defaults student count and omits an absent organization unit",
+    "accepts exact field boundaries and the complete subject vocabulary",
+    "rejects invalid classroom names and grade levels",
+    "rejects invalid teacher and organization unit identifiers",
+    "rejects invalid student counts and subject focus collections",
+    "rejects unknown keys, identity injection, secret fields, and invalid roots",
+    "rejects non-JSON content and oversized declared or actual bodies",
+    "accepts missing content type and exact declared and actual body boundaries"
+  ];
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingPrimitivesFragments = requiredPrimitivesFragments.filter(
+    (fragment) => !classroomIdentityPrimitivesSource.includes(fragment)
+  );
+  const missingWriteModelFragments = requiredWriteModelFragments.filter(
+    (fragment) => !rosterIdentityWriteModelSource.includes(fragment)
+  );
+  const unsafeWriteModelFragments = [
+    "export type WorkerCreateClassroomInput ="
+  ].filter((fragment) => rosterIdentityWriteModelSource.includes(fragment));
+  const testFilePath = path.join(
+    "cloudflare",
+    "api-worker",
+    "classroomIdentityPrimitives.test.ts"
+  );
+  const testDeclarationEvidence = executableVitestTestDeclarationEvidence({
+    expectedSemanticDigest:
+      "4759a3eaed41e54490753d70c2ab9e2860370a8d936dec0e55b2f4e8048e360f",
+    parserModulePath: "./classroomIdentityPrimitives",
+    parserName: "createClassroomInputFromRequest",
+    suiteTitle: testSuiteTitle,
+    testFilePath,
+    testSource: classroomIdentityPrimitivesTestSource,
+    testTitles: requiredTestTitles
+  });
+  const testExecutionEvidence = executedVitestTestCaseEvidence(behaviorReport, {
+    suiteTitle: testSuiteTitle,
+    testFilePath,
+    testTitles: requiredTestTitles
+  });
+  const workerAst = ts.createSourceFile(
+    "cloudflare/api-worker.ts",
+    apiWorkerSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const primitivesAst = ts.createSourceFile(
+    "cloudflare/api-worker/classroomIdentityPrimitives.ts",
+    classroomIdentityPrimitivesSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const writeModelAst = ts.createSourceFile(
+    "cloudflare/api-worker/rosterIdentityWriteModel.ts",
+    rosterIdentityWriteModelSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const moduleSemanticDigest = semanticTypescriptSourceDigest(
+    classroomIdentityPrimitivesSource,
+    "cloudflare/api-worker/classroomIdentityPrimitives.ts"
+  );
+  const localBindingWriteReferences = Object.fromEntries(
+    [
+      "createClassroomInputFromRequest",
+      "workerClassroomGradeLevel",
+      "workerClassroomStudentCount",
+      "workerClassroomSubjectFocus"
+    ].map((binding) => [binding, bindingWriteReferences(primitivesAst, binding)])
+  );
+  const workerImportedBindingWriteReferences = Object.fromEntries(
+    [
+      "createClassroomInputFromRequest",
+      "workerClassroomGradeLevel",
+      "workerClassroomStudentCount",
+      "workerClassroomSubjectFocus"
+    ].map((binding) => [binding, bindingWriteReferences(workerAst, binding)])
+  );
+  const importedBindingWriteReferences = Object.fromEntries(
+    ["isRecord", "nonEmptyString", "workerPathParamPattern", "WorkerAuthorizationError"].map(
+      (binding) => [binding, bindingWriteReferences(primitivesAst, binding)]
+    )
+  );
+  const typeOwnershipEvidence = canonicalCloudflareTypeOwnershipEvidence({
+    canonicalModulePath: path.join(
+      "cloudflare",
+      "api-worker",
+      "classroomIdentityPrimitives.ts"
+    ),
+    consumerTypeUseSites: {
+      [path.join("cloudflare", "api-worker", "rosterIdentityWriteModel.ts")]: [
+        "FunctionDeclaration:createRosterIdentityWriteModel#implementation/TypeLiteral/MethodSignature:createClassroomInPostgres#signature/Parameter:input/TypeLiteral/PropertySignature:requestBody",
+        "FunctionDeclaration:createRosterIdentityWriteModel#implementation/Block/FunctionDeclaration:workerClassroomFromPersistedRow#implementation/Parameter:input/TypeLiteral/PropertySignature:requestBody",
+        "FunctionDeclaration:createRosterIdentityWriteModel#implementation/Block/FunctionDeclaration:createClassroomInPostgres#implementation/Parameter:input/TypeLiteral/PropertySignature:requestBody"
+      ]
+    },
+    typeName: "WorkerCreateClassroomInput",
+    wrappedConsumerTypeUseSites: {}
+  });
+  const astFailures = [];
+
+  function hasNamedTypeImportOrExport(ast, modulePath, binding, exportDeclaration) {
+    return ast.statements.some((statement) => {
+      if (exportDeclaration) {
+        return ts.isExportDeclaration(statement) &&
+          statement.moduleSpecifier &&
+          ts.isStringLiteral(statement.moduleSpecifier) &&
+          statement.moduleSpecifier.text === modulePath &&
+          statement.exportClause &&
+          ts.isNamedExports(statement.exportClause) &&
+          statement.exportClause.elements.some(
+            (element) =>
+              (statement.isTypeOnly || element.isTypeOnly) &&
+              !element.propertyName &&
+              element.name.text === binding
+          );
+      }
+      return ts.isImportDeclaration(statement) &&
+        ts.isStringLiteral(statement.moduleSpecifier) &&
+        statement.moduleSpecifier.text === modulePath &&
+        statement.importClause?.namedBindings &&
+        ts.isNamedImports(statement.importClause.namedBindings) &&
+        statement.importClause.namedBindings.elements.some(
+          (element) =>
+            (statement.importClause.isTypeOnly || element.isTypeOnly) &&
+            !element.propertyName &&
+            element.name.text === binding
+        );
+    });
+  }
+
+  function callSiteIdentity(call) {
+    let owner;
+    let current = call.parent;
+    while (current && !ts.isSourceFile(current)) {
+      if (!owner && ts.isVariableDeclaration(current) && ts.isIdentifier(current.name)) {
+        owner = `VariableDeclaration:${current.name.text}`;
+      }
+      if (
+        !owner &&
+        ts.isPropertyAssignment(current) &&
+        (ts.isIdentifier(current.name) || ts.isStringLiteral(current.name))
+      ) {
+        owner = `PropertyAssignment:${current.name.text}`;
+      }
+      if (ts.isFunctionDeclaration(current) && current.name) {
+        return `${current.name.text}:${owner ?? "CallExpression"}`;
+      }
+      current = current.parent;
+    }
+    return `top_level:${owner ?? "CallExpression"}`;
+  }
+
+  function identifierCallSites(ast, binding) {
+    const callSites = [];
+    function visit(node) {
+      if (
+        ts.isCallExpression(node) &&
+        ts.isIdentifier(node.expression) &&
+        node.expression.text === binding
+      ) {
+        callSites.push(callSiteIdentity(node));
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(ast);
+    return callSites.sort();
+  }
+
+  function propertyCallSites(ast, binding, property) {
+    const callSites = [];
+    function visit(node) {
+      if (
+        ts.isCallExpression(node) &&
+        ts.isPropertyAccessExpression(node.expression) &&
+        ts.isIdentifier(node.expression.expression) &&
+        node.expression.expression.text === binding &&
+        node.expression.name.text === property
+      ) {
+        callSites.push(callSiteIdentity(node));
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(ast);
+    return callSites.sort();
+  }
+
+  const workerHelperCallSites = Object.fromEntries(
+    [
+      "workerClassroomGradeLevel",
+      "workerClassroomStudentCount",
+      "workerClassroomSubjectFocus"
+    ].map((binding) => [binding, identifierCallSites(workerAst, binding)])
+  );
+  const primitivesHelperCallSites = Object.fromEntries(
+    [
+      "workerClassroomName",
+      "workerClassroomGradeLevel",
+      "workerClassroomIdentifier",
+      "workerClassroomStudentCount",
+      "workerClassroomSubjectFocus"
+    ].map((binding) => [binding, identifierCallSites(primitivesAst, binding)])
+  );
+  const subjectVocabularyCallSites = propertyCallSites(
+    primitivesAst,
+    "workerClassroomSubjects",
+    "has"
+  );
+  const expectedWorkerHelperCallSites = {
+    workerClassroomGradeLevel: [
+      "rosterSyncClassroomRow:PropertyAssignment:gradeLevel",
+      "rosterSyncStudentRow:PropertyAssignment:gradeLevel"
+    ].sort(),
+    workerClassroomStudentCount: [
+      "rosterSyncClassroomRow:PropertyAssignment:studentCount"
+    ],
+    workerClassroomSubjectFocus: [
+      "rosterSyncClassroomRow:PropertyAssignment:subjectFocus"
+    ]
+  };
+  const expectedPrimitivesHelperCallSites = {
+    workerClassroomName: [
+      "createClassroomInputFromRequest:PropertyAssignment:name"
+    ],
+    workerClassroomGradeLevel: [
+      "createClassroomInputFromRequest:PropertyAssignment:gradeLevel"
+    ],
+    workerClassroomIdentifier: [
+      "createClassroomInputFromRequest:PropertyAssignment:teacherId",
+      "createClassroomInputFromRequest:VariableDeclaration:organizationUnitId"
+    ].sort(),
+    workerClassroomStudentCount: [
+      "createClassroomInputFromRequest:PropertyAssignment:studentCount"
+    ],
+    workerClassroomSubjectFocus: [
+      "createClassroomInputFromRequest:PropertyAssignment:subjectFocus"
+    ]
+  };
+
+  if (workerAst.parseDiagnostics.length) astFailures.push("worker_parse_diagnostics");
+  if (primitivesAst.parseDiagnostics.length) astFailures.push("primitives_parse_diagnostics");
+  if (writeModelAst.parseDiagnostics.length) astFailures.push("write_model_parse_diagnostics");
+  if (
+    moduleSemanticDigest !==
+    "ddec6ee239738b8c9f34601b96685307064d8e5808973e474f4587ca91d2ccb0"
+  ) astFailures.push("primitive_module_semantic_digest_mismatch");
+  for (const [binding, references] of Object.entries(localBindingWriteReferences)) {
+    if (references.length) astFailures.push(`local_binding_write_detected:${binding}`);
+  }
+  for (const [binding, references] of Object.entries(importedBindingWriteReferences)) {
+    if (references.length) astFailures.push(`imported_binding_write_detected:${binding}`);
+  }
+  for (const [binding, references] of Object.entries(workerImportedBindingWriteReferences)) {
+    if (references.length) astFailures.push(`worker_imported_binding_write_detected:${binding}`);
+  }
+  if (!bindingWriteReferencesSelfTest()) {
+    astFailures.push("binding_write_reference_self_test_failed");
+  }
+  if (!typeOwnershipEvidence.valid) {
+    astFailures.push("canonical_input_type_ownership_invalid");
+  }
+  if (!vitestTestCaseEvidenceSelfTest()) {
+    astFailures.push("vitest_test_case_evidence_self_test_failed");
+  }
+  if (
+    JSON.stringify(workerHelperCallSites) !==
+    JSON.stringify(expectedWorkerHelperCallSites)
+  ) astFailures.push("worker_helper_call_sites_invalid");
+  if (
+    JSON.stringify(primitivesHelperCallSites) !==
+    JSON.stringify(expectedPrimitivesHelperCallSites)
+  ) astFailures.push("primitives_helper_call_sites_invalid");
+  if (
+    JSON.stringify(subjectVocabularyCallSites) !==
+    JSON.stringify(["workerClassroomSubjectFocus:VariableDeclaration:subjects"])
+  ) astFailures.push("subject_vocabulary_call_sites_invalid");
+  if (!hasNamedTypeImportOrExport(
+    writeModelAst,
+    "./classroomIdentityPrimitives",
+    "WorkerCreateClassroomInput",
+    false
+  )) astFailures.push("write_model_type_import_missing");
+  if (!hasNamedTypeImportOrExport(
+    writeModelAst,
+    "./classroomIdentityPrimitives",
+    "WorkerCreateClassroomInput",
+    true
+  )) astFailures.push("write_model_type_reexport_missing");
+
+  const expectedDeclarationDigests = {
+    WorkerCreateClassroomInput:
+      "b1e096eff71c3a87a0cb3bd02ac6dcbd9b528747f9b78afa86721b8846b19b7b",
+    workerClassroomSubjects:
+      "f208c15f3508db0ce7a68ff036a9a1fb4cc335ab15ea0b68ee79f0969e0ebb18",
+    workerClassroomName:
+      "e96c2e0858799ee3f4b6be2817ec22892b493a6507939398c34e267da1903e4b",
+    workerClassroomGradeLevel:
+      "2dffd41f83d783446d6db33694c6b274ef58b1734804c85cd89503c3715344a2",
+    workerClassroomIdentifier:
+      "c661c987e9b8b2dc9dbf2ef9645543110aa6d1ba8708d7270f0b60992eee035c",
+    workerClassroomStudentCount:
+      "4a78dfd1e7d44e039ed28ae7bba360ca793861dffab13061f6cce5b497d7216b",
+    workerClassroomSubjectFocus:
+      "c999473d7073e8f82b69694c9df1ff839684ca28eccc3ac4f736bf14a5610085",
+    createClassroomInputFromRequest:
+      "519fe4944f762f34be8151296dfad377a904fc85a02958957606a1e0abd4b3e4"
+  };
+  const printer = ts.createPrinter({
+    newLine: ts.NewLineKind.LineFeed,
+    removeComments: true
+  });
+
+  function declarationFor(name) {
+    return primitivesAst.statements.find((statement) => {
+      if (
+        (ts.isFunctionDeclaration(statement) || ts.isTypeAliasDeclaration(statement)) &&
+        statement.name?.text === name
+      ) return true;
+      if (!ts.isVariableStatement(statement)) return false;
+      return statement.declarationList.declarations.some(
+        (declaration) => ts.isIdentifier(declaration.name) && declaration.name.text === name
+      );
+    });
+  }
+
+  function declarationDigest(name) {
+    const declaration = declarationFor(name);
+    if (!declaration) return undefined;
+    const printed = printer
+      .printNode(ts.EmitHint.Unspecified, declaration, primitivesAst)
+      .replace(/^export /, "");
+    return createHash("sha256").update(printed).digest("hex");
+  }
+  for (const [name, expectedDigest] of Object.entries(expectedDeclarationDigests)) {
+    if (declarationDigest(name) !== expectedDigest) {
+      astFailures.push(`declaration_digest_mismatch:${name}`);
+    }
+  }
+  for (const privateBinding of [
+    "workerClassroomSubjects",
+    "workerClassroomName",
+    "workerClassroomIdentifier"
+  ]) {
+    const declaration = declarationFor(privateBinding);
+    if (
+      !declaration ||
+      declaration.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)
+    ) astFailures.push(`binding_must_remain_module_private:${privateBinding}`);
+  }
+
+  const routeWiringInput = {
+    optionName: "inputFromRequest",
+    parserImportBindings: [
+      "createClassroomInputFromRequest",
+      "workerClassroomGradeLevel",
+      "workerClassroomStudentCount",
+      "workerClassroomSubjectFocus"
+    ],
+    parserModulePath: "./api-worker/classroomIdentityPrimitives",
+    parserName: "createClassroomInputFromRequest",
+    registrarModulePath: "./api-worker/classroomCreateWriteRoutes",
+    registrarName: "registerWorkerClassroomCreateWriteRoutes"
+  };
+  if (!hasExactWorkerRouteParserWiring(apiWorkerSource, routeWiringInput)) {
+    astFailures.push("route_wiring_missing");
+  }
+  const fixtureImports = `import { registerWorkerClassroomCreateWriteRoutes } from "./api-worker/classroomCreateWriteRoutes";
+import { createClassroomInputFromRequest, workerClassroomGradeLevel, workerClassroomStudentCount, workerClassroomSubjectFocus } from "./api-worker/classroomIdentityPrimitives";`;
+  const invalidRouteFixtures = [
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerClassroomCreateWriteRoutes(app, { inputFromRequest: wrongParser }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerClassroomCreateWriteRoutes(app, { inputFromRequest: createClassroomInputFromRequest }); registerWorkerClassroomCreateWriteRoutes(app, { inputFromRequest: createClassroomInputFromRequest }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerClassroomCreateWriteRoutes(app, { inputFromRequest: createClassroomInputFromRequest, ...{ inputFromRequest: wrongParser } }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerClassroomCreateWriteRoutes(app, { inputFromRequest: createClassroomInputFromRequest, ["inputFrom" + "Request"]: wrongParser }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerClassroomCreateWriteRoutes(app, { inputFromRequest }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerClassroomCreateWriteRoutes(app, { inputFromRequest(request) { return createClassroomInputFromRequest(request); } }); return app; }`,
+    `import * as routes from "./api-worker/classroomCreateWriteRoutes";\nimport * as parsers from "./api-worker/classroomIdentityPrimitives";\nfunction createApiWorkerApp() { const app = {}; routes.registerWorkerClassroomCreateWriteRoutes(app, { inputFromRequest: parsers.createClassroomInputFromRequest }); return app; }`,
+    `async function createApiWorkerApp() { const app = {}; const routes = await import("./api-worker/classroomCreateWriteRoutes"); const parsers = await import("./api-worker/classroomIdentityPrimitives"); routes.registerWorkerClassroomCreateWriteRoutes(app, { inputFromRequest: parsers.createClassroomInputFromRequest }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; if (Math.random()) return app; registerWorkerClassroomCreateWriteRoutes(app, { inputFromRequest: createClassroomInputFromRequest }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; return app; registerWorkerClassroomCreateWriteRoutes(app, { inputFromRequest: createClassroomInputFromRequest }); }`
+  ];
+  for (const source of invalidRouteFixtures) {
+    if (hasExactWorkerRouteParserWiring(source, routeWiringInput)) {
+      astFailures.push("route_wiring_negative_fixture_false_positive");
+    }
+  }
+
+  const registrarCallGraph = routeRegistrarCallGraphEvidence({
+    registrarExportName: "registerWorkerClassroomCreateWriteRoutes",
+    registrarModuleFileName: "classroomCreateWriteRoutes.ts"
+  });
+  if (!registrarCallGraph.valid) {
+    astFailures.push(
+      `registrar_call_graph_invalid:${registrarCallGraph.callSites.length}:${registrarCallGraph.valueReferences.length}:${registrarCallGraph.moduleReferences.length}:${registrarCallGraph.unexpectedModuleReferences.length}:${registrarCallGraph.dynamicModuleAccesses.length}:${registrarCallGraph.forbiddenRequireReferences.length}`
+    );
+  }
+
+  if (
+    astFailures.length ||
+    missingPrimitivesFragments.length ||
+    missingWorkerFragments.length ||
+    missingWriteModelFragments.length ||
+    !testDeclarationEvidence.valid ||
+    !testExecutionEvidence.valid ||
+    unsafeWorkerFragments.length ||
+    unsafeWriteModelFragments.length
+  ) {
+    return failed("cloudflare-api-worker-classroom-identity-primitives-boundary", {
+      astFailures,
+      importedBindingWriteReferences,
+      localBindingWriteReferences,
+      missingPrimitivesFragments,
+      missingWorkerFragments,
+      missingWriteModelFragments,
+      moduleSemanticDigest,
+      primitivesHelperCallSites,
+      subjectVocabularyCallSites,
+      testDeclarationEvidence,
+      testExecutionEvidence,
+      typeOwnershipEvidence,
+      unsafeWorkerFragments,
+      unsafeWriteModelFragments,
+      workerHelperCallSites,
+      workerImportedBindingWriteReferences
+    });
+  }
+
+  return passed("cloudflare-api-worker-classroom-identity-primitives-boundary", {
+    astValidated: true,
+    bindingWriteSelfTestValidated: bindingWriteReferencesSelfTest(),
+    declarationDigests: Object.keys(expectedDeclarationDigests).length,
+    dynamicModuleClassifierValidated: registrarCallGraph.dynamicModuleClassifierValidated,
+    esmOnlyRequirePolicyValidated: registrarCallGraph.esmOnlyRequirePolicyValidated,
+    helperCallSitesValidated:
+      Object.values(workerHelperCallSites).flat().length +
+      Object.values(primitivesHelperCallSites).flat().length +
+      subjectVocabularyCallSites.length,
+    moduleSemanticDigest,
+    registrarCallSites: registrarCallGraph.callSites.length,
+    registrarModuleReferences: registrarCallGraph.moduleReferences.length,
+    registrarValueReferences: registrarCallGraph.valueReferences.length,
+    testCasesValidated: testExecutionEvidence.executedTestCount,
+    testEvidenceSelfTestValidated: vitestTestCaseEvidenceSelfTest(),
+    typeReferencesValidated: typeOwnershipEvidence.canonicalReferenceCount,
+    wrappedTypeReferencesValidated: typeOwnershipEvidence.wrappedCanonicalTypeUseSites.length,
+    wrappedTypeUseSiteEvidenceSelfTestValidated:
+      typeOwnershipEvidence.wrappedTypeUseSiteEvidenceSelfTestValidated,
+    module: path.relative(rootDir, apiWorkerClassroomIdentityPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerClassroomIdentityPrimitivesTestPath)
+  });
+}
+
 function checkApiWorkerLaunchReadinessHardeningPrimitivesBoundary(
   apiWorkerSource,
   launchReadinessWriteModelSource,
@@ -26604,6 +27122,8 @@ async function main() {
     apiWorkerLmsSyncRetryWriteRoutesSource,
     apiWorkerTeacherSeatWriteRoutesSource,
     apiWorkerClassroomCreateWriteRoutesSource,
+    apiWorkerClassroomIdentityPrimitivesSource,
+    apiWorkerClassroomIdentityPrimitivesTestSource,
     apiWorkerStudentCreateWriteRoutesSource,
     apiWorkerStudentIdentityPrimitivesSource,
     apiWorkerStudentIdentityPrimitivesTestSource,
@@ -26934,6 +27454,8 @@ async function main() {
       fs.readFile(apiWorkerLmsSyncRetryWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerTeacherSeatWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClassroomCreateWriteRoutesPath, "utf8"),
+      fs.readFile(apiWorkerClassroomIdentityPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerClassroomIdentityPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerStudentCreateWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerStudentIdentityPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerStudentIdentityPrimitivesTestPath, "utf8"),
@@ -27271,6 +27793,7 @@ async function main() {
     apiWorkerLmsSyncRetryWriteRoutesSource,
     apiWorkerTeacherSeatWriteRoutesSource,
     apiWorkerClassroomCreateWriteRoutesSource,
+    apiWorkerClassroomIdentityPrimitivesSource,
     apiWorkerStudentCreateWriteRoutesSource,
     apiWorkerStudentIdentityPrimitivesSource,
     apiWorkerAssignmentCreateWriteRoutesSource,
@@ -27662,6 +28185,13 @@ async function main() {
       apiWorkerRosterIdentityWriteModelSource,
       apiWorkerStudentIdentityPrimitivesSource,
       apiWorkerStudentIdentityPrimitivesTestSource,
+      behaviorReport
+    ),
+    checkApiWorkerClassroomIdentityPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerRosterIdentityWriteModelSource,
+      apiWorkerClassroomIdentityPrimitivesSource,
+      apiWorkerClassroomIdentityPrimitivesTestSource,
       behaviorReport
     ),
     checkApiWorkerLaunchReadinessHardeningPrimitivesBoundary(
