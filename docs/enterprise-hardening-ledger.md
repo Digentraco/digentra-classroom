@@ -32,6 +32,18 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-11: Commit `a57d848e` added
+  `docs/enterprise-end-to-end-roadmap.md` as the ordered cross-domain planning
+  baseline. It measures the remaining Worker shell as seven architectural
+  layers, estimates 61-95 atomic runtime slices plus separate verifier/test
+  decomposition, distinguishes local/static controls from external and live-
+  evidence closure, inventories C1-C4/H1-H7 parent risk, and orders managed
+  PostgreSQL, Clerk/IdP, AWS KMS, protected Cloudflare promotion, runtime E2E,
+  observability, mobile/store, OWASP/ASVS, DAST, and independent penetration-
+  test work. It also defines launch and feature lanes so product work can
+  continue without reintroducing shell logic or weakening tenant/auth/release
+  authority. The roadmap is planning evidence, not production approval.
+
 - 2026-07-11: Commit `878355b3` recorded Slice S44bf continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger. The record
