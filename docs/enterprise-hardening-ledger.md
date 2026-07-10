@@ -32,6 +32,33 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `045d5a3` completed Slice S44ad by restoring the
+  repository's zero-warning lint and SAST/SARIF contract. The cleanup removed
+  14 extraction-residue shell bindings, three unused read-model generic
+  parameters, one unused result generic, an uncalled duplicate launch-work-
+  order SLA helper, and four type-equivalent `Array<T>` style warnings across
+  production/test code. Two stale Worker verifier tokens were retired: an
+  unused `hardenAdoptionReadinessInTransaction` shell destructure and unused
+  media-asset type aliases. Their canonical module definitions, forbidden-
+  inline ownership checks, runtime projection wiring, route contracts, and
+  behavior tests remain enforced.
+
+  The RED `verify:enterprise-sast-sarif` run reported 23 warning results and
+  `sast_sarif_warning_results_must_be_zero`; after cleanup it passed with zero
+  results, zero warnings/errors, zero secret findings, zero unsafe artifact
+  URIs, and no violations. Local verification also passed `npm run lint` with
+  0 errors / 0 warnings, focused changed-surface tests 1,026/1,026 across 6
+  files, `npm run typecheck`, `npm run verify:cloudflare-api-worker` 104/104
+  with 209 behavior files / 3,190 tests, full `npm test` 640 files / 5,856
+  tests, `npm audit --audit-level=high` with 0 vulnerabilities, 653 shell
+  functions / 293 aliases / 0 dead aliases / 0 classes, and diff checks.
+  Independent review found no correctness, security, generic-compatibility,
+  or verifier-regression issues. The shell reached 28,558 lines under the
+  unchanged 28,600 ratchet. No request parsing, SQL, auth, tenant/RLS,
+  transaction, evidence, audit, response behavior, Cloudflare state,
+  credentials, production deployment, or managed PostgreSQL smoke changed.
+  Live production evidence remains pending.
+
 - 2026-07-10: Commit `deef0a7` recorded Slice S44ac continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the
