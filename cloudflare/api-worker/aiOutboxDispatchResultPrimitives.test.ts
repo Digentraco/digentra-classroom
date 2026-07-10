@@ -111,12 +111,12 @@ describe("Worker AI outbox dispatch-result primitives", () => {
       " ",
       1,
       "e".repeat(2_001),
-      "postgres://user:password@database.internal/classroom",
+      "postgres://user:password@database.internal/classroom", // fixture: secret-pattern rejection
       "Authorization: Bearer fixture-token-value",
       "api_key=fixture-value",
       "client_secret=fixture-value",
       "password=fixture-value",
-      "sk-abcdefghijklmnopqrstuvwxyz",
+      "sk-abcdefghijklmnopqrstuvwxyz", // fixture: secret-pattern rejection
       "AIzaabcdefghijklmnopqrstuvwxyz123456"
     ]) {
       await expectInvalidBody(
