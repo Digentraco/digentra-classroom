@@ -32,6 +32,17 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `cbed2e3a` recorded Slice S44bc continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger. The record
+  binds runtime commit `1d5a82ed` to the missing-module RED, exact normalized-
+  AST parity, canonical remediation-input ownership, direct parser tests, fail-
+  closed route-wiring and executed-test evidence, complete local verification,
+  the tightened monotonic 26,500-line ratchet, SecOps and scanner evidence,
+  explicit scanner warning disclosure, and the no-remote-state/no-production-
+  deployment boundary. Managed PostgreSQL and live production evidence remain
+  pending.
+
 - 2026-07-10: Commit `1d5a82ed` completed Slice S44bc by extracting the
   bounded risk-remediation plan parser and canonical
   `WorkerCreateRiskRemediationPlanInput` into
