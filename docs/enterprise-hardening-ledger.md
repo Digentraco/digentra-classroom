@@ -32,6 +32,45 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `1c3a659` completed Slice S44af by extracting
+  `WorkerAssignmentSubmissionInput`, the bounded submission JSON parser,
+  safe-text and identifier validators, and the shared submission error factory
+  into `cloudflare/api-worker/assignmentSubmissionPrimitives.ts` (80 lines).
+  `submissionWriteModel.ts` now consumes and re-exports the canonical request
+  type through type-only boundaries. The shell injects the parser into the
+  existing assignment-submission route and imports the three shared helpers
+  still used by the adjacent assignment-review parser.
+
+  `assignmentSubmissionPrimitives.test.ts` captured RED on the missing module
+  and added 8 direct tests covering error identity, trim/safe-text behavior,
+  exact response/identifier maxima, complete payload normalization,
+  malformed/non-object/unknown/missing/invalid input, non-JSON content type,
+  and exact/oversized declared and actual 8,192-character bodies. The new
+  fail-closed boundary gate registers the behavior test, includes the primitive
+  in combined Worker source, prevents duplicate shell/write-model ownership,
+  and uses TypeScript AST to prove runtime imports, exact route/parser wiring,
+  canonical type-only import/re-export, exact two-key allowlist and input type
+  shape, parser envelope, safe-text/identifier policy, and the shell's remaining
+  10/2/1 direct error/text/identifier helper calls. Synthetic fixtures reject
+  type-only fake runtime imports, wrong route parsers, aliased re-exports,
+  allowlist expansion, and non-call helper references.
+
+  Independent review found no P1-P3 correctness, security, behavior-preservation,
+  type-ownership, test, or verifier weaknesses. Local verification passed:
+  focused primitive/route/write-model tests 83/83, `npm run typecheck`,
+  `npm run verify:cloudflare-api-worker` 106/106 with 211 behavior files /
+  3,209 tests, full `npm test` 642 files / 5,875 tests, lint with 0 errors / 0
+  warnings, SAST/SARIF with 0 results, warnings, secret findings, unsafe URIs,
+  or violations, `npm run verify:enterprise-route-auth` with 138/138 protected
+  routes and no violations, `npm audit --audit-level=moderate` with 0
+  vulnerabilities, exact AST parity for four functions and one type, 643 shell
+  functions / 290 aliases / 0 zero-consumer aliases / 0 classes, and diff
+  checks. The shell reached 28,327 lines under the unchanged 28,400 ratchet.
+  No SQL, auth, tenant/RLS, route guard order, transaction, submission mutation,
+  evidence, audit, response behavior, Cloudflare state, credentials, production
+  deployment, or managed PostgreSQL smoke changed. Live production evidence
+  remains pending.
+
 - 2026-07-10: Commit `501bdef` recorded Slice S44ae continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the
