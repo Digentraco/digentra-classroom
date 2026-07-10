@@ -32,6 +32,52 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `b57894df` completed Slice S44ay by extracting the
+  bounded renewal-readiness hardening parser and canonical
+  `WorkerRenewalReadinessHardeningInput` into
+  `cloudflare/api-worker/renewalReadinessHardeningPrimitives.ts` (124 lines).
+  The shell imports only the parser for the existing registrar;
+  `launchReadinessWriteModel.ts` type-imports the canonical input while
+  retaining renewal SQL, session authority, `implementation.manage`, tenant
+  UUID/RLS, object authorization, transaction, mutation, operational-record,
+  evidence, and audit ownership. The new module type-imports its adoption
+  parent and report format, preventing runtime coupling. Normalized TypeScript
+  AST SHA-256 values for the input (`77a7e3a2...36f5`) and parser
+  (`e0886648...2dd`) match the pre-split shell and write-model declarations
+  exactly.
+
+  `renewalReadinessHardeningPrimitives.test.ts` captured a missing-module RED
+  state and then added nine direct cases covering empty and all independent
+  boolean commands, both export formats, normalized/exact-boundary notes and
+  integration ids, omitted/null/blank notes, invalid switches/formats/ids/
+  notes, unknown/identity/secret fields, every non-object JSON root,
+  malformed/non-JSON input, missing Content-Type, and exact/oversized declared
+  and actual 4,096-character envelopes. The S44ay gate pins both declaration
+  digests, complete primitive (`f76850c2...fbe8`) and test
+  (`c93f11bf...c635`) semantic digests, seven canonical type references with
+  one exact allowlisted wrapper, parser/imported-helper binding-write safety,
+  exactly four helper call sites, type-only report-format ownership, one
+  reachable canonical registrar, robust negative route-wiring fixtures, and
+  executed nine-test identity. The parent adoption gate proves 18 references
+  with five wrappers, and the shared launch-input gate retains eight consumers.
+
+  Local verification passed: focused parser/route/write-model tests 22/22,
+  `npm run typecheck`, `npm run verify:cloudflare-api-worker` 126/126 with 230
+  Worker test files / 3,370 test cases, full `npm run test:unit` with 661 test
+  files / 6,036 test cases, `npm run lint`, route-auth 138/138, object-auth
+  55/55, side-effect policy 13/13, SAST/SARIF with zero findings, dependency
+  audit with zero vulnerabilities, SecOps provenance 30/30, Cloudflare
+  deployment contract 8/8, and a local production-config Wrangler dry-run.
+  Post-runtime-commit Semgrep, Gitleaks, and OSV Scanner evidence contains zero
+  blocked findings or vulnerabilities; 10 non-fatal pre-existing TSX partial-
+  parse warnings remain explicit. The shell is 26,870 lines under the tightened
+  26,900-line ratchet, with 614 functions, 269 type aliases, zero dead aliases,
+  and zero classes. Route and response behavior, production feature flags,
+  renewal SQL and mutation order, session proof, tenant/RLS, object
+  authorization, credentials, Cloudflare remote state, managed PostgreSQL, and
+  production deployment did not change. Managed PostgreSQL and live production
+  evidence remain pending.
+
 - 2026-07-10: Commit `4efd81ec` recorded Slice S44ax continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger. The record
