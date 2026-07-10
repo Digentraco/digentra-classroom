@@ -32,6 +32,13 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `d4e5d2f` recorded Slice S44ai continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `46a579e` assignment-LMS-sync primitive, full TypeScript registrar graph
+  gate, 28,100 line ratchet, zero-warning local evidence, and no-remote-state
+  boundary survive context compaction and satisfy the continuity-ledger gate.
+
 - 2026-07-10: Commit `46a579e` completed Slice S44ai by extracting
   `WorkerAssignmentLmsSyncInput` and the bounded assignment-LMS-sync request
   parser into `cloudflare/api-worker/assignmentLmsSyncPrimitives.ts` (53
