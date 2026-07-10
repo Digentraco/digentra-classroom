@@ -17,7 +17,7 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
 // Revalidated at Slice S44az (2026-07-10): verifier count 26,791 lines.
-const apiWorkerMaxLines = 26500;
+const apiWorkerMaxLines = 26400;
 const enterpriseApiContractPath = path.join(
   rootDir,
   "src",
@@ -91,6 +91,18 @@ const apiWorkerAiOutboxClaimWriteRoutesPath = path.join(
   "cloudflare",
   "api-worker",
   "aiOutboxClaimWriteRoutes.ts"
+);
+const apiWorkerAiOutboxClaimPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiOutboxClaimPrimitives.ts"
+);
+const apiWorkerAiOutboxClaimPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiOutboxClaimPrimitives.test.ts"
 );
 const apiWorkerAiOutboxDispatchResultWriteRoutesPath = path.join(
   rootDir,
@@ -2006,6 +2018,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "aiOperationsReadRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "aiOutboxReadRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "aiOutboxClaimWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "aiOutboxClaimPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "aiOutboxDispatchResultWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "aiOutboxDispatchWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "aiOutboxRetryWriteRoutes.test.ts"),
@@ -13837,6 +13850,239 @@ function hasExactWorkerRouteParserWiring(source, input) {
   return identifiersValid;
 }
 
+function hasExactWorkerSharedRouteParserWiring(source, input) {
+  if (
+    !Array.isArray(input.registrars) ||
+    input.registrars.length < 2 ||
+    input.registrars.some(
+      (registrar) =>
+        typeof registrar?.name !== "string" ||
+        !registrar.name ||
+        typeof registrar.modulePath !== "string" ||
+        !registrar.modulePath
+    ) ||
+    new Set(input.registrars.map((registrar) => registrar.name)).size !==
+      input.registrars.length ||
+    new Set(input.registrars.map((registrar) => registrar.modulePath)).size !==
+      input.registrars.length
+  ) return false;
+
+  const fileName = path.resolve(rootDir, "cloudflare", "api-worker.ts");
+  const compilerOptions = {
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    noLib: true,
+    noResolve: true,
+    target: ts.ScriptTarget.Latest
+  };
+  const compilerHost = ts.createCompilerHost(compilerOptions, true);
+  compilerHost.fileExists = (candidate) => path.resolve(candidate) === fileName;
+  compilerHost.readFile = (candidate) =>
+    path.resolve(candidate) === fileName ? source : undefined;
+  compilerHost.getSourceFile = (candidate, languageVersion) =>
+    path.resolve(candidate) === fileName
+      ? ts.createSourceFile(candidate, source, languageVersion, true, ts.ScriptKind.TS)
+      : undefined;
+  compilerHost.writeFile = () => {};
+  const program = ts.createProgram([fileName], compilerOptions, compilerHost);
+  const ast = program.getSourceFile(fileName);
+  if (!ast || program.getSyntacticDiagnostics(ast).length) return false;
+  const checker = program.getTypeChecker();
+  const protectedModulePaths = new Set([
+    path.posix.normalize(input.parserModulePath),
+    ...input.registrars.map((registrar) => path.posix.normalize(registrar.modulePath))
+  ]);
+
+  function protectedModuleIdentity(modulePath) {
+    return typeof modulePath === "string" &&
+      protectedModulePaths.has(path.posix.normalize(modulePath));
+  }
+
+  function exactRuntimeImport(modulePath, binding, allowedBindings = [binding]) {
+    if (
+      !Array.isArray(allowedBindings) ||
+      allowedBindings.length < 1 ||
+      new Set(allowedBindings).size !== allowedBindings.length ||
+      !allowedBindings.includes(binding) ||
+      allowedBindings.some((candidate) => typeof candidate !== "string" || !candidate)
+    ) return undefined;
+    const moduleImports = ast.statements.filter(
+      (statement) =>
+        ts.isImportDeclaration(statement) &&
+        ts.isStringLiteral(statement.moduleSpecifier) &&
+        protectedModuleIdentity(statement.moduleSpecifier.text) &&
+        path.posix.normalize(statement.moduleSpecifier.text) ===
+          path.posix.normalize(modulePath)
+    );
+    if (
+      moduleImports.length !== 1 ||
+      moduleImports[0].moduleSpecifier.text !== modulePath
+    ) return undefined;
+    const statement = moduleImports[0];
+    if (
+        !statement.importClause ||
+        statement.importClause.isTypeOnly ||
+        statement.importClause.name ||
+        !statement.importClause.namedBindings ||
+        !ts.isNamedImports(statement.importClause.namedBindings)
+    ) return undefined;
+    const importedBindings = statement.importClause.namedBindings.elements;
+    if (
+      importedBindings.length !== allowedBindings.length ||
+      importedBindings.some((element) => element.isTypeOnly || element.propertyName) ||
+      importedBindings.some((element) => !allowedBindings.includes(element.name.text))
+    ) return undefined;
+    return importedBindings.find((specifier) => specifier.name.text === binding);
+  }
+
+  let protectedDynamicModuleAccess = false;
+  function inspectDynamicModuleAccess(node) {
+    if (
+      ts.isCallExpression(node) &&
+      node.arguments.length === 1 &&
+      (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+        (ts.isIdentifier(node.expression) && node.expression.text === "require")) &&
+      ts.isStringLiteralLike(node.arguments[0]) &&
+      protectedModuleIdentity(node.arguments[0].text)
+    ) protectedDynamicModuleAccess = true;
+    ts.forEachChild(node, inspectDynamicModuleAccess);
+  }
+  inspectDynamicModuleAccess(ast);
+  if (protectedDynamicModuleAccess) return false;
+
+  const parserImport = exactRuntimeImport(
+    input.parserModulePath,
+    input.parserName,
+    input.parserImportBindings
+  );
+  const registrarImports = input.registrars.map((registrar) => ({
+    ...registrar,
+    specifier: exactRuntimeImport(registrar.modulePath, registrar.name)
+  }));
+  if (!parserImport || registrarImports.some((registrar) => !registrar.specifier)) {
+    return false;
+  }
+
+  const factories = ast.statements.filter(
+    (statement) =>
+      ts.isFunctionDeclaration(statement) &&
+      statement.name?.text === "createApiWorkerApp" &&
+      statement.body
+  );
+  if (factories.length !== 1) return false;
+  const factory = factories[0];
+  const firstStatement = factory.body.statements[0];
+  const lastStatement = factory.body.statements.at(-1);
+  if (
+    factory.body.statements.length < input.registrars.length + 2 ||
+    !ts.isVariableStatement(firstStatement) ||
+    (firstStatement.declarationList.flags & ts.NodeFlags.Const) === 0 ||
+    firstStatement.declarationList.declarations.length !== 1 ||
+    !ts.isIdentifier(firstStatement.declarationList.declarations[0].name) ||
+    firstStatement.declarationList.declarations[0].name.text !== "app" ||
+    !firstStatement.declarationList.declarations[0].initializer ||
+    factory.body.statements
+      .slice(1, -1)
+      .some((statement) => !ts.isExpressionStatement(statement)) ||
+    !ts.isReturnStatement(lastStatement) ||
+    !lastStatement.expression ||
+    !ts.isIdentifier(lastStatement.expression) ||
+    lastStatement.expression.text !== "app"
+  ) return false;
+
+  const appDeclaration = firstStatement.declarationList.declarations[0].name;
+  const appSymbol = checker.getSymbolAtLocation(appDeclaration);
+  if (!appSymbol || checker.getSymbolAtLocation(lastStatement.expression) !== appSymbol) {
+    return false;
+  }
+
+  const parserImportSymbol = checker.getSymbolAtLocation(parserImport.name);
+  if (!parserImportSymbol) return false;
+  const parserInitializers = [];
+  const registrarCalls = [];
+
+  for (const registrar of registrarImports) {
+    const routeStatements = factory.body.statements.filter(
+      (statement) =>
+        ts.isExpressionStatement(statement) &&
+        ts.isCallExpression(statement.expression) &&
+        ts.isIdentifier(statement.expression.expression) &&
+        statement.expression.expression.text === registrar.name
+    );
+    if (routeStatements.length !== 1) return false;
+    const routeStatement = routeStatements[0];
+    const routeCall = routeStatement.expression;
+    const routeIndex = factory.body.statements.indexOf(routeStatement);
+    if (
+      routeIndex <= 0 ||
+      routeIndex >= factory.body.statements.length - 1 ||
+      routeCall.arguments.length !== 2 ||
+      !ts.isIdentifier(routeCall.arguments[0]) ||
+      routeCall.arguments[0].text !== "app" ||
+      checker.getSymbolAtLocation(routeCall.arguments[0]) !== appSymbol ||
+      !ts.isObjectLiteralExpression(routeCall.arguments[1])
+    ) return false;
+
+    const properties = routeCall.arguments[1].properties;
+    if (
+      properties.some(ts.isSpreadAssignment) ||
+      properties.some(
+        (property) =>
+          "name" in property &&
+          property.name !== undefined &&
+          ts.isComputedPropertyName(property.name)
+      )
+    ) return false;
+    const parserProperties = properties.filter(
+      (property) =>
+        "name" in property &&
+        property.name !== undefined &&
+        ((ts.isIdentifier(property.name) && property.name.text === input.optionName) ||
+          (ts.isStringLiteral(property.name) && property.name.text === input.optionName))
+    );
+    if (
+      parserProperties.length !== 1 ||
+      !ts.isPropertyAssignment(parserProperties[0]) ||
+      !ts.isIdentifier(parserProperties[0].initializer) ||
+      parserProperties[0].initializer.text !== input.parserName ||
+      checker.getSymbolAtLocation(parserProperties[0].initializer) !== parserImportSymbol
+    ) return false;
+
+    const registrarImportSymbol = checker.getSymbolAtLocation(registrar.specifier.name);
+    if (
+      !registrarImportSymbol ||
+      checker.getSymbolAtLocation(routeCall.expression) !== registrarImportSymbol
+    ) return false;
+    registrarCalls.push({
+      call: routeCall.expression,
+      importName: registrar.specifier.name,
+      name: registrar.name
+    });
+    parserInitializers.push(parserProperties[0].initializer);
+  }
+
+  let identifiersValid = true;
+  function validateIdentifier(node) {
+    if (ts.isIdentifier(node)) {
+      for (const registrar of registrarCalls) {
+        if (
+          node.text === registrar.name &&
+          node !== registrar.importName &&
+          node !== registrar.call
+        ) identifiersValid = false;
+      }
+      if (
+        node.text === input.parserName &&
+        node !== parserImport.name &&
+        !parserInitializers.includes(node)
+      ) identifiersValid = false;
+    }
+    ts.forEachChild(node, validateIdentifier);
+  }
+  validateIdentifier(ast);
+  return identifiersValid;
+}
+
 function checkApiWorkerLmsReadinessPrimitivesBoundary(
   apiWorkerSource,
   lmsSyncWriteModelSource,
@@ -19640,6 +19886,554 @@ import { riskRemediationPlanInputFromRequest } from "./api-worker/riskRemediatio
       typeOwnershipEvidence.wrappedTypeUseSiteEvidenceSelfTestValidated,
     module: path.relative(rootDir, apiWorkerRiskRemediationPlanPrimitivesPath),
     tests: path.relative(rootDir, apiWorkerRiskRemediationPlanPrimitivesTestPath)
+  });
+}
+
+function checkApiWorkerAiOutboxClaimPrimitivesBoundary(
+  apiWorkerSource,
+  aiOutboxWriteModelSource,
+  aiOutboxClaimPrimitivesSource,
+  aiOutboxClaimPrimitivesTestSource,
+  behaviorReport
+) {
+  const forbiddenWorkerFragments = [
+    "type AiOutboxClaimInput =",
+    "function boundedIntegerBodyField(",
+    "async function aiOutboxClaimInputFromRequest("
+  ];
+  const requiredWorkerFragments = [
+    "./api-worker/aiOutboxClaimPrimitives",
+    "inputFromRequest: aiOutboxClaimInputFromRequest"
+  ];
+  const requiredPrimitivesFragments = [
+    "./requestPrimitives",
+    "./workerErrors",
+    "export type AiOutboxClaimInput =",
+    "export function boundedIntegerBodyField(",
+    "export async function aiOutboxClaimInputFromRequest(",
+    "Number(contentLength) > 2048",
+    "contentType.includes(\"application/json\")",
+    "rawBody.length > 2048",
+    "key !== \"limit\"",
+    "key !== \"staleProcessingSeconds\"",
+    "boundedIntegerBodyField(parsed, \"limit\", 25, 1, 100)",
+    "boundedIntegerBodyField(",
+    "86_400",
+    "new WorkerAuthorizationError(400, \"invalid_request_body\")"
+  ];
+  const requiredWriteModelFragments = [
+    "import type { AiOutboxClaimInput } from \"./aiOutboxClaimPrimitives\";",
+    "export type { AiOutboxClaimInput } from \"./aiOutboxClaimPrimitives\";"
+  ];
+  const testSuiteTitle = "Worker AI outbox claim primitives";
+  const requiredTestTitles = [
+    "returns defaults when the request has no body",
+    "returns defaults for a blank JSON body and null fields",
+    "normalizes numeric strings and numeric values",
+    "accepts exact integer boundaries through the parser and shared helper",
+    "rejects invalid claim limits",
+    "rejects invalid stale processing windows",
+    "rejects unknown keys, identity injection, secret fields, and invalid roots",
+    "rejects non-JSON content and oversized declared or actual bodies",
+    "accepts missing content type and exact declared and actual body boundaries"
+  ];
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingPrimitivesFragments = requiredPrimitivesFragments.filter(
+    (fragment) => !aiOutboxClaimPrimitivesSource.includes(fragment)
+  );
+  const missingWriteModelFragments = requiredWriteModelFragments.filter(
+    (fragment) => !aiOutboxWriteModelSource.includes(fragment)
+  );
+  const unsafeWriteModelFragments = ["export type AiOutboxClaimInput ="].filter(
+    (fragment) => aiOutboxWriteModelSource.includes(fragment)
+  );
+  const testFilePath = path.join(
+    "cloudflare",
+    "api-worker",
+    "aiOutboxClaimPrimitives.test.ts"
+  );
+  const testDeclarationEvidence = executableVitestTestDeclarationEvidence({
+    expectedSemanticDigest:
+      "9fcd3a49487e2fcd0723181eed82663961e572f8420dbfa399597f9d5c003d6b",
+    parserModulePath: "./aiOutboxClaimPrimitives",
+    parserName: "aiOutboxClaimInputFromRequest",
+    suiteTitle: testSuiteTitle,
+    testFilePath,
+    testSource: aiOutboxClaimPrimitivesTestSource,
+    testTitles: requiredTestTitles
+  });
+  const testExecutionEvidence = executedVitestTestCaseEvidence(behaviorReport, {
+    suiteTitle: testSuiteTitle,
+    testFilePath,
+    testTitles: requiredTestTitles
+  });
+  const workerAst = ts.createSourceFile(
+    "cloudflare/api-worker.ts",
+    apiWorkerSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const primitivesAst = ts.createSourceFile(
+    "cloudflare/api-worker/aiOutboxClaimPrimitives.ts",
+    aiOutboxClaimPrimitivesSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const writeModelAst = ts.createSourceFile(
+    "cloudflare/api-worker/aiOutboxWriteModel.ts",
+    aiOutboxWriteModelSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const moduleSemanticDigest = semanticTypescriptSourceDigest(
+    aiOutboxClaimPrimitivesSource,
+    "cloudflare/api-worker/aiOutboxClaimPrimitives.ts"
+  );
+  const localBindingWriteReferences = Object.fromEntries(
+    ["aiOutboxClaimInputFromRequest", "boundedIntegerBodyField"].map((binding) => [
+      binding,
+      bindingWriteReferences(primitivesAst, binding)
+    ])
+  );
+  const workerImportedBindingWriteReferences = Object.fromEntries(
+    ["aiOutboxClaimInputFromRequest", "boundedIntegerBodyField"].map((binding) => [
+      binding,
+      bindingWriteReferences(workerAst, binding)
+    ])
+  );
+  const importedBindingWriteReferences = Object.fromEntries(
+    ["isRecord", "WorkerAuthorizationError"].map((binding) => [
+      binding,
+      bindingWriteReferences(primitivesAst, binding)
+    ])
+  );
+  const typeOwnershipEvidence = canonicalCloudflareTypeOwnershipEvidence({
+    canonicalModulePath: path.join(
+      "cloudflare",
+      "api-worker",
+      "aiOutboxClaimPrimitives.ts"
+    ),
+    consumerTypeUseSites: {
+      [path.join("cloudflare", "api-worker", "aiOutboxWriteModel.ts")]: [
+        "TypeAliasDeclaration:AiOutboxClaimEventsInput/IntersectionType/TypeLiteral/PropertySignature:claim"
+      ]
+    },
+    typeName: "AiOutboxClaimInput",
+    wrappedConsumerTypeUseSites: {}
+  });
+  const astFailures = [];
+
+  function exactNamedTypeBoundaryCount(ast, modulePath, binding, exportDeclaration) {
+    return ast.statements.filter((statement) => {
+      if (exportDeclaration) {
+        return ts.isExportDeclaration(statement) &&
+          statement.moduleSpecifier &&
+          ts.isStringLiteral(statement.moduleSpecifier) &&
+          statement.moduleSpecifier.text === modulePath &&
+          statement.exportClause &&
+          ts.isNamedExports(statement.exportClause) &&
+          statement.exportClause.elements.length === 1 &&
+          statement.exportClause.elements.some(
+            (element) =>
+              (statement.isTypeOnly || element.isTypeOnly) &&
+              !element.propertyName &&
+              element.name.text === binding
+          );
+      }
+      return ts.isImportDeclaration(statement) &&
+        ts.isStringLiteral(statement.moduleSpecifier) &&
+        statement.moduleSpecifier.text === modulePath &&
+        statement.importClause?.namedBindings &&
+        ts.isNamedImports(statement.importClause.namedBindings) &&
+        statement.importClause.namedBindings.elements.length === 1 &&
+        statement.importClause.namedBindings.elements.some(
+          (element) =>
+            (statement.importClause.isTypeOnly || element.isTypeOnly) &&
+            !element.propertyName &&
+            element.name.text === binding
+        );
+    }).length;
+  }
+
+  function callSiteIdentity(call) {
+    let owner;
+    let current = call.parent;
+    while (current && !ts.isSourceFile(current)) {
+      if (!owner && ts.isVariableDeclaration(current) && ts.isIdentifier(current.name)) {
+        owner = `VariableDeclaration:${current.name.text}`;
+      }
+      if (
+        !owner &&
+        ts.isPropertyAssignment(current) &&
+        (ts.isIdentifier(current.name) || ts.isStringLiteral(current.name))
+      ) owner = `PropertyAssignment:${current.name.text}`;
+      if (ts.isFunctionDeclaration(current) && current.name) {
+        return `${current.name.text}:${owner ?? "CallExpression"}`;
+      }
+      current = current.parent;
+    }
+    return `top_level:${owner ?? "CallExpression"}`;
+  }
+
+  function symbolResolvedIdentifierCallSites(source, filePath, binding) {
+    const absoluteFilePath = path.resolve(rootDir, filePath);
+    const compilerOptions = {
+      module: ts.ModuleKind.ESNext,
+      moduleResolution: ts.ModuleResolutionKind.Bundler,
+      noLib: true,
+      noResolve: true,
+      target: ts.ScriptTarget.Latest
+    };
+    const host = ts.createCompilerHost(compilerOptions, true);
+    host.fileExists = (candidate) => path.resolve(candidate) === absoluteFilePath;
+    host.readFile = (candidate) =>
+      path.resolve(candidate) === absoluteFilePath ? source : undefined;
+    host.getSourceFile = (candidate, languageVersion) =>
+      path.resolve(candidate) === absoluteFilePath
+        ? ts.createSourceFile(candidate, source, languageVersion, true, ts.ScriptKind.TS)
+        : undefined;
+    host.writeFile = () => {};
+    const program = ts.createProgram([absoluteFilePath], compilerOptions, host);
+    const ast = program.getSourceFile(absoluteFilePath);
+    if (!ast || program.getSyntacticDiagnostics(ast).length) {
+      return ["invalid_source"];
+    }
+    const checker = program.getTypeChecker();
+    let declarationName;
+    for (const statement of ast.statements) {
+      if (ts.isFunctionDeclaration(statement) && statement.name?.text === binding) {
+        declarationName = statement.name;
+      }
+      if (
+        ts.isImportDeclaration(statement) &&
+        statement.importClause?.namedBindings &&
+        ts.isNamedImports(statement.importClause.namedBindings)
+      ) {
+        const specifier = statement.importClause.namedBindings.elements.find(
+          (element) => !element.propertyName && element.name.text === binding
+        );
+        if (specifier) declarationName = specifier.name;
+      }
+    }
+    const bindingSymbol = declarationName
+      ? checker.getSymbolAtLocation(declarationName)
+      : undefined;
+    if (!bindingSymbol) return ["binding_symbol_missing"];
+    const callSites = [];
+    function visit(node) {
+      if (
+        ts.isCallExpression(node) &&
+        ts.isIdentifier(node.expression) &&
+        node.expression.text === binding &&
+        checker.getSymbolAtLocation(node.expression) === bindingSymbol
+      ) callSites.push(callSiteIdentity(node));
+      ts.forEachChild(node, visit);
+    }
+    visit(ast);
+    return callSites.sort();
+  }
+
+  const workerHelperCallSites = symbolResolvedIdentifierCallSites(
+    apiWorkerSource,
+    path.join("cloudflare", "api-worker.ts"),
+    "boundedIntegerBodyField"
+  );
+  const primitivesHelperCallSites = symbolResolvedIdentifierCallSites(
+    aiOutboxClaimPrimitivesSource,
+    path.join("cloudflare", "api-worker", "aiOutboxClaimPrimitives.ts"),
+    "boundedIntegerBodyField"
+  );
+  const expectedWorkerHelperCallSites = [
+    "aiOutboxDispatchResultInputFromRequest:PropertyAssignment:retryAfterSeconds"
+  ];
+  const expectedPrimitivesHelperCallSites = [
+    "aiOutboxClaimInputFromRequest:PropertyAssignment:limit",
+    "aiOutboxClaimInputFromRequest:PropertyAssignment:staleProcessingSeconds"
+  ].sort();
+
+  if (workerAst.parseDiagnostics.length) astFailures.push("worker_parse_diagnostics");
+  if (primitivesAst.parseDiagnostics.length) astFailures.push("primitives_parse_diagnostics");
+  if (writeModelAst.parseDiagnostics.length) astFailures.push("write_model_parse_diagnostics");
+  if (
+    moduleSemanticDigest !==
+    "a7a79c1439e05a21b372b7823e380d5aeed33fc1ddba255f2d854d5decb73423"
+  ) astFailures.push("primitive_module_semantic_digest_mismatch");
+  for (const [binding, references] of Object.entries(localBindingWriteReferences)) {
+    if (references.length) astFailures.push(`local_binding_write_detected:${binding}`);
+  }
+  for (const [binding, references] of Object.entries(importedBindingWriteReferences)) {
+    if (references.length) astFailures.push(`imported_binding_write_detected:${binding}`);
+  }
+  for (const [binding, references] of Object.entries(workerImportedBindingWriteReferences)) {
+    if (references.length) astFailures.push(`worker_imported_binding_write_detected:${binding}`);
+  }
+  if (!bindingWriteReferencesSelfTest()) {
+    astFailures.push("binding_write_reference_self_test_failed");
+  }
+  if (!typeOwnershipEvidence.valid || typeOwnershipEvidence.canonicalReferenceCount !== 5) {
+    astFailures.push("canonical_input_type_ownership_invalid");
+  }
+  if (!vitestTestCaseEvidenceSelfTest()) {
+    astFailures.push("vitest_test_case_evidence_self_test_failed");
+  }
+  if (
+    JSON.stringify(workerHelperCallSites) !==
+    JSON.stringify(expectedWorkerHelperCallSites)
+  ) astFailures.push("worker_helper_call_sites_invalid");
+  if (
+    JSON.stringify(primitivesHelperCallSites) !==
+    JSON.stringify(expectedPrimitivesHelperCallSites)
+  ) astFailures.push("primitives_helper_call_sites_invalid");
+  if (
+    exactNamedTypeBoundaryCount(
+      writeModelAst,
+      "./aiOutboxClaimPrimitives",
+      "AiOutboxClaimInput",
+      false
+    ) !== 1
+  ) astFailures.push("write_model_type_import_invalid");
+  if (
+    exactNamedTypeBoundaryCount(
+      writeModelAst,
+      "./aiOutboxClaimPrimitives",
+      "AiOutboxClaimInput",
+      true
+    ) !== 1
+  ) astFailures.push("write_model_type_reexport_invalid");
+
+  const expectedDeclarationDigests = {
+    AiOutboxClaimInput:
+      "6afd6b3617c43d8d001b00ff4ccff036ef222ca696e7110c1aedcb9711e963c5",
+    boundedIntegerBodyField:
+      "65f6632a630910cf4ca0c117faf1cdbbc35b2cd146ec326548a2adfbdb0374de",
+    aiOutboxClaimInputFromRequest:
+      "01715b052e576b286ddb4aa58984215950cc526f4c80813ac3d4f6ea141b6f12"
+  };
+  const printer = ts.createPrinter({
+    newLine: ts.NewLineKind.LineFeed,
+    removeComments: true
+  });
+  for (const [name, expectedDigest] of Object.entries(expectedDeclarationDigests)) {
+    const declaration = primitivesAst.statements.find(
+      (statement) =>
+        (ts.isFunctionDeclaration(statement) || ts.isTypeAliasDeclaration(statement)) &&
+        statement.name?.text === name
+    );
+    const printed = declaration
+      ? printer
+          .printNode(ts.EmitHint.Unspecified, declaration, primitivesAst)
+          .replace(/^export /, "")
+      : undefined;
+    const digest = printed
+      ? createHash("sha256").update(printed).digest("hex")
+      : undefined;
+    if (digest !== expectedDigest) astFailures.push(`declaration_digest_mismatch:${name}`);
+  }
+
+  const routeWiringInput = {
+    optionName: "inputFromRequest",
+    parserImportBindings: [
+      "aiOutboxClaimInputFromRequest",
+      "boundedIntegerBodyField"
+    ],
+    parserModulePath: "./api-worker/aiOutboxClaimPrimitives",
+    parserName: "aiOutboxClaimInputFromRequest",
+    registrars: [
+      {
+        modulePath: "./api-worker/aiOutboxClaimWriteRoutes",
+        name: "registerWorkerAiOutboxClaimWriteRoutes"
+      },
+      {
+        modulePath: "./api-worker/aiOutboxDispatchWriteRoutes",
+        name: "registerWorkerAiOutboxDispatchWriteRoutes"
+      }
+    ]
+  };
+  if (!hasExactWorkerSharedRouteParserWiring(apiWorkerSource, routeWiringInput)) {
+    astFailures.push("shared_route_wiring_missing");
+  }
+  const fixtureImports = `import { registerWorkerAiOutboxClaimWriteRoutes } from "./api-worker/aiOutboxClaimWriteRoutes";
+import { aiOutboxClaimInputFromRequest, boundedIntegerBodyField } from "./api-worker/aiOutboxClaimPrimitives";
+import { registerWorkerAiOutboxDispatchWriteRoutes } from "./api-worker/aiOutboxDispatchWriteRoutes";`;
+  const validRouteFixture = `${fixtureImports}
+function createApiWorkerApp() { const app = {}; registerWorkerAiOutboxClaimWriteRoutes(app, { inputFromRequest: aiOutboxClaimInputFromRequest }); registerWorkerAiOutboxDispatchWriteRoutes(app, { inputFromRequest: aiOutboxClaimInputFromRequest }); return app; }`;
+  if (!hasExactWorkerSharedRouteParserWiring(validRouteFixture, routeWiringInput)) {
+    astFailures.push("shared_route_wiring_positive_fixture_failed");
+  }
+  const invalidRouteFixtures = [
+    [
+      "missing_dispatch_registration",
+      `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerAiOutboxClaimWriteRoutes(app, { inputFromRequest: aiOutboxClaimInputFromRequest }); return app; }`
+    ],
+    [
+      "duplicate_claim_registration",
+      `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerAiOutboxClaimWriteRoutes(app, { inputFromRequest: aiOutboxClaimInputFromRequest }); registerWorkerAiOutboxClaimWriteRoutes(app, { inputFromRequest: aiOutboxClaimInputFromRequest }); registerWorkerAiOutboxDispatchWriteRoutes(app, { inputFromRequest: aiOutboxClaimInputFromRequest }); return app; }`
+    ],
+    [
+      "wrong_dispatch_parser",
+      `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerAiOutboxClaimWriteRoutes(app, { inputFromRequest: aiOutboxClaimInputFromRequest }); registerWorkerAiOutboxDispatchWriteRoutes(app, { inputFromRequest: wrongParser }); return app; }`
+    ],
+    [
+      "spread_override",
+      `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerAiOutboxClaimWriteRoutes(app, { inputFromRequest: aiOutboxClaimInputFromRequest }); registerWorkerAiOutboxDispatchWriteRoutes(app, { inputFromRequest: aiOutboxClaimInputFromRequest, ...{ inputFromRequest: wrongParser } }); return app; }`
+    ],
+    [
+      "computed_override",
+      `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerAiOutboxClaimWriteRoutes(app, { inputFromRequest: aiOutboxClaimInputFromRequest }); registerWorkerAiOutboxDispatchWriteRoutes(app, { inputFromRequest: aiOutboxClaimInputFromRequest, ["inputFrom" + "Request"]: wrongParser }); return app; }`
+    ],
+    [
+      "duplicate_property",
+      `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerAiOutboxClaimWriteRoutes(app, { inputFromRequest: aiOutboxClaimInputFromRequest, "inputFromRequest": wrongParser }); registerWorkerAiOutboxDispatchWriteRoutes(app, { inputFromRequest: aiOutboxClaimInputFromRequest }); return app; }`
+    ],
+    [
+      "shorthand_property",
+      `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; const inputFromRequest = aiOutboxClaimInputFromRequest; registerWorkerAiOutboxClaimWriteRoutes(app, { inputFromRequest }); registerWorkerAiOutboxDispatchWriteRoutes(app, { inputFromRequest: aiOutboxClaimInputFromRequest }); return app; }`
+    ],
+    [
+      "method_property",
+      `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerAiOutboxClaimWriteRoutes(app, { inputFromRequest(request) { return aiOutboxClaimInputFromRequest(request); } }); registerWorkerAiOutboxDispatchWriteRoutes(app, { inputFromRequest: aiOutboxClaimInputFromRequest }); return app; }`
+    ],
+    [
+      "dead_block",
+      `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; if (false) { registerWorkerAiOutboxClaimWriteRoutes(app, { inputFromRequest: aiOutboxClaimInputFromRequest }); } registerWorkerAiOutboxDispatchWriteRoutes(app, { inputFromRequest: aiOutboxClaimInputFromRequest }); return app; }`
+    ],
+    [
+      "unreachable_after_return",
+      `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerAiOutboxClaimWriteRoutes(app, { inputFromRequest: aiOutboxClaimInputFromRequest }); return app; registerWorkerAiOutboxDispatchWriteRoutes(app, { inputFromRequest: aiOutboxClaimInputFromRequest }); }`
+    ],
+    [
+      "extra_parser_use",
+      `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; aiOutboxClaimInputFromRequest(new Request("https://example.test")); registerWorkerAiOutboxClaimWriteRoutes(app, { inputFromRequest: aiOutboxClaimInputFromRequest }); registerWorkerAiOutboxDispatchWriteRoutes(app, { inputFromRequest: aiOutboxClaimInputFromRequest }); return app; }`
+    ],
+    [
+      "namespace_import",
+      `import * as claimRoutes from "./api-worker/aiOutboxClaimWriteRoutes";\nimport * as parsers from "./api-worker/aiOutboxClaimPrimitives";\nimport * as dispatchRoutes from "./api-worker/aiOutboxDispatchWriteRoutes";\nfunction createApiWorkerApp() { const app = {}; claimRoutes.registerWorkerAiOutboxClaimWriteRoutes(app, { inputFromRequest: parsers.aiOutboxClaimInputFromRequest }); dispatchRoutes.registerWorkerAiOutboxDispatchWriteRoutes(app, { inputFromRequest: parsers.aiOutboxClaimInputFromRequest }); return app; }`
+    ],
+    [
+      "dynamic_import",
+      `async function createApiWorkerApp() { const app = {}; const claimRoutes = await import("./api-worker/aiOutboxClaimWriteRoutes"); const parsers = await import("./api-worker/aiOutboxClaimPrimitives"); const dispatchRoutes = await import("./api-worker/aiOutboxDispatchWriteRoutes"); claimRoutes.registerWorkerAiOutboxClaimWriteRoutes(app, { inputFromRequest: parsers.aiOutboxClaimInputFromRequest }); dispatchRoutes.registerWorkerAiOutboxDispatchWriteRoutes(app, { inputFromRequest: parsers.aiOutboxClaimInputFromRequest }); return app; }`
+    ],
+    [
+      "aliased_imports",
+      `import { registerWorkerAiOutboxClaimWriteRoutes as claim } from "./api-worker/aiOutboxClaimWriteRoutes";\nimport { aiOutboxClaimInputFromRequest as parser, boundedIntegerBodyField } from "./api-worker/aiOutboxClaimPrimitives";\nimport { registerWorkerAiOutboxDispatchWriteRoutes as dispatch } from "./api-worker/aiOutboxDispatchWriteRoutes";\nfunction createApiWorkerApp() { const app = {}; claim(app, { inputFromRequest: parser }); dispatch(app, { inputFromRequest: parser }); return app; }`
+    ],
+    [
+      "missing_helper_import",
+      `import { registerWorkerAiOutboxClaimWriteRoutes } from "./api-worker/aiOutboxClaimWriteRoutes";\nimport { aiOutboxClaimInputFromRequest } from "./api-worker/aiOutboxClaimPrimitives";\nimport { registerWorkerAiOutboxDispatchWriteRoutes } from "./api-worker/aiOutboxDispatchWriteRoutes";\nfunction createApiWorkerApp() { const app = {}; registerWorkerAiOutboxClaimWriteRoutes(app, { inputFromRequest: aiOutboxClaimInputFromRequest }); registerWorkerAiOutboxDispatchWriteRoutes(app, { inputFromRequest: aiOutboxClaimInputFromRequest }); return app; }`
+    ],
+    [
+      "duplicate_parser_module_import",
+      `${fixtureImports}\nimport { extraParserBinding } from "./api-worker/aiOutboxClaimPrimitives";\nfunction createApiWorkerApp() { const app = {}; registerWorkerAiOutboxClaimWriteRoutes(app, { inputFromRequest: aiOutboxClaimInputFromRequest }); registerWorkerAiOutboxDispatchWriteRoutes(app, { inputFromRequest: aiOutboxClaimInputFromRequest }); return app; }`
+    ],
+    [
+      "alternate_parser_module_import",
+      `${fixtureImports}\nimport { extraParserBinding } from "./api-worker/../api-worker/aiOutboxClaimPrimitives";\nfunction createApiWorkerApp() { const app = {}; registerWorkerAiOutboxClaimWriteRoutes(app, { inputFromRequest: aiOutboxClaimInputFromRequest }); registerWorkerAiOutboxDispatchWriteRoutes(app, { inputFromRequest: aiOutboxClaimInputFromRequest }); return app; }`
+    ],
+    [
+      "extra_dynamic_parser_import",
+      `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; import("./api-worker/aiOutboxClaimPrimitives"); registerWorkerAiOutboxClaimWriteRoutes(app, { inputFromRequest: aiOutboxClaimInputFromRequest }); registerWorkerAiOutboxDispatchWriteRoutes(app, { inputFromRequest: aiOutboxClaimInputFromRequest }); return app; }`
+    ],
+    [
+      "extra_parser_require",
+      `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; require("./api-worker/aiOutboxClaimPrimitives"); registerWorkerAiOutboxClaimWriteRoutes(app, { inputFromRequest: aiOutboxClaimInputFromRequest }); registerWorkerAiOutboxDispatchWriteRoutes(app, { inputFromRequest: aiOutboxClaimInputFromRequest }); return app; }`
+    ],
+    [
+      "alternate_import_path",
+      `import { registerWorkerAiOutboxClaimWriteRoutes } from "./api-worker/../api-worker/aiOutboxClaimWriteRoutes";\nimport { aiOutboxClaimInputFromRequest, boundedIntegerBodyField } from "./api-worker/../api-worker/aiOutboxClaimPrimitives";\nimport { registerWorkerAiOutboxDispatchWriteRoutes } from "./api-worker/../api-worker/aiOutboxDispatchWriteRoutes";\nfunction createApiWorkerApp() { const app = {}; registerWorkerAiOutboxClaimWriteRoutes(app, { inputFromRequest: aiOutboxClaimInputFromRequest }); registerWorkerAiOutboxDispatchWriteRoutes(app, { inputFromRequest: aiOutboxClaimInputFromRequest }); return app; }`
+    ]
+  ];
+  for (const [name, source] of invalidRouteFixtures) {
+    if (hasExactWorkerSharedRouteParserWiring(source, routeWiringInput)) {
+      astFailures.push(`shared_route_wiring_${name}_false_positive`);
+    }
+  }
+
+  const registrarCallGraphs = routeWiringInput.registrars.map((registrar) =>
+    routeRegistrarCallGraphEvidence({
+      registrarExportName: registrar.name,
+      registrarModuleFileName: `${path.basename(registrar.modulePath)}.ts`
+    })
+  );
+  for (const [index, callGraph] of registrarCallGraphs.entries()) {
+    if (!callGraph.valid) {
+      astFailures.push(
+        `registrar_call_graph_invalid:${index}:${callGraph.callSites.length}:${callGraph.valueReferences.length}:${callGraph.moduleReferences.length}:${callGraph.unexpectedModuleReferences.length}:${callGraph.dynamicModuleAccesses.length}:${callGraph.forbiddenRequireReferences.length}`
+      );
+    }
+  }
+
+  if (
+    astFailures.length ||
+    missingPrimitivesFragments.length ||
+    missingWorkerFragments.length ||
+    missingWriteModelFragments.length ||
+    !testDeclarationEvidence.valid ||
+    !testExecutionEvidence.valid ||
+    unsafeWorkerFragments.length ||
+    unsafeWriteModelFragments.length
+  ) {
+    return failed("cloudflare-api-worker-ai-outbox-claim-primitives-boundary", {
+      astFailures,
+      importedBindingWriteReferences,
+      localBindingWriteReferences,
+      missingPrimitivesFragments,
+      missingWorkerFragments,
+      missingWriteModelFragments,
+      moduleSemanticDigest,
+      primitivesHelperCallSites,
+      registrarCallGraphs,
+      testDeclarationEvidence,
+      testExecutionEvidence,
+      typeOwnershipEvidence,
+      unsafeWorkerFragments,
+      unsafeWriteModelFragments,
+      workerHelperCallSites,
+      workerImportedBindingWriteReferences
+    });
+  }
+
+  return passed("cloudflare-api-worker-ai-outbox-claim-primitives-boundary", {
+    astValidated: true,
+    bindingWriteSelfTestValidated: bindingWriteReferencesSelfTest(),
+    declarationDigests: Object.keys(expectedDeclarationDigests).length,
+    dynamicModuleClassifierValidated: registrarCallGraphs.every(
+      (callGraph) => callGraph.dynamicModuleClassifierValidated
+    ),
+    esmOnlyRequirePolicyValidated: registrarCallGraphs.every(
+      (callGraph) => callGraph.esmOnlyRequirePolicyValidated
+    ),
+    helperCallSitesValidated:
+      workerHelperCallSites.length + primitivesHelperCallSites.length,
+    moduleSemanticDigest,
+    registrarCallSites: registrarCallGraphs.reduce(
+      (total, callGraph) => total + callGraph.callSites.length,
+      0
+    ),
+    registrarModuleReferences: registrarCallGraphs.reduce(
+      (total, callGraph) => total + callGraph.moduleReferences.length,
+      0
+    ),
+    registrarValueReferences: registrarCallGraphs.reduce(
+      (total, callGraph) => total + callGraph.valueReferences.length,
+      0
+    ),
+    sharedRouteWiringNegativeFixtures: invalidRouteFixtures.length,
+    testCasesValidated: testExecutionEvidence.executedTestCount,
+    testEvidenceSelfTestValidated: vitestTestCaseEvidenceSelfTest(),
+    typeReferencesValidated: typeOwnershipEvidence.canonicalReferenceCount,
+    wrappedTypeReferencesValidated: typeOwnershipEvidence.wrappedCanonicalTypeUseSites.length,
+    wrappedTypeUseSiteEvidenceSelfTestValidated:
+      typeOwnershipEvidence.wrappedTypeUseSiteEvidenceSelfTestValidated,
+    module: path.relative(rootDir, apiWorkerAiOutboxClaimPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerAiOutboxClaimPrimitivesTestPath)
   });
 }
 
@@ -27379,6 +28173,8 @@ async function main() {
     apiWorkerAiOperationsReadRoutesSource,
     apiWorkerAiOutboxReadRoutesSource,
     apiWorkerAiOutboxClaimWriteRoutesSource,
+    apiWorkerAiOutboxClaimPrimitivesSource,
+    apiWorkerAiOutboxClaimPrimitivesTestSource,
     apiWorkerAiOutboxDispatchResultWriteRoutesSource,
     apiWorkerAiOutboxDispatchWriteRoutesSource,
     apiWorkerAiOutboxRetryWriteRoutesSource,
@@ -27713,6 +28509,8 @@ async function main() {
       fs.readFile(apiWorkerAiOperationsReadRoutesPath, "utf8"),
       fs.readFile(apiWorkerAiOutboxReadRoutesPath, "utf8"),
       fs.readFile(apiWorkerAiOutboxClaimWriteRoutesPath, "utf8"),
+      fs.readFile(apiWorkerAiOutboxClaimPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerAiOutboxClaimPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAiOutboxDispatchResultWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerAiOutboxDispatchWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerAiOutboxRetryWriteRoutesPath, "utf8"),
@@ -28049,6 +28847,7 @@ async function main() {
     apiWorkerAiOperationsReadRoutesSource,
     apiWorkerAiOutboxReadRoutesSource,
     apiWorkerAiOutboxClaimWriteRoutesSource,
+    apiWorkerAiOutboxClaimPrimitivesSource,
     apiWorkerAiOutboxDispatchResultWriteRoutesSource,
     apiWorkerAiOutboxDispatchWriteRoutesSource,
     apiWorkerAiOutboxRetryWriteRoutesSource,
@@ -28539,6 +29338,13 @@ async function main() {
       apiWorkerRiskRemediationWriteModelSource,
       apiWorkerRiskRemediationPlanPrimitivesSource,
       apiWorkerRiskRemediationPlanPrimitivesTestSource,
+      behaviorReport
+    ),
+    checkApiWorkerAiOutboxClaimPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerAiOutboxWriteModelSource,
+      apiWorkerAiOutboxClaimPrimitivesSource,
+      apiWorkerAiOutboxClaimPrimitivesTestSource,
       behaviorReport
     ),
     checkApiWorkerLaunchReadinessHardeningPrimitivesBoundary(

@@ -5,11 +5,9 @@ import {
   type WorkerAiOutboxEventRow,
   type WorkerEnterpriseOutboxEvent
 } from "./aiOutboxEventPrimitives";
+import type { AiOutboxClaimInput } from "./aiOutboxClaimPrimitives";
 
-export type AiOutboxClaimInput = {
-  limit: number;
-  staleProcessingSeconds: number;
-};
+export type { AiOutboxClaimInput } from "./aiOutboxClaimPrimitives";
 
 export type AiOutboxDispatchResultOutcome = "sent" | "retrying" | "failed";
 
