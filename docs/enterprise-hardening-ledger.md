@@ -32,6 +32,52 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `46a579e` completed Slice S44ai by extracting
+  `WorkerAssignmentLmsSyncInput` and the bounded assignment-LMS-sync request
+  parser into `cloudflare/api-worker/assignmentLmsSyncPrimitives.ts` (53
+  lines). `lmsSyncWriteModel.ts` now consumes and re-exports the canonical
+  request type through type-only boundaries. The shell injects only the moved
+  parser into the existing assignment LMS sync route. The moved type and parser
+  are TypeScript-printer equivalent to `208bf90` HEAD; the intentional mixed
+  envelope `assignmentDeliveryPayloadError` and JSON/shape/identifier
+  `assignmentLmsSyncPayloadError` paths remain unchanged.
+
+  `assignmentLmsSyncPrimitives.test.ts` captured RED on the missing module and
+  added 7 direct tests covering identifier trim normalization, the exact
+  160-character boundary, missing/blank/non-string/malformed/oversized values,
+  unknown keys, malformed/non-object/non-JSON bodies, and exact/oversized
+  declared and actual 4,096-character envelopes. The fail-closed boundary gate
+  registers the behavior test, includes the primitive in combined Worker
+  source, prevents duplicate shell/write-model ownership, proves canonical
+  runtime/type-only imports and type re-export, and pins both moved declarations
+  by normalized SHA-256 digest.
+
+  Independent review ran seven iterative passes over route-verifier bypasses.
+  The final gate binds parser and registrar uses to exact TypeScript symbols,
+  requires the existing `createApiWorkerApp` top-level statement shape and one
+  reachable canonical registration, rejects spread/computed/duplicate/
+  shorthand/method/shadow/dead/unreachable wiring, rejects alternate/default/
+  namespace/dynamic/erasure-wrapped module access, resolves physical module
+  identity, and scans the full non-test Cloudflare TypeScript graph. Closure
+  evidence requires exactly one registrar call, one registrar-module reference,
+  and three allowed registrar value references (definition, canonical import,
+  canonical call), with zero dynamic or unexpected references. Final follow-up
+  found no remaining P1-P3 findings.
+
+  Local verification passed: focused primitive/route/write-model tests 87/87,
+  `npm run typecheck`, `npm run verify:cloudflare-api-worker` 109/109 with 214
+  behavior files / 3,234 tests, full `npm test` 645 files / 5,900 tests, lint
+  with 0 errors / 0 warnings, SAST/SARIF with 0 results, warnings, secret
+  findings, unsafe URIs, or violations, `npm run verify:enterprise-route-auth`
+  with 138/138 protected routes and no violations,
+  `npm audit --audit-level=moderate` with 0 vulnerabilities, exact AST parity
+  for one function and one type, 634 shell functions / 286 aliases / 0
+  zero-consumer aliases / 0 classes, and diff checks. The shell reached 28,068
+  lines and the ratchet tightened from 28,200 to 28,100. No SQL, auth, tenant/
+  RLS, route guard order, transaction, LMS mutation, evidence, audit, response
+  behavior, Cloudflare state, credentials, production deployment, or managed
+  PostgreSQL smoke changed. Live production evidence remains pending.
+
 - 2026-07-10: Commit `6f9dbdd` recorded Slice S44ah continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the

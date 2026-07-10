@@ -86,7 +86,7 @@ Out of scope (do not touch during this plan):
 The route layer is done. This plan is exclusively about the **command/query
 layer and the shell**.
 
-### 3a. Current status (2026-07-10, commit `7372fa53` -- Slice S44ah landed, Wave 10 continuing)
+### 3a. Current status (2026-07-10, commit `46a579ed` -- Slice S44ai landed, Wave 10 continuing)
 
 Per section 2 rule 1, the verifier report is the source of truth; this table
 is a convenience snapshot refreshed at each wave close, not a replacement for
@@ -97,22 +97,22 @@ section 2 rule 2 regardless of this table.
 
 | Metric | Value | Source |
 | --- | --- | --- |
-| `cloudflare/api-worker.ts` lines | 28,115 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
-| Total functions in entrypoint | 635 | TypeScript AST declaration audit |
-| Top-level type aliases | 287 total / 0 zero-consumer | TypeScript AST + identifier reference-count audit |
+| `cloudflare/api-worker.ts` lines | 28,068 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
+| Total functions in entrypoint | 634 | TypeScript AST declaration audit |
+| Top-level type aliases | 286 total / 0 zero-consumer | TypeScript AST + identifier reference-count audit |
 | Top-level classes | 0 | TypeScript AST declaration audit after S44b |
 | Write commands `*InPostgres` still inline | 0 | `rg -c '^async function \w+InPostgres\('` |
 | Read models `read*FromPostgres` still inline | 0 | `rg -c '^async function read\w+FromPostgres\('` |
 | SQL constants `*Sql` still inline | 86 | `rg -c '^const \w+Sql = '` |
 | Route register calls (already modular) | 113 | `rg -c 'registerWorker\w+\(app'` |
-| Files under `cloudflare/api-worker/` | 426 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
-| Worker behavior tests (contract-scoped) | 213 files / 3,227 tests, all green | `work/cloudflare-api-worker-vitest-report.json` |
-| Full repo test suite | 644 files / 5,893 tests, all green | `npm test` |
+| Files under `cloudflare/api-worker/` | 428 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
+| Worker behavior tests (contract-scoped) | 214 files / 3,234 tests, all green | `work/cloudflare-api-worker-vitest-report.json` |
+| Full repo test suite | 645 files / 5,900 tests, all green | `npm test` |
 | Route migration status | 138 canonical, 138 moved, 0 missing writes | contract report (unchanged — route layer was already done) |
-| `verify:cloudflare-api-worker` checks | 108/108 passing | contract report |
-| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44ah landed) | this plan + hardening ledger |
+| `verify:cloudflare-api-worker` checks | 109/109 passing | contract report |
+| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44ai landed) | this plan + hardening ledger |
 
-Since baseline: entrypoint down 35,939 lines (-56.1%), 706 functions removed,
+Since baseline: entrypoint down 35,986 lines (-56.2%), 707 functions removed,
 97 `*InPostgres` commands and all 40 `read*FromPostgres` models extracted, 195 SQL
 constants moved with their owners before S40, then 3 session/RBAC SQL constants
 moved with the authority boundary and 4 API idempotency SQL constants moved in
@@ -169,6 +169,7 @@ cloudflare/api-worker/
   templateAssignmentPrimitives.ts    ← LANDED S44ac (`ab7903ef`): assignment parser/helpers/type
   assignmentRubricPrimitives.ts      ← LANDED S44ae (`b0738137`): rubric parser/helpers/types
   assignmentDeliveryPrimitives.ts    ← LANDED S44ah (`7372fa53`): delivery parser/helpers/type
+  assignmentLmsSyncPrimitives.ts     ← LANDED S44ai (`46a579ed`): assignment LMS sync parser/type
   assignmentSubmissionPrimitives.ts  ← LANDED S44af (`1c3a6592`): submission parser/helpers/type
   assignmentSubmissionReviewPrimitives.ts ← LANDED S44ag (`7e217365`): review parser/helpers/types
 ```
@@ -739,6 +740,21 @@ found three P3 verifier/test gaps across successive passes; all were closed and
 the final follow-up found no remaining P1-P3 issue. Authorization, route guard
 order, tenant/RLS, transaction, delivery mutation, evidence, audit, and response
 behavior did not move.
+S44ai (`46a579ed`) moved assignment-LMS-sync request parsing and its canonical
+request type into `assignmentLmsSyncPrimitives.ts`. The parser preserves the
+intentional split between delivery error handling for envelope checks and LMS
+sync error handling for JSON/shape/identifier checks. `lmsSyncWriteModel.ts`
+consumes and re-exports the canonical type through type-only boundaries, while
+the shell injects only the parser into the existing LMS sync route. The gate
+pins both moved declarations by SHA-256 digest, locks the 28,100 line ratchet,
+requires one reachable canonical registration, and uses TypeScript symbol and
+full non-test Cloudflare dependency-graph analysis to enforce one registrar
+call, one physical module reference, and only the declaration/import/call value
+references. Seven independent review passes exposed P3 shadowing, reachability,
+import-alias, dynamic-import, re-export, and computed-key bypasses; all were
+closed and final follow-up found no remaining P1-P3 issue. Authorization, route
+guard order, tenant/RLS, transaction, LMS mutation, evidence, audit, and response
+behavior did not move.
 
 ## 11. Line-count ratchet gate (added in Slice S1, tightened every wave)
 
@@ -872,6 +888,9 @@ against the same fixture/report before deleting any orchestration logic.
   S44ah extracted assignment-delivery parsing, helpers, and its canonical
   request type, reducing the entrypoint to 28,115 lines under the unchanged
   28,200 ratchet (`7372fa53`).
+  S44ai extracted assignment-LMS-sync parsing and its canonical request type,
+  reducing the entrypoint to 28,068 lines and tightening the ratchet from
+  28,200 to 28,100 (`46a579ed`).
 - Expected trajectory (indicative, not contractual, re-baselined from the
   Wave 4 actual): W5–W6 ≈ 47k, W7 ≈ 40k, W8 ≈ 31k, W9 ≈ 27k, W10 = measured
   floor.
