@@ -32,6 +32,15 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `8a49f9fb` recorded Slice S44al continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  dedicated verifier maintenance commits `2a160b58` and `48430773`, the
+  `e05fafa` policy-violation work-order primitive, exact AST parity, complete
+  local verification, unchanged 28,000 line ratchet, and no-remote-state/live
+  evidence boundary survive context compaction and satisfy the continuity
+  ledger gate.
+
 - 2026-07-10: Commit `e05fafa0` completed Slice S44al by extracting
   `WorkerPolicyViolationWorkOrdersInput` and the bounded policy-violation
   remediation work-order request parser into
