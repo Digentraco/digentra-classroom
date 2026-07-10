@@ -3,6 +3,7 @@ import type { PostgresClientLike } from "./postgresTransaction";
 import { withWorkerPostgresTransaction } from "./postgresTransaction";
 import type { WorkerImplementationStepStatus } from "./implementationChecklistPrimitives";
 import type { WorkerPolicyReadinessHardeningInput } from "./launchInputPrimitives";
+import type { WorkerLaunchReadinessHardeningInput } from "./launchReadinessHardeningPrimitives";
 import type { WorkerLaunchApprovalWorkOrdersInput } from "./launchApprovalWorkOrdersPrimitives";
 import type { WorkerPolicyViolationStatusInput } from "./policyViolationStatusPrimitives";
 import type { WorkerTenantLaunchActivationInput } from "./tenantLaunchActivationPrimitives";
@@ -178,11 +179,6 @@ export type LaunchReadinessReport = JsonObject & {
   ready: boolean;
   requiredSteps: number;
   warnings: number;
-};
-
-type WorkerLaunchReadinessHardeningInput = {
-  activateBilling?: boolean;
-  note?: string;
 };
 
 type WorkerLaunchApprovalHardeningInput = WorkerLaunchReadinessHardeningInput & {
