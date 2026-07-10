@@ -32,6 +32,49 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `5e9d79e5` completed Slice S44ao by extracting
+  `WorkerLaunchReadinessHardeningInput` and the bounded launch-readiness
+  hardening parser into
+  `cloudflare/api-worker/launchReadinessHardeningPrimitives.ts` (67 lines).
+  The shell and `launchReadinessWriteModel.ts` now consume the canonical base
+  type through type-only imports, preserving the approval/adoption/renewal
+  request inheritance chain. Normalized TypeScript AST SHA-256 values for the
+  type (`5b4b1304...70cc`) and parser (`10aff37f...8d0`) match the pre-split
+  declarations exactly.
+
+  The dedicated pre-slice verifier commit `6e024685` added optional exact
+  file+ancestry multiset evidence for legitimate wrapped canonical type uses.
+  Its default remains fail-closed: wrapped uses without an allowlist fail.
+  Self-tests reject missing/excess duplicates, unexpected files, malformed
+  references/expectations, and default no-allowlist wrapper usage. The S44ao
+  gate applies that evidence to eight canonical type references, of which
+  exactly three approved generic/intersection ancestry sites are wrapped.
+
+  `launchReadinessHardeningPrimitives.test.ts` first captured a missing-module
+  RED state and then added eight direct cases covering empty/true/false billing
+  commands, absent/null/blank and exact 800-character notes, invalid billing
+  and note values, secret-bearing payloads, exact-key and identity-injection
+  rejection, malformed/non-JSON input, missing Content-Type, and exact/
+  oversized declared and actual 4,096-character envelopes. The gate also pins
+  both declaration digests, complete primitive/test semantic digests, parser
+  binding-write safety, one reachable canonical registrar call, the shared
+  launch-text shell consumer ratchet, and executed per-file Vitest identity.
+
+  Local verification passed: focused primitive/route/write-model tests 21/21,
+  `npm run typecheck`, `npm run verify:cloudflare-api-worker` 115/115 with 220
+  Worker test files / 3,284 test cases, full `npm test` with 651 test files /
+  5,950 test cases, `npm run lint`, route-auth 138/138, object-auth 55/55,
+  route side-effect policy 13/13, SAST with 0 findings, audit with 0
+  vulnerabilities, exact AST parity, zero dead aliases, and
+  `git diff --check`. The shell reached 27,661 lines with 339 lines of
+  headroom under the unchanged 28,000 ratchet. Route guard order, Hyperdrive
+  fail-closed checks, session proof, tenant UUID resolution,
+  `set_config('app.tenant_id')`, `implementation.manage`, organization-unit
+  scope authorization, serializable transaction, launch-readiness mutation,
+  evidence, audit, snapshot response, credentials, Cloudflare state,
+  production deployment, and managed PostgreSQL smoke did not change. Live
+  production evidence remains pending.
+
 - 2026-07-10: Commit `ed896da0` recorded Slice S44an continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the
