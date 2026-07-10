@@ -32,6 +32,18 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `6d1a5f27` recorded Slice S44aw continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger. The record
+  binds runtime commit `62740d00` and explicit synthetic-fixture commit
+  `2b040e0d` to the missing-module RED, normalized-AST parity, canonical launch-
+  approval input ownership, direct parser tests, fail-closed route-wiring and
+  executed-test evidence, complete local verification, the tightened 27,100-
+  line ratchet, SecOps provenance restoration without scanner allowlisting,
+  explicit scanner warning disclosure, and the no-remote-state/no-production-
+  deployment boundary. Managed PostgreSQL and live production evidence remain
+  pending.
+
 - 2026-07-10: Commit `2b040e0d` replaced 27 credential-shaped PostgreSQL
   literals in existing redaction tests with explicit synthetic fixture
   identities. Twenty-six use fixture credentials and the reserved `.invalid`
