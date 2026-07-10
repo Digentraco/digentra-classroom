@@ -8,6 +8,10 @@ This report is the upfront production gap map for Digentra Classroom. It is not
 a replacement for the hardening ledger; it is the domain-by-domain launch plan
 used to avoid rediscovering blockers during implementation.
 
+The ordered cross-domain path and current monolith decomposition estimate live
+in `docs/enterprise-end-to-end-roadmap.md`. This gap report remains detailed
+evidence input; the roadmap is the current priority view.
+
 The current agent-derived execution order lives in
 `docs/enterprise-agent-execution-backlog.md`. Use that backlog as the resume
 cursor after context resets and update it as P0/P1/P2 items close.

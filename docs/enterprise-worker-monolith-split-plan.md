@@ -55,6 +55,10 @@ Out of scope (do not touch during this plan):
   after the active write-model slice is green.
 - Any strengthening or weakening of security controls (see section 5).
 
+The measured seven-layer remainder, slice estimate, security path, production
+authority work, and feature-parallelization rules are consolidated in
+`docs/enterprise-end-to-end-roadmap.md`.
+
 ## 2. Truth and freshness rules
 
 1. **This document never overrides the verifier.** Route counts, moved-route
