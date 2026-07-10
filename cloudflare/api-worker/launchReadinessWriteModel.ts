@@ -4,6 +4,7 @@ import { withWorkerPostgresTransaction } from "./postgresTransaction";
 import type { WorkerImplementationStepStatus } from "./implementationChecklistPrimitives";
 import type { WorkerPolicyReadinessHardeningInput } from "./launchInputPrimitives";
 import type { WorkerLaunchApprovalHardeningInput } from "./launchApprovalHardeningPrimitives";
+import type { WorkerAdoptionReadinessHardeningInput } from "./adoptionReadinessHardeningPrimitives";
 import type { WorkerLaunchReadinessHardeningInput } from "./launchReadinessHardeningPrimitives";
 import type { WorkerLaunchApprovalWorkOrdersInput } from "./launchApprovalWorkOrdersPrimitives";
 import type { WorkerPolicyViolationStatusInput } from "./policyViolationStatusPrimitives";
@@ -182,17 +183,12 @@ export type LaunchReadinessReport = JsonObject & {
   warnings: number;
 };
 
-export type WorkerAdoptionReadinessHardeningInput = WorkerLaunchApprovalHardeningInput & {
-  completeTeacherEnablement?: boolean;
-  lmsIntegrationId?: string;
-  publishAssignments?: boolean;
-  syncAssignmentsToLms?: boolean;
-};
-
 type WorkerRenewalReadinessHardeningInput = WorkerAdoptionReadinessHardeningInput & {
   completeOpenWorkOrders?: boolean;
   exportFormat?: EnterpriseReportFormat;
 };
+
+export type { WorkerAdoptionReadinessHardeningInput } from "./adoptionReadinessHardeningPrimitives";
 
 type WorkerTenantPlanUpdateInput = JsonObject & {
   billingEmail?: string | null;
