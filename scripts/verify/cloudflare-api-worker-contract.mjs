@@ -1514,6 +1514,18 @@ const apiWorkerLmsReadinessPrimitivesTestPath = path.join(
   "api-worker",
   "lmsReadinessPrimitives.test.ts"
 );
+const apiWorkerPolicyViolationStatusPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "policyViolationStatusPrimitives.ts"
+);
+const apiWorkerPolicyViolationStatusPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "policyViolationStatusPrimitives.test.ts"
+);
 const apiWorkerAssignmentSubmissionPrimitivesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1943,6 +1955,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "assignmentDeliveryPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "assignmentLmsSyncPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "lmsReadinessPrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "policyViolationStatusPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "assignmentSubmissionPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "assignmentSubmissionReviewPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "templateAssignmentPrimitives.test.ts"),
@@ -12815,6 +12828,209 @@ import { lmsReadinessHardeningInputFromRequest } from "./api-worker/lmsReadiness
   });
 }
 
+function checkApiWorkerPolicyViolationStatusPrimitivesBoundary(
+  apiWorkerSource,
+  policyViolationStatusPrimitivesSource,
+  policyViolationStatusPrimitivesTestSource
+) {
+  const forbiddenWorkerFragments = [
+    "type WorkerPolicyViolationStatusInput =",
+    "async function policyViolationStatusInputFromRequest("
+  ];
+  const requiredWorkerFragments = [
+    "./api-worker/policyViolationStatusPrimitives",
+    "policyViolationStatusInputFromRequest",
+    "statusInputFromRequest: policyViolationStatusInputFromRequest"
+  ];
+  const requiredPrimitivesFragments = [
+    "./requestPrimitives",
+    "./workerErrors",
+    "export type WorkerPolicyViolationStatusInput =",
+    "status: \"acknowledged\" | \"resolved\"",
+    "export async function policyViolationStatusInputFromRequest(",
+    "Number(contentLength) > 4096",
+    "contentType.includes(\"application/json\")",
+    "rawBody.length > 4096",
+    "key !== \"status\"",
+    "key !== \"resolutionNote\"",
+    "parsed.status !== \"acknowledged\"",
+    "parsed.status !== \"resolved\"",
+    "resolutionNote.trim().length > 500",
+    "parsed.status === \"resolved\"",
+    "new WorkerAuthorizationError(400, \"invalid_request_body\")"
+  ];
+  const requiredTestFragments = [
+    "Worker policy violation status primitives",
+    "normalizes acknowledged and resolved status bodies",
+    "rejects resolved status without a non-empty resolution note",
+    "allows an omitted note for acknowledged status",
+    "trims notes and enforces the exact 500-character boundary",
+    "rejects unknown keys, tenant identity injection, and unsupported statuses",
+    "rejects non-string notes and malformed JSON structures",
+    "rejects non-JSON content and oversized declared or actual bodies",
+    "accepts exactly 4096 body characters"
+  ];
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingWorkerFragments = requiredWorkerFragments.filter((fragment) =>
+    !apiWorkerSource.includes(fragment)
+  );
+  const missingPrimitivesFragments = requiredPrimitivesFragments.filter(
+    (fragment) => !policyViolationStatusPrimitivesSource.includes(fragment)
+  );
+  const missingTestFragments = requiredTestFragments.filter(
+    (fragment) => !policyViolationStatusPrimitivesTestSource.includes(fragment)
+  );
+  const workerAst = ts.createSourceFile(
+    "cloudflare/api-worker.ts",
+    apiWorkerSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const primitivesAst = ts.createSourceFile(
+    "cloudflare/api-worker/policyViolationStatusPrimitives.ts",
+    policyViolationStatusPrimitivesSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const astFailures = [];
+
+  function hasNamedImport(ast, modulePath, binding, typeOnly) {
+    return ast.statements.some(
+      (statement) =>
+        ts.isImportDeclaration(statement) &&
+        ts.isStringLiteral(statement.moduleSpecifier) &&
+        statement.moduleSpecifier.text === modulePath &&
+        statement.importClause?.namedBindings &&
+        ts.isNamedImports(statement.importClause.namedBindings) &&
+        statement.importClause.namedBindings.elements.some(
+          (element) =>
+            (statement.importClause.isTypeOnly || element.isTypeOnly) === typeOnly &&
+            !element.propertyName &&
+            element.name.text === binding
+        )
+    );
+  }
+
+  if (workerAst.parseDiagnostics.length) astFailures.push("worker_parse_diagnostics");
+  if (primitivesAst.parseDiagnostics.length) astFailures.push("primitives_parse_diagnostics");
+  if (!hasNamedImport(
+    workerAst,
+    "./api-worker/policyViolationStatusPrimitives",
+    "policyViolationStatusInputFromRequest",
+    false
+  )) astFailures.push("worker_runtime_import_missing");
+  if (!hasNamedImport(
+    workerAst,
+    "./api-worker/policyViolationStatusPrimitives",
+    "WorkerPolicyViolationStatusInput",
+    true
+  )) astFailures.push("worker_type_import_missing");
+  if (!hasNamedImport(primitivesAst, "./requestPrimitives", "isRecord", false)) {
+    astFailures.push("primitives_request_import_missing");
+  }
+  if (!hasNamedImport(primitivesAst, "./workerErrors", "WorkerAuthorizationError", false)) {
+    astFailures.push("primitives_error_import_missing");
+  }
+  const expectedDeclarationDigests = {
+    WorkerPolicyViolationStatusInput:
+      "283e256c89c84d96c5725a73da8d0af0c39ce45d72e72fcf9d70a113f1b8d671",
+    policyViolationStatusInputFromRequest:
+      "395664e922a270e2939b3c6dd55a5c1b32ef4d8648222573763315ca6befc654"
+  };
+  const printer = ts.createPrinter({
+    newLine: ts.NewLineKind.LineFeed,
+    removeComments: true
+  });
+
+  function declarationDigest(name) {
+    const declaration = primitivesAst.statements.find(
+      (statement) =>
+        (ts.isFunctionDeclaration(statement) || ts.isTypeAliasDeclaration(statement)) &&
+        statement.name?.text === name
+    );
+    if (!declaration) return undefined;
+    const normalized = printer
+      .printNode(ts.EmitHint.Unspecified, declaration, primitivesAst)
+      .replace(/^export /, "");
+    return createHash("sha256").update(normalized).digest("hex");
+  }
+  for (const [name, expectedDigest] of Object.entries(expectedDeclarationDigests)) {
+    if (declarationDigest(name) !== expectedDigest) {
+      astFailures.push(`declaration_digest_mismatch:${name}`);
+    }
+  }
+
+  const routeWiringInput = {
+    optionName: "statusInputFromRequest",
+    parserModulePath: "./api-worker/policyViolationStatusPrimitives",
+    parserName: "policyViolationStatusInputFromRequest",
+    registrarModulePath: "./api-worker/policyViolationStatusWriteRoutes",
+    registrarName: "registerWorkerPolicyViolationStatusWriteRoutes"
+  };
+  if (!hasExactWorkerRouteParserWiring(apiWorkerSource, routeWiringInput)) {
+    astFailures.push("route_wiring_missing");
+  }
+
+  const fixtureImports = `import { registerWorkerPolicyViolationStatusWriteRoutes } from "./api-worker/policyViolationStatusWriteRoutes";
+import { policyViolationStatusInputFromRequest } from "./api-worker/policyViolationStatusPrimitives";`;
+  const invalidRouteFixtures = [
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerPolicyViolationStatusWriteRoutes(app, { statusInputFromRequest: wrongParser }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerPolicyViolationStatusWriteRoutes(app, { statusInputFromRequest: policyViolationStatusInputFromRequest }); registerWorkerPolicyViolationStatusWriteRoutes(app, { statusInputFromRequest: policyViolationStatusInputFromRequest }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerPolicyViolationStatusWriteRoutes(app, { statusInputFromRequest: policyViolationStatusInputFromRequest, ...{ statusInputFromRequest: wrongParser } }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerPolicyViolationStatusWriteRoutes(app, { statusInputFromRequest: policyViolationStatusInputFromRequest, ["statusInput" + "FromRequest"]: wrongParser }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; const statusInputFromRequest = policyViolationStatusInputFromRequest; registerWorkerPolicyViolationStatusWriteRoutes(app, { statusInputFromRequest }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerPolicyViolationStatusWriteRoutes(app, { statusInputFromRequest() { return policyViolationStatusInputFromRequest(new Request("https://example.test")); } }); return app; }`,
+    `import * as routes from "./api-worker/policyViolationStatusWriteRoutes";\nimport * as parsers from "./api-worker/policyViolationStatusPrimitives";\nfunction createApiWorkerApp() { const app = {}; routes.registerWorkerPolicyViolationStatusWriteRoutes(app, { statusInputFromRequest: parsers.policyViolationStatusInputFromRequest }); return app; }`,
+    `async function createApiWorkerApp() { const app = {}; const routes = await import("./api-worker/policyViolationStatusWriteRoutes"); const parsers = await import("./api-worker/policyViolationStatusPrimitives"); routes.registerWorkerPolicyViolationStatusWriteRoutes(app, { statusInputFromRequest: parsers.policyViolationStatusInputFromRequest }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; if (Math.random()) return app; registerWorkerPolicyViolationStatusWriteRoutes(app, { statusInputFromRequest: policyViolationStatusInputFromRequest }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; return app; registerWorkerPolicyViolationStatusWriteRoutes(app, { statusInputFromRequest: policyViolationStatusInputFromRequest }); }`
+  ];
+  for (const source of invalidRouteFixtures) {
+    if (hasExactWorkerRouteParserWiring(source, routeWiringInput)) {
+      astFailures.push("route_wiring_negative_fixture_false_positive");
+    }
+  }
+
+  const registrarCallGraph = routeRegistrarCallGraphEvidence({
+    registrarExportName: "registerWorkerPolicyViolationStatusWriteRoutes",
+    registrarModuleFileName: "policyViolationStatusWriteRoutes.ts"
+  });
+  if (!registrarCallGraph.valid) {
+    astFailures.push(
+      `registrar_call_graph_invalid:${registrarCallGraph.callSites.length}:${registrarCallGraph.valueReferences.length}:${registrarCallGraph.moduleReferences.length}:${registrarCallGraph.unexpectedModuleReferences.length}:${registrarCallGraph.dynamicModuleAccesses.length}`
+    );
+  }
+
+  if (
+    astFailures.length ||
+    missingWorkerFragments.length ||
+    missingPrimitivesFragments.length ||
+    missingTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-policy-violation-status-primitives-boundary", {
+      astFailures,
+      missingPrimitivesFragments,
+      missingTestFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-policy-violation-status-primitives-boundary", {
+    astValidated: true,
+    declarationDigests: Object.keys(expectedDeclarationDigests).length,
+    registrarCallSites: registrarCallGraph.callSites.length,
+    registrarModuleReferences: registrarCallGraph.moduleReferences.length,
+    registrarValueReferences: registrarCallGraph.valueReferences.length,
+    module: path.relative(rootDir, apiWorkerPolicyViolationStatusPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerPolicyViolationStatusPrimitivesTestPath)
+  });
+}
+
 function checkApiWorkerAssignmentSubmissionPrimitivesBoundary(
   apiWorkerSource,
   submissionWriteModelSource,
@@ -18448,6 +18664,8 @@ async function main() {
     apiWorkerAssignmentLmsSyncPrimitivesTestSource,
     apiWorkerLmsReadinessPrimitivesSource,
     apiWorkerLmsReadinessPrimitivesTestSource,
+    apiWorkerPolicyViolationStatusPrimitivesSource,
+    apiWorkerPolicyViolationStatusPrimitivesTestSource,
     apiWorkerAssignmentSubmissionPrimitivesSource,
     apiWorkerAssignmentSubmissionPrimitivesTestSource,
     apiWorkerAssignmentSubmissionReviewPrimitivesSource,
@@ -18744,6 +18962,8 @@ async function main() {
       fs.readFile(apiWorkerAssignmentLmsSyncPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerLmsReadinessPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerLmsReadinessPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerPolicyViolationStatusPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerPolicyViolationStatusPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAssignmentSubmissionPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerAssignmentSubmissionPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAssignmentSubmissionReviewPrimitivesPath, "utf8"),
@@ -18830,6 +19050,7 @@ async function main() {
     apiWorkerAssignmentDeliveryPrimitivesSource,
     apiWorkerAssignmentLmsSyncPrimitivesSource,
     apiWorkerLmsReadinessPrimitivesSource,
+    apiWorkerPolicyViolationStatusPrimitivesSource,
     apiWorkerAssignmentSubmissionPrimitivesSource,
     apiWorkerAssignmentSubmissionReviewPrimitivesSource,
     apiWorkerTemplateAssignmentPrimitivesSource,
@@ -19182,6 +19403,11 @@ async function main() {
       apiWorkerLmsSyncWriteModelSource,
       apiWorkerLmsReadinessPrimitivesSource,
       apiWorkerLmsReadinessPrimitivesTestSource
+    ),
+    checkApiWorkerPolicyViolationStatusPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerPolicyViolationStatusPrimitivesSource,
+      apiWorkerPolicyViolationStatusPrimitivesTestSource
     ),
     checkApiWorkerAssignmentSubmissionPrimitivesBoundary(
       apiWorkerSource,
