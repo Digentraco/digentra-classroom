@@ -86,7 +86,7 @@ Out of scope (do not touch during this plan):
 The route layer is done. This plan is exclusively about the **command/query
 layer and the shell**.
 
-### 3a. Current status (2026-07-11, commit `a805c298` -- Slice S44bd landed, Wave 10 continuing)
+### 3a. Current status (2026-07-11, commit `6fb40506` -- Slice S44be landed, Wave 10 continuing)
 
 Per section 2 rule 1, the verifier report is the source of truth; this table
 is a convenience snapshot refreshed at each wave close, not a replacement for
@@ -97,22 +97,22 @@ section 2 rule 2 regardless of this table.
 
 | Metric | Value | Source |
 | --- | --- | --- |
-| `cloudflare/api-worker.ts` lines | 26,373 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
-| Total functions in entrypoint | 600 | TypeScript AST declaration audit |
-| Top-level type aliases | 263 total / 0 zero-consumer | TypeScript AST + identifier reference-count audit |
+| `cloudflare/api-worker.ts` lines | 26,263 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
+| Total functions in entrypoint | 598 | TypeScript AST declaration audit |
+| Top-level type aliases | 261 total / 0 zero-consumer | TypeScript AST + identifier reference-count audit |
 | Top-level classes | 0 | TypeScript AST declaration audit after S44b |
 | Write commands `*InPostgres` still inline | 0 | `rg -c '^async function \w+InPostgres\('` |
 | Read models `read*FromPostgres` still inline | 0 | `rg -c '^async function read\w+FromPostgres\('` |
 | SQL constants `*Sql` still inline | 86 | `rg -c '^const \w+Sql = '` |
 | Route register calls (already modular) | 113 | `rg -c 'registerWorker\w+\(app'` |
-| Files under `cloudflare/api-worker/` | 470 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
-| Worker behavior tests (contract-scoped) | 235 files / 3,414 tests, all green | `work/cloudflare-api-worker-vitest-report.json` |
-| Full repo test suite | 666 files / 6,080 tests, all green | `npm test` |
+| Files under `cloudflare/api-worker/` | 472 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
+| Worker behavior tests (contract-scoped) | 236 files / 3,423 tests, all green | `work/cloudflare-api-worker-vitest-report.json` |
+| Full repo test suite | 667 files / 6,089 tests, all green | `npm test` |
 | Route migration status | 138 canonical, 138 moved, 0 missing writes | contract report (unchanged — route layer was already done) |
-| `verify:cloudflare-api-worker` checks | 131/131 passing | contract report |
-| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44bd landed) | this plan + hardening ledger |
+| `verify:cloudflare-api-worker` checks | 132/132 passing | contract report |
+| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44be landed) | this plan + hardening ledger |
 
-Since baseline: entrypoint down 37,681 lines (-58.8%), 741 functions removed,
+Since baseline: entrypoint down 37,791 lines (-59.0%), 743 functions removed,
 97 `*InPostgres` commands and all 40 `read*FromPostgres` models extracted, 195 SQL
 constants moved with their owners before S40, then 3 session/RBAC SQL constants
 moved with the authority boundary and 4 API idempotency SQL constants moved in
@@ -191,6 +191,7 @@ cloudflare/api-worker/
   classroomIdentityPrimitives.ts        ← LANDED S44bb (`dd524a81`): classroom-create parser/type/shared roster validators
   riskRemediationPlanPrimitives.ts      ← LANDED S44bc (`1d5a82ed`): remediation-plan parser/type
   aiOutboxClaimPrimitives.ts            ← LANDED S44bd (`a805c298`): shared claim/dispatch parser, bounded integer helper, canonical type
+  aiOutboxDispatchResultPrimitives.ts   ← LANDED S44be (`6fb40506`): dispatch-result parser/types/secret-safe error validation
   assignmentSubmissionPrimitives.ts  ← LANDED S44af (`1c3a6592`): submission parser/helpers/type
   assignmentSubmissionReviewPrimitives.ts ← LANDED S44ag (`7e217365`): review parser/helpers/types
 ```
@@ -1513,13 +1514,57 @@ proof, tenant/RLS, object authorization, queue behavior, credentials,
 Cloudflare remote state, managed PostgreSQL, and production deployment did not
 move. Managed PostgreSQL and live production evidence remain pending.
 
+S44be (`6fb40506`) moved the AI outbox dispatch-result parser, canonical
+`AiOutboxDispatchResultInput` / `AiOutboxDispatchResultOutcome`, outcome
+allowlist, and secret-safe error-message validator into
+`aiOutboxDispatchResultPrimitives.ts` (113 lines). The shell imports only the
+parser for the existing dispatch-result registrar. `aiOutboxWriteModel.ts`
+type-imports the canonical input and re-exports both public types while
+retaining event-id authorization, dispatch SQL, session authority, tenant
+GUC/RLS, queue-result handling, transaction, mutation, evidence, and audit
+ownership. The shared bounded-integer helper now has no shell consumer and is
+called from the new primitive boundary.
+
+The missing-module RED test became nine direct cases covering sent/retrying/
+failed outcomes, trimming and retry defaults, exact 2,000-character error,
+30/86,400-second retry, and 4,096-character envelope boundaries, invalid
+outcomes and retry values, sent-field exclusivity, secret-bearing errors,
+unknown fields, identity injection, every non-object JSON root, malformed/non-
+JSON input, and absent bodies. Outcome (`57447033...306`), input
+(`020d7ca0...52c`), allowlist (`cdbb14b6...342`), secret pattern
+(`c5f7d6ca...67e`), error validator (`66c31f97...c51`), and parser
+(`5df192f9...bd1`) normalized-AST digests match the pre-split shell/write-model
+declarations exactly. The S44be gate also pins primitive (`69f9edea...022`) and
+test (`565aff51...6d8`) semantic digests, seven input and six outcome canonical
+references with zero wrappers, six exact helper/allowlist call sites,
+parser/helper/import binding-write safety, one reachable registrar, 16
+fail-closed route-wiring fixtures, and executed nine-test identity. The S44bd
+gate was advanced without weakening so its shared helper ownership now proves
+the real dispatch-result primitive consumer instead of the removed shell use.
+
+Focused parser/route/write-model/queue/claim-helper tests passed 56/56; Worker
+verification passed 132/132 with 236 files / 3,423 tests; full tests passed 667
+files / 6,089 tests; typecheck, lint, route-auth 138/138, object-auth 55/55,
+side-effect policy 13/13, SAST/SARIF with zero findings or warnings, dependency
+audit with zero vulnerabilities, SecOps provenance 30/30, Cloudflare deployment
+contract 8/8, and a local production-config Wrangler dry-run passed. Post-
+runtime-commit Semgrep, Gitleaks, and OSV Scanner evidence reports zero blocked
+findings or vulnerabilities; Semgrep still reports 10 non-fatal pre-existing
+TSX partial-parse warnings. The shell reached 26,263 lines and the ratchet
+tightened from 26,400 to 26,300, with 598 functions, 261 top-level type aliases,
+zero dead aliases, and zero classes. Route/response behavior, production
+feature flags, outbox SQL and mutation order, session proof, tenant/RLS, object
+authorization, queue behavior, credentials, Cloudflare remote state, managed
+PostgreSQL, and production deployment did not move. Managed PostgreSQL and live
+production evidence remain pending.
+
 ## 11. Line-count ratchet gate (added in Slice S1, tightened every wave)
 
 `scripts/verify/cloudflare-api-worker-contract.mjs` has a check
 `api-worker-entrypoint-line-budget`:
 
 ```js
-const apiWorkerMaxLines = 26400; // ratchet: lower after each wave, never raise
+const apiWorkerMaxLines = 26300; // ratchet: lower after each wave, never raise
 ```
 
 - Fails when `apiWorkerSource.split("\n").length > apiWorkerMaxLines`.
@@ -1719,6 +1764,9 @@ against the same fixture/report before deleting any orchestration logic.
   S44bd extracted the shared AI outbox claim/dispatch parser, bounded integer
   helper, and canonical claim input, reducing the entrypoint to 26,373 lines
   and tightening the ratchet from 26,500 to 26,400 (`a805c298`).
+  S44be extracted dispatch-result parsing, canonical result types, outcome
+  vocabulary, and secret-safe error validation, reducing the entrypoint to
+  26,263 lines and tightening the ratchet from 26,400 to 26,300 (`6fb40506`).
 - Expected trajectory (indicative, not contractual, re-baselined from the
   Wave 4 actual): W5–W6 ≈ 47k, W7 ≈ 40k, W8 ≈ 31k, W9 ≈ 27k, W10 = measured
   floor.

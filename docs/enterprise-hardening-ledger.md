@@ -32,6 +32,56 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-11: Commit `6fb40506` completed Slice S44be by extracting the AI
+  outbox dispatch-result parser, canonical `AiOutboxDispatchResultInput` /
+  `AiOutboxDispatchResultOutcome`, outcome allowlist, and secret-safe error-
+  message validator into
+  `cloudflare/api-worker/aiOutboxDispatchResultPrimitives.ts` (113 lines). The
+  shell imports only the parser for the existing dispatch-result registrar.
+  `aiOutboxWriteModel.ts` type-imports the canonical input and re-exports both
+  public types while retaining event-id authorization, dispatch SQL, session
+  authority, tenant GUC/RLS, queue-result handling, transaction, mutation,
+  operational-record, evidence, and audit ownership. The shared bounded-
+  integer helper now has no shell consumer and is called from the new primitive
+  boundary.
+
+  `aiOutboxDispatchResultPrimitives.test.ts` captured a missing-module RED state
+  and then added nine direct cases covering sent/retrying/failed outcomes,
+  trimming and retry defaults, exact 2,000-character error, 30/86,400-second
+  retry, and 4,096-character envelope boundaries, invalid outcomes and retry
+  values, sent-field exclusivity, secret-bearing errors, unknown fields,
+  identity injection, every non-object JSON root, malformed/non-JSON input, and
+  absent bodies. Outcome (`57447033...306`), input (`020d7ca0...52c`), allowlist
+  (`cdbb14b6...342`), secret pattern (`c5f7d6ca...67e`), error validator
+  (`66c31f97...c51`), and parser (`5df192f9...bd1`) normalized TypeScript AST
+  SHA-256 digests match the pre-split shell/write-model declarations exactly.
+  The S44be gate also pins primitive (`69f9edea...022`) and test
+  (`565aff51...6d8`) semantic digests, seven input and six outcome canonical
+  references with zero wrappers, six exact helper/allowlist call sites,
+  parser/helper/import binding-write safety, one reachable registrar, 16 fail-
+  closed route-wiring fixtures, and executed nine-test identity. The preceding
+  S44bd gate was advanced without weakening so shared helper ownership now
+  proves the real dispatch-result primitive consumer instead of the removed
+  shell use.
+
+  Local verification passed: focused parser/route/write-model/queue/claim-
+  helper tests 56/56, `npm run typecheck`,
+  `npm run verify:cloudflare-api-worker` 132/132 with 236 Worker test files /
+  3,423 test cases, full `npm test` with 667 test files / 6,089 test cases,
+  `npm run lint`, route-auth 138/138, object-auth 55/55, side-effect policy
+  13/13, SAST/SARIF with zero findings or warnings, dependency audit with zero
+  vulnerabilities, SecOps provenance 30/30, Cloudflare deployment contract
+  8/8, and a local production-config Wrangler dry-run. Post-runtime-commit
+  Semgrep, Gitleaks, and OSV Scanner evidence contains zero blocked findings or
+  vulnerabilities; 10 non-fatal pre-existing TSX partial-parse warnings remain
+  explicit. The shell is 26,263 lines under the tightened 26,300-line ratchet,
+  with 598 functions, 261 type aliases, zero dead aliases, and zero classes.
+  Route and response behavior, production feature flags, outbox SQL and
+  mutation order, session proof, tenant/RLS, object authorization, queue
+  behavior, credentials, Cloudflare remote state, managed PostgreSQL, and
+  production deployment did not change. Managed PostgreSQL and live production
+  evidence remain pending.
+
 - 2026-07-11: Commit `fe687a65` recorded Slice S44bd continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger. The record
