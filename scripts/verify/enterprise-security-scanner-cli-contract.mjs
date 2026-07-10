@@ -84,6 +84,8 @@ const allowedHistoricalFixtureFingerprints = new Set([
   "990c92fa3a55b16900561b9896dd53f58f8af069:cloudflare/api-worker.test.ts:generic-api-key:12942",
   "990c92fa3a55b16900561b9896dd53f58f8af069:cloudflare/api-worker.test.ts:generic-api-key:13184",
   "3868eff0856b199517ca5c09f7ff745ac1e5e553:docs/enterprise-current-state-agent-audit-2026-06-30.md:generic-api-key:34",
+  // Roadmap prose "object-auth proof, idempotency/outbox" is not credential material.
+  "a57d848e5a28f617d91a883ec177639e711bc188:docs/enterprise-end-to-end-roadmap.md:generic-api-key:324",
   // Exact historical false positives from synthetic Worker write-model fixtures.
   "2dba43d6418795cc4465e233a70f6cab679f95a0:cloudflare/api-worker/idpDirectoryWriteModel.test.ts:generic-api-key:49",
   "10b9d8260661ef5596aceedaafc417e1a54e3a8e:cloudflare/api-worker/curriculumWriteModel.test.ts:generic-api-key:97",
