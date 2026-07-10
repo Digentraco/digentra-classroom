@@ -4,6 +4,7 @@ import { withWorkerPostgresTransaction } from "./postgresTransaction";
 import type { WorkerImplementationStepStatus } from "./implementationChecklistPrimitives";
 import type { WorkerPolicyReadinessHardeningInput } from "./launchInputPrimitives";
 import type { WorkerLaunchApprovalWorkOrdersInput } from "./launchApprovalWorkOrdersPrimitives";
+import type { WorkerPolicyViolationStatusInput } from "./policyViolationStatusPrimitives";
 import type { WorkerTenantLaunchActivationInput } from "./tenantLaunchActivationPrimitives";
 import type { WorkerTenantLaunchSignOffInput } from "./tenantLaunchSignOffPrimitives";
 
@@ -462,11 +463,6 @@ type WorkerPolicyViolation = JsonObject & {
   severity: PolicySeverity;
   status: PolicyViolationStatus;
   tenantId: string;
-};
-
-type WorkerPolicyViolationStatusInput = {
-  resolutionNote?: string;
-  status: Exclude<PolicyViolationStatus, "open">;
 };
 
 type WorkerLaunchApprovalRequirement = JsonObject & {

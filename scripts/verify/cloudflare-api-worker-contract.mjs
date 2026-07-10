@@ -16,7 +16,7 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Revalidated at Slice S44aj (2026-07-10): verifier count 27,978 lines.
+// Revalidated at Slice S44ak (2026-07-09): verifier count 27,906 lines.
 const apiWorkerMaxLines = 28000;
 const enterpriseApiContractPath = path.join(
   rootDir,
@@ -11170,6 +11170,336 @@ function staticPropertyNamesForExpression(checker, node) {
   ];
 }
 
+let cloudflareTypeOwnershipProgramContextCache;
+
+function canonicalTypeUseSiteNodeSegment(node) {
+  const supported =
+    ts.isTypeAliasDeclaration(node) ||
+    ts.isFunctionDeclaration(node) ||
+    ts.isMethodSignature(node) ||
+    ts.isPropertySignature(node) ||
+    ts.isVariableDeclaration(node) ||
+    ts.isParameter(node);
+  if (
+    !supported ||
+    !node.name ||
+    (!ts.isIdentifier(node.name) &&
+      !ts.isStringLiteral(node.name) &&
+      !ts.isNumericLiteral(node.name))
+  ) return undefined;
+  const declarationIdentity = ts.isFunctionDeclaration(node)
+    ? node.body
+      ? "#implementation"
+      : "#overload"
+    : ts.isMethodSignature(node)
+      ? "#signature"
+      : "";
+  return `${ts.SyntaxKind[node.kind]}:${node.name.text}${declarationIdentity}`;
+}
+
+function canonicalTypeUseSiteIdentitySelfTest() {
+  const ast = ts.createSourceFile(
+    "canonical-type-use-site-fixture.ts",
+    `type Canonical = {};
+type Shadow = {};
+function mutate(input: Canonical): void;
+function mutate(input: Shadow): void {}`,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const ancestry = [];
+  const useSites = [];
+  function visit(node) {
+    ancestry.push(node);
+    if (ts.isTypeReferenceNode(node)) {
+      useSites.push(
+        ancestry
+          .slice(0, -1)
+          .map(canonicalTypeUseSiteNodeSegment)
+          .filter(Boolean)
+          .join("/")
+      );
+    }
+    ts.forEachChild(node, visit);
+    ancestry.pop();
+  }
+  visit(ast);
+  return (
+    useSites.length === 2 &&
+    useSites[0] ===
+      "FunctionDeclaration:mutate#overload/Parameter:input" &&
+    useSites[1] ===
+      "FunctionDeclaration:mutate#implementation/Parameter:input"
+  );
+}
+
+function cloudflareTypeOwnershipProgramContext() {
+  if (cloudflareTypeOwnershipProgramContextCache) {
+    return cloudflareTypeOwnershipProgramContextCache;
+  }
+
+  const tsConfigPath = path.join(rootDir, "tsconfig.json");
+  const configFile = ts.readConfigFile(tsConfigPath, ts.sys.readFile);
+  if (configFile.error) {
+    cloudflareTypeOwnershipProgramContextCache = { error: "tsconfig_read_failed" };
+    return cloudflareTypeOwnershipProgramContextCache;
+  }
+  const parsedConfig = ts.parseJsonConfigFileContent(configFile.config, ts.sys, rootDir);
+  const cloudflareRoot = path.join(rootDir, "cloudflare");
+  const rootNames = ts.sys
+    .readDirectory(cloudflareRoot, [".ts"], undefined, ["**/*.ts"])
+    .filter((filePath) => !filePath.endsWith(".test.ts"));
+  const program = ts.createProgram(rootNames, {
+    ...parsedConfig.options,
+    noEmit: true,
+    skipLibCheck: true
+  });
+  cloudflareTypeOwnershipProgramContextCache = {
+    checker: program.getTypeChecker(),
+    cloudflareRoot,
+    program
+  };
+  return cloudflareTypeOwnershipProgramContextCache;
+}
+
+function canonicalCloudflareTypeOwnershipEvidence(input) {
+  try {
+    const context = cloudflareTypeOwnershipProgramContext();
+    if (context.error || !context.program || !context.checker || !context.cloudflareRoot) {
+      return {
+        error: context.error ?? "program_context_missing",
+        valid: false
+      };
+    }
+    const { checker, cloudflareRoot, program } = context;
+    const canonicalModulePath = path.join(rootDir, input.canonicalModulePath);
+    const canonicalModule = program.getSourceFile(canonicalModulePath);
+    const canonicalModuleSymbol = canonicalModule
+      ? checker.getSymbolAtLocation(canonicalModule)
+      : undefined;
+    const canonicalExport = canonicalModuleSymbol
+      ? checker
+          .getExportsOfModule(canonicalModuleSymbol)
+          .find((symbol) => symbol.name === input.typeName)
+      : undefined;
+    if (!canonicalModule || !canonicalExport) {
+      return {
+        canonicalModuleFound: Boolean(canonicalModule),
+        canonicalTypeExportFound: Boolean(canonicalExport),
+        valid: false
+      };
+    }
+
+    function unaliasedSymbol(symbol) {
+      let current = symbol;
+      const seen = new Set();
+      while (current && (current.flags & ts.SymbolFlags.Alias) !== 0) {
+        if (seen.has(current)) return undefined;
+        seen.add(current);
+        const next = checker.getAliasedSymbol(current);
+        if (!next || next === current) break;
+        current = next;
+      }
+      return current;
+    }
+
+    const canonicalDeclarations = (canonicalExport.declarations ?? [])
+      .filter(
+        (declaration) =>
+          ts.isTypeAliasDeclaration(declaration) &&
+          path.resolve(declaration.getSourceFile().fileName) === path.resolve(canonicalModulePath)
+      )
+      .map((declaration) => {
+        const position = declaration
+          .getSourceFile()
+          .getLineAndCharacterOfPosition(declaration.getStart());
+        return {
+          file: path.relative(rootDir, declaration.getSourceFile().fileName),
+          line: position.line + 1
+        };
+      });
+    const canonicalReferences = [];
+    const canonicalTypeUseSites = [];
+    const wrappedCanonicalTypeUseSites = [];
+    const unexpectedCanonicalReferences = [];
+    const unexpectedReferences = [];
+    const cloudflarePrefix = path.resolve(cloudflareRoot) + path.sep;
+    const expectedConsumerTypeUseSites = new Map(
+      Object.entries(input.consumerTypeUseSites)
+    );
+    const allowedCanonicalReferenceFiles = new Set([
+      input.canonicalModulePath,
+      ...expectedConsumerTypeUseSites.keys()
+    ]);
+
+    for (const sourceFile of program.getSourceFiles()) {
+      const resolvedSourcePath = path.resolve(sourceFile.fileName);
+      if (
+        !resolvedSourcePath.startsWith(cloudflarePrefix) ||
+        sourceFile.fileName.endsWith(".test.ts")
+      ) continue;
+      const relativeFile = path.relative(rootDir, sourceFile.fileName);
+      const ancestry = [];
+
+      function recordCanonicalReference(node, kind, useSite) {
+        const position = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
+        const reference = {
+          file: relativeFile,
+          kind,
+          line: position.line + 1,
+          ...(useSite ? { useSite } : {})
+        };
+        canonicalReferences.push(reference);
+        if (!allowedCanonicalReferenceFiles.has(relativeFile)) {
+          unexpectedCanonicalReferences.push(reference);
+        }
+        if (useSite) canonicalTypeUseSites.push(reference);
+        return reference;
+      }
+
+      function visit(node) {
+        ancestry.push(node);
+        if (ts.isTypeReferenceNode(node)) {
+          const symbol = checker.getSymbolAtLocation(node.typeName);
+          if (unaliasedSymbol(symbol) === canonicalExport) {
+            const useSite = ancestry
+              .slice(0, -1)
+              .map(canonicalTypeUseSiteNodeSegment)
+              .filter(Boolean)
+              .join("/");
+            const reference = recordCanonicalReference(
+              node.typeName,
+              "TypeReference",
+              useSite
+            );
+            if (relativeFile !== input.canonicalModulePath) {
+              const annotationOwner = ancestry
+                .slice(0, -1)
+                .reverse()
+                .find(
+                  (ancestor) =>
+                    (ts.isPropertySignature(ancestor) ||
+                      ts.isParameter(ancestor) ||
+                      ts.isVariableDeclaration(ancestor) ||
+                      ts.isPropertyDeclaration(ancestor)) &&
+                    ancestor.type
+                );
+              if (!annotationOwner || annotationOwner.type !== node) {
+                wrappedCanonicalTypeUseSites.push(reference);
+              }
+            }
+          } else if (
+            ts.isIdentifier(node.typeName) &&
+            node.typeName.text === input.typeName
+          ) {
+            const position = sourceFile.getLineAndCharacterOfPosition(
+              node.typeName.getStart(sourceFile)
+            );
+            unexpectedReferences.push({
+              file: relativeFile,
+              kind: "TypeReference",
+              line: position.line + 1
+            });
+          }
+        } else if (ts.isImportSpecifier(node) || ts.isExportSpecifier(node)) {
+          const symbol = checker.getSymbolAtLocation(node.name);
+          if (unaliasedSymbol(symbol) === canonicalExport) {
+            recordCanonicalReference(
+              node.name,
+              ts.isImportSpecifier(node) ? "ImportSpecifier" : "ExportSpecifier"
+            );
+          }
+        } else if (
+          ts.isIdentifier(node) &&
+          node.text === input.typeName &&
+          (ts.isTypeAliasDeclaration(node.parent) ||
+            ts.isInterfaceDeclaration(node.parent) ||
+            ts.isClassDeclaration(node.parent))
+        ) {
+          const position = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
+          const symbol = checker.getSymbolAtLocation(node);
+          if (unaliasedSymbol(symbol) === canonicalExport) {
+            recordCanonicalReference(node, ts.SyntaxKind[node.parent.kind]);
+          } else {
+            unexpectedReferences.push({
+              file: relativeFile,
+              kind: ts.SyntaxKind[node.parent.kind],
+              line: position.line + 1
+            });
+          }
+        }
+        ts.forEachChild(node, visit);
+        ancestry.pop();
+      }
+      visit(sourceFile);
+    }
+
+    const actualConsumerTypeUseSites = new Map();
+    for (const reference of canonicalTypeUseSites) {
+      if (reference.file === input.canonicalModulePath) continue;
+      const entries = actualConsumerTypeUseSites.get(reference.file) ?? [];
+      entries.push(reference.useSite);
+      actualConsumerTypeUseSites.set(reference.file, entries);
+    }
+    const consumerUseSiteMismatches = [];
+    for (const [file, expectedUseSites] of expectedConsumerTypeUseSites) {
+      const actualUseSites = actualConsumerTypeUseSites.get(file) ?? [];
+      const expectedCounts = new Map();
+      const actualCounts = new Map();
+      for (const useSite of expectedUseSites) {
+        expectedCounts.set(useSite, (expectedCounts.get(useSite) ?? 0) + 1);
+      }
+      for (const useSite of actualUseSites) {
+        actualCounts.set(useSite, (actualCounts.get(useSite) ?? 0) + 1);
+      }
+      const missingUseSites = [...expectedCounts].flatMap(([useSite, count]) =>
+        Array.from(
+          { length: Math.max(0, count - (actualCounts.get(useSite) ?? 0)) },
+          () => useSite
+        )
+      );
+      const unexpectedUseSites = [...actualCounts].flatMap(([useSite, count]) =>
+        Array.from(
+          { length: Math.max(0, count - (expectedCounts.get(useSite) ?? 0)) },
+          () => useSite
+        )
+      );
+      if (missingUseSites.length || unexpectedUseSites.length) {
+        consumerUseSiteMismatches.push({ file, missingUseSites, unexpectedUseSites });
+      }
+    }
+    const unexpectedConsumerUsageFiles = [...actualConsumerTypeUseSites.keys()].filter(
+      (file) => !expectedConsumerTypeUseSites.has(file)
+    );
+    return {
+      actualConsumerTypeUseSites: Object.fromEntries(actualConsumerTypeUseSites),
+      canonicalDeclarations,
+      canonicalReferenceCount: canonicalReferences.length,
+      consumerUseSiteMismatches,
+      unexpectedCanonicalReferences,
+      unexpectedConsumerUsageFiles,
+      unexpectedReferences,
+      useSiteIdentitySelfTestValidated: canonicalTypeUseSiteIdentitySelfTest(),
+      wrappedCanonicalTypeUseSites,
+      valid:
+        canonicalDeclarations.length === 1 &&
+        canonicalReferences.length > 0 &&
+        consumerUseSiteMismatches.length === 0 &&
+        unexpectedCanonicalReferences.length === 0 &&
+        unexpectedConsumerUsageFiles.length === 0 &&
+        unexpectedReferences.length === 0 &&
+        canonicalTypeUseSiteIdentitySelfTest() &&
+        wrappedCanonicalTypeUseSites.length === 0
+    };
+  } catch (error) {
+    return {
+      error: error instanceof Error ? error.message : String(error),
+      valid: false
+    };
+  }
+}
+
 function assignmentLmsSyncStaticPropertyNameSelfTest() {
   const fileName = path.resolve(rootDir, "assignment-lms-sync-property-key-fixture.ts");
   const source = `declare const condition: boolean;
@@ -11216,6 +11546,211 @@ routes[conditionalKey];`;
     propertyNameSets[1].includes("registerWorkerAssignmentLmsSyncWriteRoutes") &&
     propertyNameSets[1].includes("other")
   );
+}
+
+function dynamicRegistrarModuleAccessEvidence(
+  call,
+  containingFile,
+  registrarModulePath,
+  resolveModuleIdentity,
+  candidateSpecifiers
+) {
+  const syntaxSpecifier = call.arguments[0]
+    ? staticStringExpressionValue(call.arguments[0])
+    : undefined;
+  const specifiers = [
+    ...new Set(
+      candidateSpecifiers?.length
+        ? candidateSpecifiers
+        : syntaxSpecifier === undefined
+          ? []
+          : [syntaxSpecifier]
+    )
+  ];
+  if (!specifiers.length) {
+    return { reason: "unresolved" };
+  }
+  for (const specifier of specifiers) {
+    if (
+      resolveModuleIdentity(specifier, containingFile) ===
+      path.normalize(registrarModulePath)
+    ) {
+      return { reason: "registrar_target", specifier };
+    }
+  }
+  const unresolvedSpecifier = specifiers.find(
+    (specifier) => resolveModuleIdentity(specifier, containingFile) === undefined
+  );
+  return unresolvedSpecifier === undefined
+    ? undefined
+    : { reason: "unresolved", specifier: unresolvedSpecifier };
+}
+
+function isRequireDerivedExpression(checker, expression, seenSymbols = new Set()) {
+  let current = expression;
+  while (
+    ts.isParenthesizedExpression(current) ||
+    ts.isAsExpression(current) ||
+    ts.isSatisfiesExpression(current) ||
+    ts.isNonNullExpression(current) ||
+    ts.isTypeAssertionExpression(current)
+  ) {
+    current = current.expression;
+  }
+  if (ts.isIdentifier(current)) {
+    if (current.text === "require") return true;
+    const symbol = checker.getSymbolAtLocation(current);
+    if (!symbol || seenSymbols.has(symbol)) return false;
+    seenSymbols.add(symbol);
+    return (symbol.declarations ?? []).some(
+      (declaration) =>
+        ts.isVariableDeclaration(declaration) &&
+        declaration.initializer &&
+        isRequireDerivedExpression(checker, declaration.initializer, seenSymbols)
+    );
+  }
+  if (
+    ts.isPropertyAccessExpression(current) &&
+    ["apply", "bind", "call"].includes(current.name.text)
+  ) {
+    return isRequireDerivedExpression(checker, current.expression, seenSymbols);
+  }
+  if (
+    ts.isElementAccessExpression(current) &&
+    current.argumentExpression &&
+    staticStringExpressionValue(current.argumentExpression) &&
+    ["apply", "bind", "call"].includes(
+      staticStringExpressionValue(current.argumentExpression)
+    )
+  ) {
+    return isRequireDerivedExpression(checker, current.expression, seenSymbols);
+  }
+  if (
+    ts.isCallExpression(current) &&
+    ts.isPropertyAccessExpression(current.expression) &&
+    current.expression.name.text === "bind"
+  ) {
+    return isRequireDerivedExpression(
+      checker,
+      current.expression.expression,
+      seenSymbols
+    );
+  }
+  return false;
+}
+
+function isForbiddenRequireReference(node) {
+  if (ts.isIdentifier(node) && node.text === "require") {
+    return !(
+      ts.isPropertyAccessExpression(node.parent) &&
+      node.parent.name === node
+    );
+  }
+  if (ts.isPropertyAccessExpression(node) && node.name.text === "require") {
+    return true;
+  }
+  return (
+    ts.isElementAccessExpression(node) &&
+    node.argumentExpression !== undefined &&
+    staticStringExpressionValue(node.argumentExpression) === "require"
+  );
+}
+
+function forbiddenRequireReferenceSelfTest() {
+  const sourceFile = ts.createSourceFile(
+    "forbidden-require-reference-fixture.ts",
+    'const holder = { load: require }; globalThis.require; globalThis["require"]; const text = "require";',
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const references = [];
+  function visit(node) {
+    if (isForbiddenRequireReference(node)) references.push(node);
+    ts.forEachChild(node, visit);
+  }
+  visit(sourceFile);
+  return references.length === 3;
+}
+
+let dynamicRegistrarModuleAccessSelfTestCache;
+
+function dynamicRegistrarModuleAccessSelfTest() {
+  if (dynamicRegistrarModuleAccessSelfTestCache !== undefined) {
+    return dynamicRegistrarModuleAccessSelfTestCache;
+  }
+  const fileName = path.resolve(rootDir, "dynamic-registrar-access-fixture.ts");
+  const source = `declare const runtimePath: string;
+declare function require(path: string): unknown;
+const loader = require;
+const chainedLoader = loader;
+import("./unrelated");
+import("./registrar");
+import(runtimePath);
+import("./missing");
+loader("./registrar");
+(require)("./registrar");
+chainedLoader("./registrar");`;
+  const options = {
+    module: ts.ModuleKind.ESNext,
+    noLib: true,
+    noResolve: true,
+    target: ts.ScriptTarget.Latest
+  };
+  const host = ts.createCompilerHost(options, true);
+  host.fileExists = (candidate) => path.resolve(candidate) === fileName;
+  host.readFile = (candidate) =>
+    path.resolve(candidate) === fileName ? source : undefined;
+  host.getSourceFile = (candidate, languageVersion) =>
+    path.resolve(candidate) === fileName
+      ? ts.createSourceFile(candidate, source, languageVersion, true, ts.ScriptKind.TS)
+      : undefined;
+  host.writeFile = () => {};
+  const program = ts.createProgram([fileName], options, host);
+  const sourceFile = program.getSourceFile(fileName);
+  if (!sourceFile || program.getSyntacticDiagnostics(sourceFile).length) {
+    dynamicRegistrarModuleAccessSelfTestCache = false;
+    return false;
+  }
+  const checker = program.getTypeChecker();
+  const calls = [];
+  function visit(node) {
+    if (
+      ts.isCallExpression(node) &&
+      (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+        isRequireDerivedExpression(checker, node.expression))
+    ) {
+      calls.push(node);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(sourceFile);
+  const registrarModulePath = path.normalize("/virtual/registrar.ts");
+  const resolveModuleIdentity = (specifier) =>
+    specifier === "./registrar"
+      ? registrarModulePath
+      : specifier === "./unrelated"
+        ? path.normalize("/virtual/unrelated.ts")
+        : undefined;
+  const evidence = calls.map((call) =>
+    dynamicRegistrarModuleAccessEvidence(
+      call,
+      sourceFile.fileName,
+      registrarModulePath,
+      resolveModuleIdentity,
+      call.arguments[0]
+        ? staticPropertyNamesForExpression(checker, call.arguments[0])
+        : []
+    )
+  );
+  dynamicRegistrarModuleAccessSelfTestCache =
+    evidence.length === 7 &&
+    evidence[0] === undefined &&
+    evidence[1]?.reason === "registrar_target" &&
+    evidence[2]?.reason === "unresolved" &&
+    evidence[3]?.reason === "unresolved" &&
+    evidence.slice(4).every((entry) => entry?.reason === "registrar_target");
+  return dynamicRegistrarModuleAccessSelfTestCache;
 }
 
 function routeRegistrarCallGraphEvidence(input) {
@@ -11279,6 +11814,7 @@ function routeRegistrarCallGraphEvidence(input) {
 
     const callSites = [];
     const dynamicModuleAccesses = [];
+    const forbiddenRequireReferences = [];
     const moduleReferences = [];
     const unexpectedModuleReferences = [];
     const unexpectedReferences = [];
@@ -11382,17 +11918,50 @@ function routeRegistrarCallGraphEvidence(input) {
       }
 
       function visit(node) {
+        if (isForbiddenRequireReference(node)) {
+          forbiddenRequireReferences.push(referenceAt(node));
+        }
         if (ts.isImportDeclaration(node)) {
           recordModuleReference(node, node.moduleSpecifier);
         } else if (ts.isExportDeclaration(node) && node.moduleSpecifier) {
           recordModuleReference(node, node.moduleSpecifier);
         }
-        if (
-          ts.isCallExpression(node) &&
-          (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
-            (ts.isIdentifier(node.expression) && node.expression.text === "require"))
-        ) {
-          dynamicModuleAccesses.push(referenceAt(node));
+        if (ts.isCallExpression(node)) {
+          const isDynamicModuleCall =
+            node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+            isRequireDerivedExpression(checker, node.expression);
+          const dynamicAccess = isDynamicModuleCall
+            ? dynamicRegistrarModuleAccessEvidence(
+                node,
+                sourceFile.fileName,
+                registrarModulePath,
+                resolvedModuleIdentity,
+                node.arguments[0]
+                  ? staticPropertyNamesForExpression(checker, node.arguments[0])
+                  : []
+              )
+            : undefined;
+          if (dynamicAccess) {
+            dynamicModuleAccesses.push({
+              ...referenceAt(node),
+              ...dynamicAccess
+            });
+          } else if (!isDynamicModuleCall) {
+            const registrarSpecifier = node.arguments
+              .flatMap((argument) => staticPropertyNamesForExpression(checker, argument))
+              .find(
+                (specifier) =>
+                  resolvedModuleIdentity(specifier, sourceFile.fileName) ===
+                  path.normalize(registrarModulePath)
+              );
+            if (registrarSpecifier) {
+              dynamicModuleAccesses.push({
+                ...referenceAt(node),
+                reason: "registrar_target_noncanonical_callee",
+                specifier: registrarSpecifier
+              });
+            }
+          }
         }
         if (ts.isCallExpression(node)) {
           let symbol = checker.getSymbolAtLocation(node.expression);
@@ -11447,13 +12016,19 @@ function routeRegistrarCallGraphEvidence(input) {
     return {
       callSites,
       dynamicModuleAccesses,
+      dynamicModuleClassifierValidated: dynamicRegistrarModuleAccessSelfTest(),
+      esmOnlyRequirePolicyValidated: forbiddenRequireReferenceSelfTest(),
+      forbiddenRequireReferences,
       moduleReferences,
       unexpectedModuleReferences,
       unexpectedReferences,
       valid:
+        dynamicRegistrarModuleAccessSelfTest() &&
+        forbiddenRequireReferenceSelfTest() &&
         callSites.length === 1 &&
         callSites[0].file === path.join("cloudflare", "api-worker.ts") &&
         dynamicModuleAccesses.length === 0 &&
+        forbiddenRequireReferences.length === 0 &&
         moduleReferences.length === 1 &&
         unexpectedModuleReferences.length === 0 &&
         unexpectedReferences.length === 0,
@@ -11463,11 +12038,13 @@ function routeRegistrarCallGraphEvidence(input) {
       return {
         callSites: [],
         dynamicModuleAccesses: [],
+        esmOnlyRequirePolicyValidated: false,
+        forbiddenRequireReferences: [],
         moduleReferences: [],
         unexpectedModuleReferences: [],
         unexpectedReferences: [],
-      valid: false,
-      valueReferences: []
+        valid: false,
+        valueReferences: []
     };
   }
 }
@@ -12265,7 +12842,7 @@ function createApiWorkerApp() {
   const registrarCallGraph = assignmentLmsSyncRegistrarCallGraphEvidence();
   if (!registrarCallGraph.valid) {
     astFailures.push(
-      `registrar_call_graph_invalid:${registrarCallGraph.callSites.length}:${registrarCallGraph.valueReferences.length}:${registrarCallGraph.moduleReferences.length}:${registrarCallGraph.unexpectedModuleReferences.length}:${registrarCallGraph.dynamicModuleAccesses.length}`
+      `registrar_call_graph_invalid:${registrarCallGraph.callSites.length}:${registrarCallGraph.valueReferences.length}:${registrarCallGraph.moduleReferences.length}:${registrarCallGraph.unexpectedModuleReferences.length}:${registrarCallGraph.dynamicModuleAccesses.length}:${registrarCallGraph.forbiddenRequireReferences.length}`
     );
   }
 
@@ -12331,6 +12908,8 @@ function createApiWorkerApp() {
     astValidated: true,
     declarationDigests: Object.keys(expectedDeclarationDigests).length,
     registrarCallSites: registrarCallGraph.callSites.length,
+    dynamicModuleClassifierValidated: registrarCallGraph.dynamicModuleClassifierValidated,
+    esmOnlyRequirePolicyValidated: registrarCallGraph.esmOnlyRequirePolicyValidated,
     registrarModuleReferences: registrarCallGraph.moduleReferences.length,
     registrarValueReferences: registrarCallGraph.valueReferences.length,
     module: path.relative(rootDir, apiWorkerAssignmentLmsSyncPrimitivesPath),
@@ -12792,7 +13371,7 @@ import { lmsReadinessHardeningInputFromRequest } from "./api-worker/lmsReadiness
   });
   if (!registrarCallGraph.valid) {
     astFailures.push(
-      `registrar_call_graph_invalid:${registrarCallGraph.callSites.length}:${registrarCallGraph.valueReferences.length}:${registrarCallGraph.moduleReferences.length}:${registrarCallGraph.unexpectedModuleReferences.length}:${registrarCallGraph.dynamicModuleAccesses.length}`
+      `registrar_call_graph_invalid:${registrarCallGraph.callSites.length}:${registrarCallGraph.valueReferences.length}:${registrarCallGraph.moduleReferences.length}:${registrarCallGraph.unexpectedModuleReferences.length}:${registrarCallGraph.dynamicModuleAccesses.length}:${registrarCallGraph.forbiddenRequireReferences.length}`
     );
   }
   for (const [name, expectedDigest] of Object.entries(expectedDeclarationDigests)) {
@@ -12821,6 +13400,8 @@ import { lmsReadinessHardeningInputFromRequest } from "./api-worker/lmsReadiness
     astValidated: true,
     declarationDigests: Object.keys(expectedDeclarationDigests).length,
     registrarCallSites: registrarCallGraph.callSites.length,
+    dynamicModuleClassifierValidated: registrarCallGraph.dynamicModuleClassifierValidated,
+    esmOnlyRequirePolicyValidated: registrarCallGraph.esmOnlyRequirePolicyValidated,
     registrarModuleReferences: registrarCallGraph.moduleReferences.length,
     registrarValueReferences: registrarCallGraph.valueReferences.length,
     module: path.relative(rootDir, apiWorkerLmsReadinessPrimitivesPath),
@@ -12828,10 +13409,340 @@ import { lmsReadinessHardeningInputFromRequest } from "./api-worker/lmsReadiness
   });
 }
 
+function semanticTypescriptSourceDigest(source, filePath) {
+  const ast = ts.createSourceFile(
+    filePath,
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const printer = ts.createPrinter({
+    newLine: ts.NewLineKind.LineFeed,
+    removeComments: true
+  });
+  return createHash("sha256").update(printer.printFile(ast)).digest("hex");
+}
+
+function bindingWriteReferences(ast, bindingName) {
+  const references = [];
+
+  function unwrapTarget(node) {
+    let current = node;
+    while (
+      ts.isParenthesizedExpression(current) ||
+      ts.isAsExpression(current) ||
+      ts.isSatisfiesExpression(current) ||
+      ts.isNonNullExpression(current) ||
+      ts.isTypeAssertionExpression(current)
+    ) {
+      current = current.expression;
+    }
+    return current;
+  }
+
+  function record(node) {
+    const position = ast.getLineAndCharacterOfPosition(node.getStart(ast));
+    references.push({ line: position.line + 1 });
+  }
+
+  function visit(node) {
+    if (
+      ts.isBinaryExpression(node) &&
+      node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+      node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+    ) {
+      const target = unwrapTarget(node.left);
+      if (ts.isIdentifier(target) && target.text === bindingName) record(target);
+    } else if (
+      (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
+      [ts.SyntaxKind.PlusPlusToken, ts.SyntaxKind.MinusMinusToken].includes(node.operator)
+    ) {
+      const target = unwrapTarget(node.operand);
+      if (ts.isIdentifier(target) && target.text === bindingName) record(target);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(ast);
+  return references;
+}
+
+function executableVitestTestDeclarationEvidence(input) {
+  const ast = ts.createSourceFile(
+    input.testFilePath,
+    input.testSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const declarations = [];
+
+  function literalTitle(node) {
+    return ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)
+      ? node.text
+      : undefined;
+  }
+
+  function callbackBody(call) {
+    const callback = call.arguments[1];
+    return callback &&
+      (ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)) &&
+      ts.isBlock(callback.body)
+      ? callback.body
+      : undefined;
+  }
+
+  function visit(node, ancestorTitles = []) {
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === "describe"
+    ) {
+      const title = node.arguments[0] ? literalTitle(node.arguments[0]) : undefined;
+      const body = callbackBody(node);
+      if (title !== undefined && body) {
+        visit(body, [...ancestorTitles, title]);
+        return;
+      }
+    }
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      (node.expression.text === "it" || node.expression.text === "test")
+    ) {
+      const title = node.arguments[0] ? literalTitle(node.arguments[0]) : undefined;
+      const body = callbackBody(node);
+      if (title !== undefined && body) {
+        let parserCallCount = 0;
+        let expectCallCount = 0;
+        let expectInvalidBodyCallCount = 0;
+        let matcherCallCount = 0;
+        function inspectBody(child) {
+          if (ts.isCallExpression(child)) {
+            if (ts.isIdentifier(child.expression)) {
+              if (child.expression.text === input.parserName) parserCallCount += 1;
+              if (child.expression.text === "expect") expectCallCount += 1;
+              if (child.expression.text === "expectInvalidBody") {
+                expectInvalidBodyCallCount += 1;
+              }
+            } else if (
+              ts.isPropertyAccessExpression(child.expression) &&
+              [
+                "toBe",
+                "toBeInstanceOf",
+                "toEqual",
+                "toMatchObject",
+                "toStrictEqual",
+                "toThrow"
+              ].includes(child.expression.name.text)
+            ) {
+              matcherCallCount += 1;
+            }
+          }
+          ts.forEachChild(child, inspectBody);
+        }
+        inspectBody(body);
+        declarations.push({
+          ancestorTitles,
+          observable:
+            parserCallCount > 0 &&
+            (expectInvalidBodyCallCount > 0 ||
+              (expectCallCount > 0 && matcherCallCount > 0)),
+          parserCallCount,
+          title
+        });
+      }
+    }
+    ts.forEachChild(node, (child) => visit(child, ancestorTitles));
+  }
+  visit(ast);
+
+  const matchingDeclarations = declarations.filter(
+    (declaration) =>
+      declaration.ancestorTitles.includes(input.suiteTitle) &&
+      input.testTitles.includes(declaration.title)
+  );
+  const missingTestTitles = input.testTitles.filter(
+    (title) => matchingDeclarations.filter((declaration) => declaration.title === title).length === 0
+  );
+  const duplicateTestTitles = input.testTitles.filter(
+    (title) => matchingDeclarations.filter((declaration) => declaration.title === title).length !== 1
+  );
+  const missingObservableTestTitles = input.testTitles.filter(
+    (title) =>
+      !matchingDeclarations.some(
+        (declaration) => declaration.title === title && declaration.observable
+      )
+  );
+  const vitestImports = new Set();
+  for (const statement of ast.statements) {
+    if (
+      ts.isImportDeclaration(statement) &&
+      ts.isStringLiteral(statement.moduleSpecifier) &&
+      statement.moduleSpecifier.text === "vitest" &&
+      statement.importClause?.namedBindings &&
+      ts.isNamedImports(statement.importClause.namedBindings)
+    ) {
+      for (const element of statement.importClause.namedBindings.elements) {
+        if (!element.propertyName) vitestImports.add(element.name.text);
+      }
+    }
+  }
+  const hasRequiredVitestImports = ["describe", "expect", "it"].every((binding) =>
+    vitestImports.has(binding)
+  );
+  const hasCanonicalParserImport = ast.statements.some(
+    (statement) =>
+      ts.isImportDeclaration(statement) &&
+      ts.isStringLiteral(statement.moduleSpecifier) &&
+      statement.moduleSpecifier.text === input.parserModulePath &&
+      statement.importClause?.namedBindings &&
+      ts.isNamedImports(statement.importClause.namedBindings) &&
+      statement.importClause.namedBindings.elements.some(
+        (element) => !element.propertyName && element.name.text === input.parserName
+      )
+  );
+  const semanticDigest = semanticTypescriptSourceDigest(
+    input.testSource,
+    input.testFilePath
+  );
+  const semanticDigestMatches = semanticDigest === input.expectedSemanticDigest;
+  return {
+    declaredTestCount: matchingDeclarations.length,
+    duplicateTestTitles,
+    hasCanonicalParserImport,
+    hasRequiredVitestImports,
+    missingObservableTestTitles,
+    missingTestTitles,
+    parseDiagnostics: ast.parseDiagnostics.length,
+    semanticDigest,
+    semanticDigestMatches,
+    valid:
+      ast.parseDiagnostics.length === 0 &&
+      hasCanonicalParserImport &&
+      hasRequiredVitestImports &&
+      missingTestTitles.length === 0 &&
+      duplicateTestTitles.length === 0 &&
+      missingObservableTestTitles.length === 0 &&
+      semanticDigestMatches
+  };
+}
+
+function executedVitestTestCaseEvidence(behaviorReport, input) {
+  const matchingFiles = Array.isArray(behaviorReport?.testFileResults)
+    ? behaviorReport.testFileResults.filter((testFile) => testFile.path === input.testFilePath)
+    : [];
+  const matchingAssertions = matchingFiles.length === 1
+    ? matchingFiles[0].assertions.filter(
+        (assertion) =>
+          assertion.ancestorTitles.includes(input.suiteTitle) &&
+          input.testTitles.includes(assertion.title)
+      )
+    : [];
+  const missingTestTitles = input.testTitles.filter(
+    (title) => matchingAssertions.filter((assertion) => assertion.title === title).length === 0
+  );
+  const duplicateTestTitles = input.testTitles.filter(
+    (title) => matchingAssertions.filter((assertion) => assertion.title === title).length !== 1
+  );
+  const nonPassingTestTitles = matchingAssertions
+    .filter((assertion) => assertion.status !== "passed")
+    .map((assertion) => assertion.title);
+  return {
+    duplicateTestTitles,
+    executedTestCount: matchingAssertions.length,
+    matchingFileCount: matchingFiles.length,
+    missingTestTitles,
+    nonPassingTestTitles,
+    valid:
+      behaviorReport?.valid === true &&
+      matchingFiles.length === 1 &&
+      missingTestTitles.length === 0 &&
+      duplicateTestTitles.length === 0 &&
+      nonPassingTestTitles.length === 0
+  };
+}
+
+let vitestTestCaseEvidenceSelfTestCache;
+
+function vitestTestCaseEvidenceSelfTest() {
+  if (vitestTestCaseEvidenceSelfTestCache !== undefined) {
+    return vitestTestCaseEvidenceSelfTestCache;
+  }
+  const testFilePath = path.join("cloudflare", "api-worker", "fixture.test.ts");
+  const suiteTitle = "Verifier fixture suite";
+  const testTitles = ["case one", "case two"];
+  const validSource = `import { describe, expect, it } from "vitest";
+import { parser } from "./parser";
+async function expectInvalidBody(promise) { await expect(promise).rejects.toThrow(); }
+describe("${suiteTitle}", () => {
+  it("case one", async () => { await expect(parser()).resolves.toEqual({}); });
+  it("case two", async () => { await expectInvalidBody(parser()); });
+});`;
+  const validSemanticDigest = semanticTypescriptSourceDigest(validSource, testFilePath);
+  const commentOnlySource = `import { describe, expect, it } from "vitest";
+import { parser } from "./parser";
+// ${suiteTitle}: case one, case two
+describe("smoke", () => { it("smoke", () => {}); });`;
+  const validReport = {
+    testFileResults: [{
+      assertions: testTitles.map((title) => ({
+        ancestorTitles: [suiteTitle],
+        status: "passed",
+        title
+      })),
+      path: testFilePath,
+      status: "passed"
+    }],
+    valid: true
+  };
+  const smokeOnlyReport = {
+    testFileResults: [{
+      assertions: [{ ancestorTitles: ["smoke"], status: "passed", title: "smoke" }],
+      path: testFilePath,
+      status: "passed"
+    }],
+    valid: true
+  };
+  vitestTestCaseEvidenceSelfTestCache =
+    executableVitestTestDeclarationEvidence({
+      expectedSemanticDigest: validSemanticDigest,
+      parserModulePath: "./parser",
+      parserName: "parser",
+      suiteTitle,
+      testFilePath,
+      testSource: validSource,
+      testTitles
+    }).valid &&
+    executedVitestTestCaseEvidence(validReport, {
+      suiteTitle,
+      testFilePath,
+      testTitles
+    }).valid &&
+    !executableVitestTestDeclarationEvidence({
+      expectedSemanticDigest: validSemanticDigest,
+      parserModulePath: "./parser",
+      parserName: "parser",
+      suiteTitle,
+      testFilePath,
+      testSource: commentOnlySource,
+      testTitles
+    }).valid &&
+    !executedVitestTestCaseEvidence(smokeOnlyReport, {
+      suiteTitle,
+      testFilePath,
+      testTitles
+    }).valid;
+  return vitestTestCaseEvidenceSelfTestCache;
+}
+
 function checkApiWorkerPolicyViolationStatusPrimitivesBoundary(
   apiWorkerSource,
+  customerComplianceWriteModelSource,
+  launchReadinessWriteModelSource,
   policyViolationStatusPrimitivesSource,
-  policyViolationStatusPrimitivesTestSource
+  policyViolationStatusPrimitivesTestSource,
+  behaviorReport
 ) {
   const forbiddenWorkerFragments = [
     "type WorkerPolicyViolationStatusInput =",
@@ -12859,8 +13770,8 @@ function checkApiWorkerPolicyViolationStatusPrimitivesBoundary(
     "parsed.status === \"resolved\"",
     "new WorkerAuthorizationError(400, \"invalid_request_body\")"
   ];
-  const requiredTestFragments = [
-    "Worker policy violation status primitives",
+  const testSuiteTitle = "Worker policy violation status primitives";
+  const requiredTestTitles = [
     "normalizes acknowledged and resolved status bodies",
     "rejects resolved status without a non-empty resolution note",
     "allows an omitted note for acknowledged status",
@@ -12879,9 +13790,32 @@ function checkApiWorkerPolicyViolationStatusPrimitivesBoundary(
   const missingPrimitivesFragments = requiredPrimitivesFragments.filter(
     (fragment) => !policyViolationStatusPrimitivesSource.includes(fragment)
   );
-  const missingTestFragments = requiredTestFragments.filter(
-    (fragment) => !policyViolationStatusPrimitivesTestSource.includes(fragment)
+  const testFilePath = path.join(
+    "cloudflare",
+    "api-worker",
+    "policyViolationStatusPrimitives.test.ts"
   );
+  const testDeclarationEvidence = executableVitestTestDeclarationEvidence({
+    expectedSemanticDigest:
+      "a5bac196a10a355e3dec16658c4f2ce1c3282a06d74f13fe17219b4fe81b4f38",
+    parserModulePath: "./policyViolationStatusPrimitives",
+    parserName: "policyViolationStatusInputFromRequest",
+    suiteTitle: testSuiteTitle,
+    testFilePath,
+    testSource: policyViolationStatusPrimitivesTestSource,
+    testTitles: requiredTestTitles
+  });
+  const testExecutionEvidence = executedVitestTestCaseEvidence(behaviorReport, {
+    suiteTitle: testSuiteTitle,
+    testFilePath,
+    testTitles: requiredTestTitles
+  });
+  const unsafeCustomerComplianceWriteModelFragments = [
+    "export type WorkerPolicyViolationStatusInput ="
+  ].filter((fragment) => customerComplianceWriteModelSource.includes(fragment));
+  const unsafeLaunchReadinessWriteModelFragments = [
+    "type WorkerPolicyViolationStatusInput ="
+  ].filter((fragment) => launchReadinessWriteModelSource.includes(fragment));
   const workerAst = ts.createSourceFile(
     "cloudflare/api-worker.ts",
     apiWorkerSource,
@@ -12896,6 +13830,56 @@ function checkApiWorkerPolicyViolationStatusPrimitivesBoundary(
     true,
     ts.ScriptKind.TS
   );
+  const moduleSemanticDigest = semanticTypescriptSourceDigest(
+    policyViolationStatusPrimitivesSource,
+    "cloudflare/api-worker/policyViolationStatusPrimitives.ts"
+  );
+  const parserBindingWriteReferences = bindingWriteReferences(
+    primitivesAst,
+    "policyViolationStatusInputFromRequest"
+  );
+  const customerComplianceWriteModelAst = ts.createSourceFile(
+    "cloudflare/api-worker/customerComplianceWriteModel.ts",
+    customerComplianceWriteModelSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const launchReadinessWriteModelAst = ts.createSourceFile(
+    "cloudflare/api-worker/launchReadinessWriteModel.ts",
+    launchReadinessWriteModelSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const typeOwnershipEvidence = canonicalCloudflareTypeOwnershipEvidence({
+    canonicalModulePath: path.join(
+      "cloudflare",
+      "api-worker",
+      "policyViolationStatusPrimitives.ts"
+    ),
+    consumerTypeUseSites: {
+      [path.join("cloudflare", "api-worker.ts")]: [
+        "FunctionDeclaration:applyWorkerPolicyViolationStatusUpdate#implementation/Parameter:input/PropertySignature:request",
+        "FunctionDeclaration:policyViolationStatusAuditAction#implementation/Parameter:request",
+        "FunctionDeclaration:policyViolationStatusAuditMetadata#implementation/Parameter:input/PropertySignature:request"
+      ],
+      [path.join("cloudflare", "api-worker", "customerComplianceWriteModel.ts")]: [
+        "TypeAliasDeclaration:CustomerComplianceWriteModelDependencies/MethodSignature:applyWorkerPolicyViolationStatusUpdate#signature/Parameter:input/PropertySignature:request",
+        "TypeAliasDeclaration:CustomerComplianceWriteModelDependencies/MethodSignature:policyViolationStatusAuditAction#signature/Parameter:request",
+        "TypeAliasDeclaration:CustomerComplianceWriteModelDependencies/MethodSignature:policyViolationStatusAuditMetadata#signature/Parameter:input/PropertySignature:request",
+        "FunctionDeclaration:createCustomerComplianceWriteModel#implementation/MethodSignature:updatePolicyViolationStatusInPostgres#signature/Parameter:input/PropertySignature:requestBody",
+        "FunctionDeclaration:createCustomerComplianceWriteModel#implementation/FunctionDeclaration:updatePolicyViolationStatusInPostgres#implementation/Parameter:input/PropertySignature:requestBody"
+      ],
+      [path.join("cloudflare", "api-worker", "launchReadinessWriteModel.ts")]: [
+        "TypeAliasDeclaration:LaunchReadinessWriteModelDependencies/MethodSignature:applyWorkerPolicyViolationStatusUpdate#signature/Parameter:input/PropertySignature:request",
+        "TypeAliasDeclaration:LaunchReadinessWriteModelDependencies/MethodSignature:policyViolationStatusAuditAction#signature/Parameter:request",
+        "TypeAliasDeclaration:LaunchReadinessWriteModelDependencies/MethodSignature:policyViolationStatusAuditMetadata#signature/Parameter:input/PropertySignature:request",
+        "FunctionDeclaration:createLaunchReadinessWriteModel#implementation/FunctionDeclaration:hardenPolicyReadinessInPostgres#implementation/VariableDeclaration:requestBody"
+      ]
+    },
+    typeName: "WorkerPolicyViolationStatusInput"
+  });
   const astFailures = [];
 
   function hasNamedImport(ast, modulePath, binding, typeOnly) {
@@ -12915,8 +13899,45 @@ function checkApiWorkerPolicyViolationStatusPrimitivesBoundary(
     );
   }
 
+  function hasTypeReExport(ast, modulePath, binding) {
+    return ast.statements.some(
+      (statement) =>
+        ts.isExportDeclaration(statement) &&
+        statement.moduleSpecifier &&
+        ts.isStringLiteral(statement.moduleSpecifier) &&
+        statement.moduleSpecifier.text === modulePath &&
+        statement.exportClause &&
+        ts.isNamedExports(statement.exportClause) &&
+        statement.exportClause.elements.some(
+          (element) =>
+            (statement.isTypeOnly || element.isTypeOnly) &&
+            !element.propertyName &&
+            element.name.text === binding
+        )
+    );
+  }
+
   if (workerAst.parseDiagnostics.length) astFailures.push("worker_parse_diagnostics");
   if (primitivesAst.parseDiagnostics.length) astFailures.push("primitives_parse_diagnostics");
+  if (
+    moduleSemanticDigest !==
+    "16144e0e7ae5817074b3f9247e390f294f64f99568fc7df5c26de5d39e2f3dfb"
+  ) astFailures.push("primitive_module_semantic_digest_mismatch");
+  if (parserBindingWriteReferences.length) {
+    astFailures.push("parser_binding_write_detected");
+  }
+  if (customerComplianceWriteModelAst.parseDiagnostics.length) {
+    astFailures.push("customer_compliance_write_model_parse_diagnostics");
+  }
+  if (launchReadinessWriteModelAst.parseDiagnostics.length) {
+    astFailures.push("launch_readiness_write_model_parse_diagnostics");
+  }
+  if (!typeOwnershipEvidence.valid) {
+    astFailures.push("canonical_type_ownership_invalid");
+  }
+  if (!vitestTestCaseEvidenceSelfTest()) {
+    astFailures.push("vitest_test_case_evidence_self_test_failed");
+  }
   if (!hasNamedImport(
     workerAst,
     "./api-worker/policyViolationStatusPrimitives",
@@ -12935,6 +13956,23 @@ function checkApiWorkerPolicyViolationStatusPrimitivesBoundary(
   if (!hasNamedImport(primitivesAst, "./workerErrors", "WorkerAuthorizationError", false)) {
     astFailures.push("primitives_error_import_missing");
   }
+  if (!hasNamedImport(
+    customerComplianceWriteModelAst,
+    "./policyViolationStatusPrimitives",
+    "WorkerPolicyViolationStatusInput",
+    true
+  )) astFailures.push("customer_compliance_write_model_type_import_missing");
+  if (!hasTypeReExport(
+    customerComplianceWriteModelAst,
+    "./policyViolationStatusPrimitives",
+    "WorkerPolicyViolationStatusInput"
+  )) astFailures.push("customer_compliance_write_model_type_reexport_missing");
+  if (!hasNamedImport(
+    launchReadinessWriteModelAst,
+    "./policyViolationStatusPrimitives",
+    "WorkerPolicyViolationStatusInput",
+    true
+  )) astFailures.push("launch_readiness_write_model_type_import_missing");
   const expectedDeclarationDigests = {
     WorkerPolicyViolationStatusInput:
       "283e256c89c84d96c5725a73da8d0af0c39ce45d72e72fcf9d70a113f1b8d671",
@@ -13001,7 +14039,7 @@ import { policyViolationStatusInputFromRequest } from "./api-worker/policyViolat
   });
   if (!registrarCallGraph.valid) {
     astFailures.push(
-      `registrar_call_graph_invalid:${registrarCallGraph.callSites.length}:${registrarCallGraph.valueReferences.length}:${registrarCallGraph.moduleReferences.length}:${registrarCallGraph.unexpectedModuleReferences.length}:${registrarCallGraph.dynamicModuleAccesses.length}`
+      `registrar_call_graph_invalid:${registrarCallGraph.callSites.length}:${registrarCallGraph.valueReferences.length}:${registrarCallGraph.moduleReferences.length}:${registrarCallGraph.unexpectedModuleReferences.length}:${registrarCallGraph.dynamicModuleAccesses.length}:${registrarCallGraph.forbiddenRequireReferences.length}`
     );
   }
 
@@ -13009,23 +14047,39 @@ import { policyViolationStatusInputFromRequest } from "./api-worker/policyViolat
     astFailures.length ||
     missingWorkerFragments.length ||
     missingPrimitivesFragments.length ||
-    missingTestFragments.length
+    !testDeclarationEvidence.valid ||
+    !testExecutionEvidence.valid ||
+    unsafeWorkerFragments.length ||
+    unsafeCustomerComplianceWriteModelFragments.length ||
+    unsafeLaunchReadinessWriteModelFragments.length
   ) {
     return failed("cloudflare-api-worker-policy-violation-status-primitives-boundary", {
       astFailures,
       missingPrimitivesFragments,
-      missingTestFragments,
       missingWorkerFragments,
-      unsafeWorkerFragments
+      moduleSemanticDigest,
+      parserBindingWriteReferences,
+      testDeclarationEvidence,
+      testExecutionEvidence,
+      typeOwnershipEvidence,
+      unsafeWorkerFragments,
+      unsafeCustomerComplianceWriteModelFragments,
+      unsafeLaunchReadinessWriteModelFragments
     });
   }
 
   return passed("cloudflare-api-worker-policy-violation-status-primitives-boundary", {
     astValidated: true,
     declarationDigests: Object.keys(expectedDeclarationDigests).length,
+    dynamicModuleClassifierValidated: registrarCallGraph.dynamicModuleClassifierValidated,
+    esmOnlyRequirePolicyValidated: registrarCallGraph.esmOnlyRequirePolicyValidated,
+    moduleSemanticDigest,
     registrarCallSites: registrarCallGraph.callSites.length,
     registrarModuleReferences: registrarCallGraph.moduleReferences.length,
     registrarValueReferences: registrarCallGraph.valueReferences.length,
+    testCasesValidated: testExecutionEvidence.executedTestCount,
+    testEvidenceSelfTestValidated: vitestTestCaseEvidenceSelfTest(),
+    typeReferencesValidated: typeOwnershipEvidence.canonicalReferenceCount,
     module: path.relative(rootDir, apiWorkerPolicyViolationStatusPrimitivesPath),
     tests: path.relative(rootDir, apiWorkerPolicyViolationStatusPrimitivesTestPath)
   });
@@ -18262,6 +19316,7 @@ function checkApiWorkerBehaviorTests(behaviorReport) {
 
   return passed("cloudflare-api-worker-behavior-tests", {
     command: behaviorReport.command,
+    reporterCompatibility: behaviorReport.reporterCompatibility,
     reportPath: behaviorReport.reportPath,
     summary: behaviorReport.summary,
     testCommandPaths: behaviorReport.testCommandPaths
@@ -18283,19 +19338,69 @@ function truncateOutput(value, maxLength = 12000) {
   return `${value.slice(0, headLength)}...<truncated>...\n${value.slice(-tailLength)}`;
 }
 
-function extractVitestDotSummary(stdout) {
+function parseVitestJsonReport(stdout) {
+  if (typeof stdout !== "string") return undefined;
   const normalizedStdout = stdout
     .replace(/\u001B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])/g, "")
     .replace(/\r\n?/g, "\n");
-  const testFilesMatch = normalizedStdout.match(/Test Files\s+(\d+)\s+passed\s+\((\d+)\)/);
-  const testsMatch = normalizedStdout.match(/Tests\s+(\d+)\s+passed\s+\((\d+)\)/);
+  const jsonStart = normalizedStdout.indexOf('{"numTotalTestSuites"');
+  if (jsonStart < 0) return undefined;
 
+  try {
+    return JSON.parse(normalizedStdout.slice(jsonStart).trim());
+  } catch {
+    return undefined;
+  }
+}
+
+function extractVitestDotSummary(stdout) {
+  const normalizedStdout = typeof stdout === "string"
+    ? stdout
+        .replace(/\u001B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])/g, "")
+        .replace(/\r\n?/g, "\n")
+    : "";
+  const testFilesMatch = normalizedStdout.match(
+    /Test Files\s+(\d+)\s+passed\s+\((\d+)\)/
+  );
+  const testsMatch = normalizedStdout.match(
+    /Tests\s+(\d+)\s+passed\s+\((\d+)\)/
+  );
   return {
     testFilesPassed: testFilesMatch ? Number(testFilesMatch[1]) : 0,
     testFilesTotal: testFilesMatch ? Number(testFilesMatch[2]) : 0,
     testsPassed: testsMatch ? Number(testsMatch[1]) : 0,
     testsTotal: testsMatch ? Number(testsMatch[2]) : 0
   };
+}
+
+function normalizeBehaviorTestPath(fileName) {
+  if (typeof fileName !== "string" || !fileName.trim()) return undefined;
+  const resolved = path.resolve(fileName);
+  const relative = path.relative(rootDir, resolved);
+  if (relative.startsWith("..") || path.isAbsolute(relative)) return undefined;
+  return relative;
+}
+
+function vitestFileResultsFromJson(report) {
+  if (!Array.isArray(report?.testResults)) return [];
+
+  return report.testResults.map((testFile) => {
+    const assertions = Array.isArray(testFile?.assertionResults)
+      ? testFile.assertionResults.map((assertion) => ({
+          ancestorTitles: Array.isArray(assertion?.ancestorTitles)
+            ? assertion.ancestorTitles.filter((title) => typeof title === "string")
+            : [],
+          fullName: typeof assertion?.fullName === "string" ? assertion.fullName : undefined,
+          status: String(assertion?.status ?? "unknown").toLowerCase(),
+          title: typeof assertion?.title === "string" ? assertion.title : undefined
+        }))
+      : [];
+    return {
+      assertions,
+      path: normalizeBehaviorTestPath(testFile?.name),
+      status: String(testFile?.status ?? "unknown").toLowerCase()
+    };
+  });
 }
 
 async function runCloudflareApiWorkerBehaviorTests() {
@@ -18305,7 +19410,8 @@ async function runCloudflareApiWorkerBehaviorTests() {
     "--",
     "--run",
     ...apiWorkerBehaviorTestCommandPaths,
-    "--reporter=dot"
+    "--reporter=dot",
+    "--reporter=json"
   ];
   const childResult = await new Promise((resolve) => {
     const child = spawn("npm", args, {
@@ -18340,23 +19446,67 @@ async function runCloudflareApiWorkerBehaviorTests() {
       });
     });
   });
-  const summary = extractVitestDotSummary(childResult.stdout);
+  const vitestJsonReport = parseVitestJsonReport(childResult.stdout);
+  const legacyDotSummary = extractVitestDotSummary(childResult.stdout);
+  const testFileResults = vitestFileResultsFromJson(vitestJsonReport);
+  const actualTestPaths = testFileResults.map((testFile) => testFile.path);
+  const expectedTestPaths = new Set(apiWorkerBehaviorTestCommandPaths);
+  const testsTotal = testFileResults.reduce(
+    (total, testFile) => total + testFile.assertions.length,
+    0
+  );
+  const testsPassed = testFileResults.reduce(
+    (total, testFile) =>
+      total + testFile.assertions.filter((assertion) => assertion.status === "passed").length,
+    0
+  );
+  const testFilesPassed = testFileResults.filter(
+    (testFile) =>
+      testFile.status === "passed" &&
+      testFile.assertions.length > 0 &&
+      testFile.assertions.every((assertion) => assertion.status === "passed")
+  ).length;
+  const summary = {
+    testFilesPassed,
+    testFilesTotal: testFileResults.length,
+    testsPassed,
+    testsTotal
+  };
   const valid =
     childResult.exitCode === 0 &&
+    vitestJsonReport?.success === true &&
     summary.testFilesPassed === apiWorkerBehaviorTestCommandPaths.length &&
     summary.testFilesTotal === apiWorkerBehaviorTestCommandPaths.length &&
     summary.testsPassed > 0 &&
-    summary.testsPassed === summary.testsTotal;
+    summary.testsPassed === summary.testsTotal &&
+    Number(vitestJsonReport?.numTotalTests) === summary.testsTotal &&
+    Number(vitestJsonReport?.numPassedTests) === summary.testsPassed &&
+    Number(vitestJsonReport?.numFailedTests ?? 0) === 0 &&
+    Number(vitestJsonReport?.numPendingTests ?? 0) === 0 &&
+    Number(vitestJsonReport?.numTodoTests ?? 0) === 0 &&
+    legacyDotSummary.testFilesPassed === summary.testFilesPassed &&
+    legacyDotSummary.testFilesTotal === summary.testFilesTotal &&
+    legacyDotSummary.testsPassed === summary.testsPassed &&
+    legacyDotSummary.testsTotal === summary.testsTotal &&
+    actualTestPaths.every((testPath) => testPath && expectedTestPaths.has(testPath)) &&
+    new Set(actualTestPaths).size === expectedTestPaths.size;
   const behaviorReport = {
     command: ["npm", ...args].join(" "),
     exitCode: childResult.exitCode,
     generatedAt: new Date().toISOString(),
+    legacyDotSummary,
     reportPath: behaviorReportPath,
+    reporterCompatibility: {
+      additivePerFileEvidence: true,
+      legacyReporter: "dot",
+      structuredReporter: "json"
+    },
     schema: "digentra-cloudflare-api-worker-runtime-behavior-v1",
     stderr: truncateOutput(childResult.stderr),
     stdout: truncateOutput(childResult.stdout),
     summary,
     testCommandPaths: apiWorkerBehaviorTestCommandPaths,
+    testFileResults,
     testPaths: apiWorkerBehaviorTestCommandPaths.map((relativePath) =>
       path.join(rootDir, relativePath)
     ),
@@ -19406,8 +20556,11 @@ async function main() {
     ),
     checkApiWorkerPolicyViolationStatusPrimitivesBoundary(
       apiWorkerSource,
+      apiWorkerCustomerComplianceWriteModelSource,
+      apiWorkerLaunchReadinessWriteModelSource,
       apiWorkerPolicyViolationStatusPrimitivesSource,
-      apiWorkerPolicyViolationStatusPrimitivesTestSource
+      apiWorkerPolicyViolationStatusPrimitivesTestSource,
+      behaviorReport
     ),
     checkApiWorkerAssignmentSubmissionPrimitivesBoundary(
       apiWorkerSource,
