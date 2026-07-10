@@ -83,7 +83,21 @@ const allowedHistoricalFixtureFingerprints = new Set([
   "990c92fa3a55b16900561b9896dd53f58f8af069:cloudflare/api-worker.test.ts:generic-api-key:12931",
   "990c92fa3a55b16900561b9896dd53f58f8af069:cloudflare/api-worker.test.ts:generic-api-key:12942",
   "990c92fa3a55b16900561b9896dd53f58f8af069:cloudflare/api-worker.test.ts:generic-api-key:13184",
-  "3868eff0856b199517ca5c09f7ff745ac1e5e553:docs/enterprise-current-state-agent-audit-2026-06-30.md:generic-api-key:34"
+  "3868eff0856b199517ca5c09f7ff745ac1e5e553:docs/enterprise-current-state-agent-audit-2026-06-30.md:generic-api-key:34",
+  // Exact historical false positives from synthetic Worker write-model fixtures.
+  "2dba43d6418795cc4465e233a70f6cab679f95a0:cloudflare/api-worker/idpDirectoryWriteModel.test.ts:generic-api-key:49",
+  "10b9d8260661ef5596aceedaafc417e1a54e3a8e:cloudflare/api-worker/curriculumWriteModel.test.ts:generic-api-key:97",
+  "10b9d8260661ef5596aceedaafc417e1a54e3a8e:cloudflare/api-worker/curriculumWriteModel.test.ts:generic-api-key:743",
+  "39cd15a76daff57219cfaaa9b38e1da27826496a:cloudflare/api-worker/aiSafetyHardeningWriteModel.test.ts:generic-api-key:367",
+  "21725f9cf8a490f3b1afdc891bf647f2d1da8ca2:cloudflare/api-worker/aiSafetyHardeningWriteModel.test.ts:generic-api-key:44",
+  "21725f9cf8a490f3b1afdc891bf647f2d1da8ca2:cloudflare/api-worker/aiSafetyHardeningWriteModel.test.ts:generic-api-key:258",
+  "21725f9cf8a490f3b1afdc891bf647f2d1da8ca2:cloudflare/api-worker/aiSafetyHardeningWriteModel.test.ts:generic-api-key:259",
+  "21725f9cf8a490f3b1afdc891bf647f2d1da8ca2:cloudflare/api-worker/aiSafetyHardeningWriteModel.test.ts:generic-api-key:302",
+  "21725f9cf8a490f3b1afdc891bf647f2d1da8ca2:cloudflare/api-worker/aiSafetyHardeningWriteModel.test.ts:generic-api-key:305",
+  "21725f9cf8a490f3b1afdc891bf647f2d1da8ca2:cloudflare/api-worker/aiSafetyHardeningWriteModel.test.ts:generic-api-key:333",
+  "21725f9cf8a490f3b1afdc891bf647f2d1da8ca2:cloudflare/api-worker/aiSafetyHardeningWriteModel.test.ts:generic-api-key:350",
+  "7b5ff6238989d18b580628d2cee0e18a06232559:cloudflare/api-worker/aiJobSubmissionWriteModel.test.ts:generic-api-key:273",
+  "7b5ff6238989d18b580628d2cee0e18a06232559:cloudflare/api-worker/aiJobSubmissionWriteModel.test.ts:generic-api-key:349"
 ]);
 
 const allowedLedgerSecretLines = new Set([75, 4419, 5529, 13520]);
