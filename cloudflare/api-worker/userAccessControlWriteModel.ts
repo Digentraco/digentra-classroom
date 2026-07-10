@@ -5,9 +5,11 @@ import { assertNoOutboxSecretFields } from "./aiOutboxEventPrimitives";
 import type { PostgresClientLike } from "./postgresTransaction";
 import { withWorkerPostgresTransaction } from "./postgresTransaction";
 import type { WorkerDeprovisionUserInput } from "./userDeprovisionPrimitives";
+import type { WorkerRolePermissionsInput } from "./rolePermissionsPrimitives";
 import type { WorkerUserRolesInput } from "./userRolesPrimitives";
 
 export type { WorkerDeprovisionUserInput } from "./userDeprovisionPrimitives";
+export type { WorkerRolePermissionsInput } from "./rolePermissionsPrimitives";
 export type { WorkerUserRolesInput } from "./userRolesPrimitives";
 
 /**
@@ -97,10 +99,6 @@ export type WorkerRolePermission = {
   locked?: boolean;
   permissions: string[];
   role: EnterpriseRole;
-};
-
-export type WorkerRolePermissionsInput = {
-  permissions: string[];
 };
 
 export type WorkerUserRoleAccount = {

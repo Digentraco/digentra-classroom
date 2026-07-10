@@ -10,6 +10,10 @@ import { accessReviewCreationInputFromRequest } from "./api-worker/accessReviewC
 import { accessReviewHardeningInputFromRequest } from "./api-worker/accessReviewHardeningPrimitives";
 import { registerWorkerAccessReviewHardeningWriteRoutes } from "./api-worker/accessReviewHardeningWriteRoutes";
 import { registerWorkerAccessControlWriteRoutes } from "./api-worker/accessControlWriteRoutes";
+import {
+  normalizeWorkerRolePermissions,
+  rolePermissionsInputFromRequest
+} from "./api-worker/rolePermissionsPrimitives";
 import { userRolesInputFromRequest } from "./api-worker/userRolesPrimitives";
 import { registerWorkerAdoptionReadinessHardeningWriteRoutes } from "./api-worker/adoptionReadinessHardeningWriteRoutes";
 import { registerWorkerAiConfigReadRoutes } from "./api-worker/aiConfigReadRoutes";
@@ -1306,9 +1310,6 @@ type WorkerCurriculumStandardInput = {
   gradeBand: string;
   strand?: string;
   subject: string;
-};
-type WorkerRolePermissionsInput = {
-  permissions: EnterprisePermission[];
 };
 type WorkerCurriculumCoverageReport = {
   assessedStandards: number;
@@ -8996,73 +8997,6 @@ async function curriculumStandardInputFromRequest(
     gradeBand,
     ...(strand ? { strand } : {}),
     subject
-  };
-}
-
-function normalizeWorkerRolePermissions(
-  permissions: EnterprisePermission[]
-): EnterprisePermission[] {
-  return Array.from(new Set(permissions));
-}
-
-async function rolePermissionsInputFromRequest(
-  request: Request
-): Promise<WorkerRolePermissionsInput> {
-  const contentLength = request.headers.get("Content-Length");
-
-  if (contentLength && Number(contentLength) > 4096) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
-
-  if (contentType && !contentType.includes("application/json")) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const rawBody = await request.text();
-
-  if (rawBody.length > 4096) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  let parsed: unknown;
-
-  try {
-    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
-  } catch {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (!isRecord(parsed) || Object.keys(parsed).some((key) => key !== "permissions")) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (
-    !Array.isArray(parsed.permissions) ||
-    parsed.permissions.length < 1 ||
-    parsed.permissions.length > 20
-  ) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const permissions = parsed.permissions.map((permission) => {
-    const candidate = nonEmptyString(permission);
-
-    if (!candidate || !enterprisePermissions.has(candidate as EnterprisePermission)) {
-      throw new WorkerAuthorizationError(400, "invalid_request_body");
-    }
-
-    return candidate as EnterprisePermission;
-  });
-  const normalized = normalizeWorkerRolePermissions(permissions);
-
-  if (!normalized.length) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  return {
-    permissions: normalized
   };
 }
 
@@ -25877,7 +25811,7 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     },
     pathParam: workerPathParam,
     rolePathParam: workerRolePathParam,
-    rolePermissionsInputFromRequest,
+    rolePermissionsInputFromRequest: rolePermissionsInputFromRequest,
     safeErrorType,
     serviceName,
     updateRolePermissions: updateRolePermissionsInPostgres,

@@ -16,7 +16,7 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Revalidated at Slice S44as (2026-07-10): verifier count 27,387 lines.
+// Revalidated at Slice S44at (2026-07-10): verifier count 27,321 lines.
 const apiWorkerMaxLines = 27400;
 const enterpriseApiContractPath = path.join(
   rootDir,
@@ -1622,6 +1622,18 @@ const apiWorkerUserRolesPrimitivesTestPath = path.join(
   "api-worker",
   "userRolesPrimitives.test.ts"
 );
+const apiWorkerRolePermissionsPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "rolePermissionsPrimitives.ts"
+);
+const apiWorkerRolePermissionsPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "rolePermissionsPrimitives.test.ts"
+);
 const apiWorkerAssignmentSubmissionPrimitivesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1912,6 +1924,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "invitationAcceptPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "accessControlWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "userRolesPrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "rolePermissionsPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "accessReviewCreationWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "accessReviewCreationPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "accessReviewCompletionPrimitives.test.ts"),
@@ -17639,6 +17652,382 @@ import { userRolesInputFromRequest } from "./api-worker/userRolesPrimitives";`;
   });
 }
 
+function checkApiWorkerRolePermissionsPrimitivesBoundary(
+  apiWorkerSource,
+  userAccessControlWriteModelSource,
+  rolePermissionsPrimitivesSource,
+  rolePermissionsPrimitivesTestSource,
+  behaviorReport
+) {
+  const forbiddenWorkerFragments = [
+    "type WorkerRolePermissionsInput =",
+    "function normalizeWorkerRolePermissions(",
+    "async function rolePermissionsInputFromRequest("
+  ];
+  const requiredWorkerFragments = [
+    "./api-worker/rolePermissionsPrimitives",
+    "normalizeRolePermissions: normalizeWorkerRolePermissions",
+    "rolePermissionsInputFromRequest: rolePermissionsInputFromRequest"
+  ];
+  const requiredPrimitivesFragments = [
+    "./requestPrimitives",
+    "./workerErrors",
+    "export type EnterprisePermission =",
+    "const enterprisePermissions = new Set<EnterprisePermission>([",
+    "export type WorkerRolePermissionsInput =",
+    "export function normalizeWorkerRolePermissions(",
+    "export async function rolePermissionsInputFromRequest(",
+    "Number(contentLength) > 4096",
+    "contentType.includes(\"application/json\")",
+    "rawBody.length > 4096",
+    "Object.keys(parsed).some((key) => key !== \"permissions\")",
+    "parsed.permissions.length < 1",
+    "parsed.permissions.length > 20",
+    "enterprisePermissions.has(candidate as EnterprisePermission)",
+    "normalizeWorkerRolePermissions(permissions)",
+    "new WorkerAuthorizationError(400, \"invalid_request_body\")"
+  ];
+  const testSuiteTitle = "Worker role permissions primitives";
+  const requiredTestTitles = [
+    "deduplicates permissions in first-seen order",
+    "accepts every permission and the exact 20-item request boundary",
+    "rejects missing, non-array, empty, and oversized permission collections",
+    "rejects blank, unknown, and non-string permission values",
+    "rejects unknown keys, identity injection, array roots, and malformed JSON",
+    "rejects non-JSON content and oversized declared or actual bodies",
+    "accepts missing content type and exactly 4096 body characters",
+    "accepts the exact declared content length boundary"
+  ];
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingWorkerFragments = requiredWorkerFragments.filter((fragment) =>
+    !apiWorkerSource.includes(fragment)
+  );
+  const missingPrimitivesFragments = requiredPrimitivesFragments.filter(
+    (fragment) => !rolePermissionsPrimitivesSource.includes(fragment)
+  );
+  const unsafeWriteModelFragments = [
+    "type WorkerRolePermissionsInput ="
+  ].filter((fragment) => userAccessControlWriteModelSource.includes(fragment));
+  const testFilePath = path.join(
+    "cloudflare",
+    "api-worker",
+    "rolePermissionsPrimitives.test.ts"
+  );
+  const testDeclarationEvidence = executableVitestTestDeclarationEvidence({
+    expectedSemanticDigest:
+      "dff74ce2b75e92b1c75258b3a41b453095a267a5523c6587de2e91fec50548ce",
+    parserModulePath: "./rolePermissionsPrimitives",
+    parserName: "rolePermissionsInputFromRequest",
+    suiteTitle: testSuiteTitle,
+    testFilePath,
+    testSource: rolePermissionsPrimitivesTestSource,
+    testTitles: requiredTestTitles
+  });
+  const testExecutionEvidence = executedVitestTestCaseEvidence(behaviorReport, {
+    suiteTitle: testSuiteTitle,
+    testFilePath,
+    testTitles: requiredTestTitles
+  });
+  const workerAst = ts.createSourceFile(
+    "cloudflare/api-worker.ts",
+    apiWorkerSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const primitivesAst = ts.createSourceFile(
+    "cloudflare/api-worker/rolePermissionsPrimitives.ts",
+    rolePermissionsPrimitivesSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const writeModelAst = ts.createSourceFile(
+    "cloudflare/api-worker/userAccessControlWriteModel.ts",
+    userAccessControlWriteModelSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const moduleSemanticDigest = semanticTypescriptSourceDigest(
+    rolePermissionsPrimitivesSource,
+    "cloudflare/api-worker/rolePermissionsPrimitives.ts"
+  );
+  const parserBindingWriteReferences = bindingWriteReferences(
+    primitivesAst,
+    "rolePermissionsInputFromRequest"
+  );
+  const helperBindingWriteReferences = bindingWriteReferences(
+    primitivesAst,
+    "normalizeWorkerRolePermissions"
+  );
+  const writeModelApplyUseSite =
+    "FunctionDeclaration:applyWorkerRolePermissionsUpdate#implementation/Parameter:input/TypeLiteral/PropertySignature:request";
+  const writeModelSignatureUseSite =
+    "FunctionDeclaration:createUserAccessControlWriteModel#implementation/TypeLiteral/MethodSignature:updateRolePermissionsInPostgres#signature/Parameter:input/TypeLiteral/PropertySignature:requestBody";
+  const writeModelImplementationUseSite =
+    "FunctionDeclaration:createUserAccessControlWriteModel#implementation/Block/FunctionDeclaration:updateRolePermissionsInPostgres#implementation/Parameter:input/TypeLiteral/PropertySignature:requestBody";
+  const typeOwnershipEvidence = canonicalCloudflareTypeOwnershipEvidence({
+    canonicalModulePath: path.join(
+      "cloudflare",
+      "api-worker",
+      "rolePermissionsPrimitives.ts"
+    ),
+    consumerTypeUseSites: {
+      [path.join("cloudflare", "api-worker", "userAccessControlWriteModel.ts")]: [
+        writeModelApplyUseSite,
+        writeModelSignatureUseSite,
+        writeModelImplementationUseSite
+      ]
+    },
+    typeName: "WorkerRolePermissionsInput"
+  });
+  const helperCallSites = [];
+  const astFailures = [];
+
+  function hasNamedImport(ast, modulePath, binding, typeOnly) {
+    return ast.statements.some(
+      (statement) =>
+        ts.isImportDeclaration(statement) &&
+        ts.isStringLiteral(statement.moduleSpecifier) &&
+        statement.moduleSpecifier.text === modulePath &&
+        statement.importClause?.namedBindings &&
+        ts.isNamedImports(statement.importClause.namedBindings) &&
+        statement.importClause.namedBindings.elements.some(
+          (element) =>
+            (statement.importClause.isTypeOnly || element.isTypeOnly) === typeOnly &&
+            !element.propertyName &&
+            element.name.text === binding
+        )
+    );
+  }
+
+  function hasTypeReExport(ast, modulePath, binding) {
+    return ast.statements.some(
+      (statement) =>
+        ts.isExportDeclaration(statement) &&
+        statement.moduleSpecifier &&
+        ts.isStringLiteral(statement.moduleSpecifier) &&
+        statement.moduleSpecifier.text === modulePath &&
+        statement.exportClause &&
+        ts.isNamedExports(statement.exportClause) &&
+        statement.exportClause.elements.some(
+          (element) =>
+            (statement.isTypeOnly || element.isTypeOnly) &&
+            !element.propertyName &&
+            element.name.text === binding
+        )
+    );
+  }
+
+  function collectHelperCallSites(node, file) {
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === "normalizeWorkerRolePermissions"
+    ) {
+      helperCallSites.push({ file, text: node.parent.getText() });
+    }
+    ts.forEachChild(node, (child) => collectHelperCallSites(child, file));
+  }
+  collectHelperCallSites(primitivesAst, "rolePermissionsPrimitives.ts");
+  collectHelperCallSites(workerAst, "api-worker.ts");
+
+  if (workerAst.parseDiagnostics.length) astFailures.push("worker_parse_diagnostics");
+  if (primitivesAst.parseDiagnostics.length) astFailures.push("primitives_parse_diagnostics");
+  if (writeModelAst.parseDiagnostics.length) astFailures.push("write_model_parse_diagnostics");
+  if (
+    moduleSemanticDigest !==
+    "c4ec5bf6848ec7072ada091329d24d1f53c9f00cf1bde2ca88536a08d9cc2847"
+  ) astFailures.push("primitive_module_semantic_digest_mismatch");
+  if (parserBindingWriteReferences.length) {
+    astFailures.push("parser_binding_write_detected");
+  }
+  if (helperBindingWriteReferences.length) {
+    astFailures.push("helper_binding_write_detected");
+  }
+  if (!bindingWriteReferencesSelfTest()) {
+    astFailures.push("binding_write_reference_self_test_failed");
+  }
+  if (!typeOwnershipEvidence.valid) {
+    astFailures.push("canonical_type_ownership_invalid");
+  }
+  if (!vitestTestCaseEvidenceSelfTest()) {
+    astFailures.push("vitest_test_case_evidence_self_test_failed");
+  }
+  if (
+    helperCallSites.length !== 1 ||
+    helperCallSites[0].file !== "rolePermissionsPrimitives.ts"
+  ) {
+    astFailures.push(`helper_call_sites_invalid:${JSON.stringify(helperCallSites)}`);
+  }
+  for (const binding of ["normalizeWorkerRolePermissions", "rolePermissionsInputFromRequest"]) {
+    if (!hasNamedImport(
+      workerAst,
+      "./api-worker/rolePermissionsPrimitives",
+      binding,
+      false
+    )) astFailures.push(`worker_runtime_import_missing:${binding}`);
+  }
+  for (const typeName of ["EnterprisePermission", "WorkerRolePermissionsInput"]) {
+    if (hasNamedImport(
+      workerAst,
+      "./api-worker/rolePermissionsPrimitives",
+      typeName,
+      true
+    )) astFailures.push(`worker_unused_type_import_present:${typeName}`);
+  }
+  for (const binding of ["isRecord", "nonEmptyString"]) {
+    if (!hasNamedImport(primitivesAst, "./requestPrimitives", binding, false)) {
+      astFailures.push(`primitives_runtime_import_missing:${binding}`);
+    }
+  }
+  if (!hasNamedImport(
+    primitivesAst,
+    "./workerErrors",
+    "WorkerAuthorizationError",
+    false
+  )) astFailures.push("primitives_worker_error_import_missing");
+  if (!hasNamedImport(
+    writeModelAst,
+    "./rolePermissionsPrimitives",
+    "WorkerRolePermissionsInput",
+    true
+  )) astFailures.push("write_model_type_import_missing");
+  if (!hasTypeReExport(
+    writeModelAst,
+    "./rolePermissionsPrimitives",
+    "WorkerRolePermissionsInput"
+  )) astFailures.push("write_model_type_reexport_missing");
+
+  const expectedDeclarationDigests = {
+    EnterprisePermission:
+      "3d4743651b9c147991c03ee235aa3fff84687d0bb490db1af1df61e042d5adc6",
+    WorkerRolePermissionsInput:
+      "af70bd81812202d5eed5625dd18d5331dcbf5399129605470d6d63c3f959a9ad",
+    normalizeWorkerRolePermissions:
+      "c8690dfe5102fca2fbbd5fc8e1442c9fa04b42459f6df65e42a3a50ab2147166",
+    rolePermissionsInputFromRequest:
+      "0a2859c6ea2bb89ef0eea7ba853814272918eb3227a56f30347494d66a38461c"
+  };
+  const printer = ts.createPrinter({
+    newLine: ts.NewLineKind.LineFeed,
+    removeComments: true
+  });
+
+  function declarationDigest(name) {
+    const declaration = primitivesAst.statements.find(
+      (statement) =>
+        (ts.isFunctionDeclaration(statement) || ts.isTypeAliasDeclaration(statement)) &&
+        statement.name?.text === name
+    );
+    if (!declaration) return undefined;
+    const normalized = printer
+      .printNode(ts.EmitHint.Unspecified, declaration, primitivesAst)
+      .replace(/^export /, "");
+    return createHash("sha256").update(normalized).digest("hex");
+  }
+  for (const [name, expectedDigest] of Object.entries(expectedDeclarationDigests)) {
+    if (declarationDigest(name) !== expectedDigest) {
+      astFailures.push(`declaration_digest_mismatch:${name}`);
+    }
+  }
+
+  const routeWiringInput = {
+    optionName: "rolePermissionsInputFromRequest",
+    parserImportBindings: [
+      "normalizeWorkerRolePermissions",
+      "rolePermissionsInputFromRequest"
+    ],
+    parserModulePath: "./api-worker/rolePermissionsPrimitives",
+    parserName: "rolePermissionsInputFromRequest",
+    registrarModulePath: "./api-worker/accessControlWriteRoutes",
+    registrarName: "registerWorkerAccessControlWriteRoutes"
+  };
+  if (!hasExactWorkerRouteParserWiring(apiWorkerSource, routeWiringInput)) {
+    astFailures.push("route_wiring_missing");
+  }
+
+  const fixtureImports = `import { registerWorkerAccessControlWriteRoutes } from "./api-worker/accessControlWriteRoutes";
+import { normalizeWorkerRolePermissions, rolePermissionsInputFromRequest } from "./api-worker/rolePermissionsPrimitives";`;
+  const invalidRouteFixtures = [
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerAccessControlWriteRoutes(app, { rolePermissionsInputFromRequest: wrongParser }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerAccessControlWriteRoutes(app, { rolePermissionsInputFromRequest: rolePermissionsInputFromRequest }); registerWorkerAccessControlWriteRoutes(app, { rolePermissionsInputFromRequest: rolePermissionsInputFromRequest }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerAccessControlWriteRoutes(app, { rolePermissionsInputFromRequest: rolePermissionsInputFromRequest, ...{ rolePermissionsInputFromRequest: wrongParser } }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerAccessControlWriteRoutes(app, { rolePermissionsInputFromRequest: rolePermissionsInputFromRequest, ["rolePermissionsInput" + "FromRequest"]: wrongParser }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerAccessControlWriteRoutes(app, { rolePermissionsInputFromRequest }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerAccessControlWriteRoutes(app, { rolePermissionsInputFromRequest() { return rolePermissionsInputFromRequest(new Request("https://example.test")); } }); return app; }`,
+    `import * as routes from "./api-worker/accessControlWriteRoutes";\nimport * as parsers from "./api-worker/rolePermissionsPrimitives";\nfunction createApiWorkerApp() { const app = {}; routes.registerWorkerAccessControlWriteRoutes(app, { rolePermissionsInputFromRequest: parsers.rolePermissionsInputFromRequest }); return app; }`,
+    `async function createApiWorkerApp() { const app = {}; const routes = await import("./api-worker/accessControlWriteRoutes"); const parsers = await import("./api-worker/rolePermissionsPrimitives"); routes.registerWorkerAccessControlWriteRoutes(app, { rolePermissionsInputFromRequest: parsers.rolePermissionsInputFromRequest }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; if (Math.random()) return app; registerWorkerAccessControlWriteRoutes(app, { rolePermissionsInputFromRequest: rolePermissionsInputFromRequest }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; return app; registerWorkerAccessControlWriteRoutes(app, { rolePermissionsInputFromRequest: rolePermissionsInputFromRequest }); }`
+  ];
+  for (const source of invalidRouteFixtures) {
+    if (hasExactWorkerRouteParserWiring(source, routeWiringInput)) {
+      astFailures.push("route_wiring_negative_fixture_false_positive");
+    }
+  }
+
+  const registrarCallGraph = routeRegistrarCallGraphEvidence({
+    registrarExportName: "registerWorkerAccessControlWriteRoutes",
+    registrarModuleFileName: "accessControlWriteRoutes.ts"
+  });
+  if (!registrarCallGraph.valid) {
+    astFailures.push(
+      `registrar_call_graph_invalid:${registrarCallGraph.callSites.length}:${registrarCallGraph.valueReferences.length}:${registrarCallGraph.moduleReferences.length}:${registrarCallGraph.unexpectedModuleReferences.length}:${registrarCallGraph.dynamicModuleAccesses.length}:${registrarCallGraph.forbiddenRequireReferences.length}`
+    );
+  }
+
+  if (
+    astFailures.length ||
+    missingPrimitivesFragments.length ||
+    missingWorkerFragments.length ||
+    !testDeclarationEvidence.valid ||
+    !testExecutionEvidence.valid ||
+    unsafeWorkerFragments.length ||
+    unsafeWriteModelFragments.length
+  ) {
+    return failed("cloudflare-api-worker-role-permissions-primitives-boundary", {
+      astFailures,
+      helperBindingWriteReferences,
+      helperCallSites,
+      missingPrimitivesFragments,
+      missingWorkerFragments,
+      moduleSemanticDigest,
+      parserBindingWriteReferences,
+      testDeclarationEvidence,
+      testExecutionEvidence,
+      typeOwnershipEvidence,
+      unsafeWorkerFragments,
+      unsafeWriteModelFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-role-permissions-primitives-boundary", {
+    astValidated: true,
+    bindingWriteSelfTestValidated: bindingWriteReferencesSelfTest(),
+    declarationDigests: Object.keys(expectedDeclarationDigests).length,
+    dynamicModuleClassifierValidated: registrarCallGraph.dynamicModuleClassifierValidated,
+    esmOnlyRequirePolicyValidated: registrarCallGraph.esmOnlyRequirePolicyValidated,
+    helperCallSitesValidated: helperCallSites.length,
+    moduleSemanticDigest,
+    registrarCallSites: registrarCallGraph.callSites.length,
+    registrarModuleReferences: registrarCallGraph.moduleReferences.length,
+    registrarValueReferences: registrarCallGraph.valueReferences.length,
+    testCasesValidated: testExecutionEvidence.executedTestCount,
+    testEvidenceSelfTestValidated: vitestTestCaseEvidenceSelfTest(),
+    typeReferencesValidated: typeOwnershipEvidence.canonicalReferenceCount,
+    wrappedTypeReferencesValidated:
+      typeOwnershipEvidence.wrappedCanonicalTypeUseSites.length,
+    wrappedTypeUseSiteEvidenceSelfTestValidated:
+      typeOwnershipEvidence.wrappedTypeUseSiteEvidenceSelfTestValidated,
+    module: path.relative(rootDir, apiWorkerRolePermissionsPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerRolePermissionsPrimitivesTestPath)
+  });
+}
+
 
 function checkApiWorkerAssignmentSubmissionPrimitivesBoundary(
   apiWorkerSource,
@@ -23387,6 +23776,8 @@ async function main() {
     apiWorkerAccessReviewCompletionPrimitivesTestSource,
     apiWorkerUserRolesPrimitivesSource,
     apiWorkerUserRolesPrimitivesTestSource,
+    apiWorkerRolePermissionsPrimitivesSource,
+    apiWorkerRolePermissionsPrimitivesTestSource,
     apiWorkerAssignmentSubmissionPrimitivesSource,
     apiWorkerAssignmentSubmissionPrimitivesTestSource,
     apiWorkerAssignmentSubmissionReviewPrimitivesSource,
@@ -23701,6 +24092,8 @@ async function main() {
       fs.readFile(apiWorkerAccessReviewCompletionPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerUserRolesPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerUserRolesPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerRolePermissionsPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerRolePermissionsPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAssignmentSubmissionPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerAssignmentSubmissionPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAssignmentSubmissionReviewPrimitivesPath, "utf8"),
@@ -23796,6 +24189,7 @@ async function main() {
     apiWorkerAccessReviewHardeningPrimitivesSource,
     apiWorkerAccessReviewCompletionPrimitivesSource,
     apiWorkerUserRolesPrimitivesSource,
+    apiWorkerRolePermissionsPrimitivesSource,
     apiWorkerAssignmentSubmissionPrimitivesSource,
     apiWorkerAssignmentSubmissionReviewPrimitivesSource,
     apiWorkerTemplateAssignmentPrimitivesSource,
@@ -24217,6 +24611,13 @@ async function main() {
       apiWorkerUserAccessControlWriteModelSource,
       apiWorkerUserRolesPrimitivesSource,
       apiWorkerUserRolesPrimitivesTestSource,
+      behaviorReport
+    ),
+    checkApiWorkerRolePermissionsPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerUserAccessControlWriteModelSource,
+      apiWorkerRolePermissionsPrimitivesSource,
+      apiWorkerRolePermissionsPrimitivesTestSource,
       behaviorReport
     ),
     checkApiWorkerAssignmentSubmissionPrimitivesBoundary(
