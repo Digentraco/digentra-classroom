@@ -32,6 +32,14 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `50d4505` recorded Slice S44x continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `4b42cee` AI safety hardening primitive, direct shared secret-guard
+  composition proof, 29,100 line ratchet, local verification evidence, and
+  no-remote-state boundary survive context compaction and satisfy the
+  continuity-ledger gate.
+
 - 2026-07-10: Commit `4b42cee` completed Slice S44x by extracting
   `WorkerAiSafetyHardeningInput`, `aiSafetyHardeningReviewNote`, and the request
   parser into `cloudflare/api-worker/aiSafetyHardeningPrimitives.ts` while
