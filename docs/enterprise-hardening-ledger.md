@@ -32,6 +32,51 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `7e21736` completed Slice S44ag by extracting
+  `WorkerAssignmentSubmissionReviewRubricScoreInput`,
+  `WorkerAssignmentSubmissionReviewInput`, strict score and optional-boolean
+  validators, rubric-score parsing, and the bounded review JSON parser into
+  `cloudflare/api-worker/assignmentSubmissionReviewPrimitives.ts` (136 lines).
+  The module reuses the canonical submission error/text/identifier helpers.
+  `submissionWriteModel.ts` consumes the review input through a type-only import
+  and re-exports both review types; the shell now imports only the submission
+  and review parsers into their existing route options.
+
+  `assignmentSubmissionReviewPrimitives.test.ts` captured RED on the missing
+  module and added 10 direct tests covering strict finite numeric bounds,
+  optional boolean non-coercion, rubric normalization and exact nested keys,
+  optional feedback omission, complete/minimal review payloads, exact 1,200/
+  300/160-character and 8-item maxima, score-to-max-score policy, malformed/
+  non-object/non-JSON/unknown input, and exact/oversized declared and actual
+  8,192-character bodies. The fail-closed boundary gate registers the test,
+  includes the primitive in combined Worker source, prevents duplicate shell/
+  write-model ownership, tightens S44af helper imports/call counts to zero, and
+  proves canonical type-only ownership plus exact route/parser wiring.
+
+  Independent review iteratively found seven P3 verifier false-positive or
+  provenance gaps; all were closed before commit. The final gate requires one
+  exact route registration, pure exact-key conjunctions over the authoritative
+  `value`/`parsed` object, a top-level rejecting `if` with a direct canonical
+  throw, and hard-coded SHA-256 digests over TypeScript-printer-normalized
+  versions of all four moved functions and both moved types. Synthetic fixtures
+  reject wrong/duplicate route parsers, expanded keys, ignored predicates,
+  nested conditional throws, swallowed throws, wrong `Object.keys` targets,
+  and early-return bypasses. Final follow-up review found no P1-P3 findings.
+
+  Local verification passed: focused primitive/route/write-model tests 93/93,
+  `npm run typecheck`, `npm run verify:cloudflare-api-worker` 107/107 with 212
+  behavior files / 3,219 tests, full `npm test` 643 files / 5,885 tests, lint
+  with 0 errors / 0 warnings, SAST/SARIF with 0 results, warnings, secret
+  findings, unsafe URIs, or violations, `npm run verify:enterprise-route-auth`
+  with 138/138 protected routes and no violations,
+  `npm audit --audit-level=moderate` with 0 vulnerabilities, exact AST parity
+  for four functions and two types, 639 shell functions / 288 aliases / 0
+  zero-consumer aliases / 0 classes, and diff checks. The shell reached 28,195
+  lines and the ratchet tightened from 28,400 to 28,200. No SQL, auth, tenant/
+  RLS, route guard order, transaction, review mutation, evidence, audit,
+  response behavior, Cloudflare state, credentials, production deployment, or
+  managed PostgreSQL smoke changed. Live production evidence remains pending.
+
 - 2026-07-10: Commit `59c3279` recorded Slice S44af continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the
