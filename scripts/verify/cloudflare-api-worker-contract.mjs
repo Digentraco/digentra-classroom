@@ -16,7 +16,7 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Revalidated at Slice S44am (2026-07-10): verifier count 27,782 lines.
+// Revalidated at Slice S44an (2026-07-10): verifier count 27,722 lines.
 const apiWorkerMaxLines = 28000;
 const enterpriseApiContractPath = path.join(
   rootDir,
@@ -1550,6 +1550,18 @@ const apiWorkerUserDeprovisionPrimitivesTestPath = path.join(
   "api-worker",
   "userDeprovisionPrimitives.test.ts"
 );
+const apiWorkerLaunchSlaMonitorPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "launchSlaMonitorPrimitives.ts"
+);
+const apiWorkerLaunchSlaMonitorPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "launchSlaMonitorPrimitives.test.ts"
+);
 const apiWorkerAssignmentSubmissionPrimitivesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1982,6 +1994,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "policyViolationStatusPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "policyViolationWorkOrderPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "userDeprovisionPrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "launchSlaMonitorPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "assignmentSubmissionPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "assignmentSubmissionReviewPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "templateAssignmentPrimitives.test.ts"),
@@ -7319,7 +7332,7 @@ function checkApiWorkerLaunchInputPrimitivesBoundary(
     unsafeWriteModelFragments.length ||
     missingPrimitivesFragments.length ||
     missingTestFragments.length ||
-    launchInputSafeTextReferenceCount !== 11
+    launchInputSafeTextReferenceCount !== 10
   ) {
     return failed("cloudflare-api-worker-launch-input-primitives-boundary", {
       launchInputSafeTextReferenceCount,
@@ -15089,6 +15102,334 @@ import { userDeprovisionInputFromRequest } from "./api-worker/userDeprovisionPri
   });
 }
 
+function checkApiWorkerLaunchSlaMonitorPrimitivesBoundary(
+  apiWorkerSource,
+  launchWorkOrderWriteModelSource,
+  launchSlaMonitorPrimitivesSource,
+  launchSlaMonitorPrimitivesTestSource,
+  behaviorReport
+) {
+  const forbiddenWorkerFragments = [
+    "type LaunchSlaMonitorTrigger =",
+    "type WorkerLaunchSlaMonitorInput =",
+    "async function launchSlaMonitorInputFromRequest("
+  ];
+  const requiredWorkerFragments = [
+    "./api-worker/launchSlaMonitorPrimitives",
+    "inputFromRequest: launchSlaMonitorInputFromRequest"
+  ];
+  const requiredPrimitivesFragments = [
+    "./launchInputPrimitives",
+    "./requestPrimitives",
+    "./workerErrors",
+    "export type LaunchSlaMonitorTrigger = \"manual\" | \"scheduled\";",
+    "export type WorkerLaunchSlaMonitorInput =",
+    "export async function launchSlaMonitorInputFromRequest(",
+    "Number(contentLength) > 4096",
+    "contentType.includes(\"application/json\")",
+    "rawBody.length > 4096",
+    "key !== \"trigger\"",
+    "key !== \"note\"",
+    "launchInputSafeText(parsed.note, 500)",
+    "trigger !== \"manual\"",
+    "trigger !== \"scheduled\"",
+    "typeof parsed.note !== \"string\"",
+    "trigger as LaunchSlaMonitorTrigger",
+    "new WorkerAuthorizationError(400, \"invalid_request_body\")"
+  ];
+  const testSuiteTitle = "Worker launch SLA monitor primitives";
+  const requiredTestTitles = [
+    "accepts empty, manual, and scheduled monitor commands",
+    "accepts blank and exact 500-character notes",
+    "rejects unsupported trigger values",
+    "rejects non-string, oversized, and control-character notes",
+    "rejects unknown keys, identity injection, arrays, and malformed JSON",
+    "rejects non-JSON content and oversized declared or actual bodies",
+    "accepts missing content type and exactly 4096 body characters",
+    "accepts the exact declared content length boundary"
+  ];
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingWorkerFragments = requiredWorkerFragments.filter((fragment) =>
+    !apiWorkerSource.includes(fragment)
+  );
+  const missingPrimitivesFragments = requiredPrimitivesFragments.filter(
+    (fragment) => !launchSlaMonitorPrimitivesSource.includes(fragment)
+  );
+  const testFilePath = path.join(
+    "cloudflare",
+    "api-worker",
+    "launchSlaMonitorPrimitives.test.ts"
+  );
+  const testDeclarationEvidence = executableVitestTestDeclarationEvidence({
+    expectedSemanticDigest:
+      "d3b33bea943b62562aba66018e5fe21098c93dce6ec28175f809a2dd277fa57d",
+    parserModulePath: "./launchSlaMonitorPrimitives",
+    parserName: "launchSlaMonitorInputFromRequest",
+    suiteTitle: testSuiteTitle,
+    testFilePath,
+    testSource: launchSlaMonitorPrimitivesTestSource,
+    testTitles: requiredTestTitles
+  });
+  const testExecutionEvidence = executedVitestTestCaseEvidence(behaviorReport, {
+    suiteTitle: testSuiteTitle,
+    testFilePath,
+    testTitles: requiredTestTitles
+  });
+  const unsafeWriteModelFragments = [
+    "type LaunchSlaMonitorTrigger =",
+    "type WorkerLaunchSlaMonitorInput ="
+  ].filter((fragment) => launchWorkOrderWriteModelSource.includes(fragment));
+  const workerAst = ts.createSourceFile(
+    "cloudflare/api-worker.ts",
+    apiWorkerSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const primitivesAst = ts.createSourceFile(
+    "cloudflare/api-worker/launchSlaMonitorPrimitives.ts",
+    launchSlaMonitorPrimitivesSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const moduleSemanticDigest = semanticTypescriptSourceDigest(
+    launchSlaMonitorPrimitivesSource,
+    "cloudflare/api-worker/launchSlaMonitorPrimitives.ts"
+  );
+  const parserBindingWriteReferences = bindingWriteReferences(
+    primitivesAst,
+    "launchSlaMonitorInputFromRequest"
+  );
+  const writeModelAst = ts.createSourceFile(
+    "cloudflare/api-worker/launchWorkOrderWriteModel.ts",
+    launchWorkOrderWriteModelSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const typeOwnershipEvidence = canonicalCloudflareTypeOwnershipEvidence({
+    canonicalModulePath: path.join(
+      "cloudflare",
+      "api-worker",
+      "launchSlaMonitorPrimitives.ts"
+    ),
+    consumerTypeUseSites: {
+      [path.join("cloudflare", "api-worker", "launchWorkOrderWriteModel.ts")]: [
+        "FunctionDeclaration:createLaunchWorkOrderWriteModel#implementation/TypeLiteral/MethodSignature:runLaunchSlaMonitorInPostgres#signature/Parameter:input/TypeLiteral/PropertySignature:requestBody",
+        "FunctionDeclaration:createLaunchWorkOrderWriteModel#implementation/Block/FunctionDeclaration:runLaunchSlaMonitorInPostgres#implementation/Parameter:input/TypeLiteral/PropertySignature:requestBody"
+      ]
+    },
+    typeName: "WorkerLaunchSlaMonitorInput"
+  });
+  const astFailures = [];
+
+  function hasNamedImport(ast, modulePath, binding, typeOnly) {
+    return ast.statements.some(
+      (statement) =>
+        ts.isImportDeclaration(statement) &&
+        ts.isStringLiteral(statement.moduleSpecifier) &&
+        statement.moduleSpecifier.text === modulePath &&
+        statement.importClause?.namedBindings &&
+        ts.isNamedImports(statement.importClause.namedBindings) &&
+        statement.importClause.namedBindings.elements.some(
+          (element) =>
+            (statement.importClause.isTypeOnly || element.isTypeOnly) === typeOnly &&
+            !element.propertyName &&
+            element.name.text === binding
+        )
+    );
+  }
+
+  function hasTypeReExport(ast, modulePath, binding) {
+    return ast.statements.some(
+      (statement) =>
+        ts.isExportDeclaration(statement) &&
+        statement.moduleSpecifier &&
+        ts.isStringLiteral(statement.moduleSpecifier) &&
+        statement.moduleSpecifier.text === modulePath &&
+        statement.exportClause &&
+        ts.isNamedExports(statement.exportClause) &&
+        statement.exportClause.elements.some(
+          (element) =>
+            (statement.isTypeOnly || element.isTypeOnly) &&
+            !element.propertyName &&
+            element.name.text === binding
+        )
+    );
+  }
+
+  if (workerAst.parseDiagnostics.length) astFailures.push("worker_parse_diagnostics");
+  if (primitivesAst.parseDiagnostics.length) astFailures.push("primitives_parse_diagnostics");
+  if (
+    moduleSemanticDigest !==
+    "6b79cdc6785a5d2a9e3dc832ac87a8572f895be3e96ed2f9803d47f89d5a924f"
+  ) astFailures.push("primitive_module_semantic_digest_mismatch");
+  if (parserBindingWriteReferences.length) {
+    astFailures.push("parser_binding_write_detected");
+  }
+  if (!bindingWriteReferencesSelfTest()) {
+    astFailures.push("binding_write_reference_self_test_failed");
+  }
+  if (writeModelAst.parseDiagnostics.length) astFailures.push("write_model_parse_diagnostics");
+  if (!typeOwnershipEvidence.valid) {
+    astFailures.push("canonical_type_ownership_invalid");
+  }
+  if (!vitestTestCaseEvidenceSelfTest()) {
+    astFailures.push("vitest_test_case_evidence_self_test_failed");
+  }
+  if (!hasNamedImport(
+    workerAst,
+    "./api-worker/launchSlaMonitorPrimitives",
+    "launchSlaMonitorInputFromRequest",
+    false
+  )) astFailures.push("worker_runtime_import_missing");
+  for (const typeName of ["LaunchSlaMonitorTrigger", "WorkerLaunchSlaMonitorInput"]) {
+    if (hasNamedImport(
+      workerAst,
+      "./api-worker/launchSlaMonitorPrimitives",
+      typeName,
+      true
+    )) astFailures.push(`worker_unused_type_import_present:${typeName}`);
+  }
+  for (const [modulePath, binding] of [
+    ["./launchInputPrimitives", "launchInputSafeText"],
+    ["./requestPrimitives", "isRecord"],
+    ["./workerErrors", "WorkerAuthorizationError"]
+  ]) {
+    if (!hasNamedImport(primitivesAst, modulePath, binding, false)) {
+      astFailures.push(`primitives_runtime_import_missing:${modulePath}:${binding}`);
+    }
+  }
+  for (const typeName of ["LaunchSlaMonitorTrigger", "WorkerLaunchSlaMonitorInput"]) {
+    if (!hasNamedImport(
+      writeModelAst,
+      "./launchSlaMonitorPrimitives",
+      typeName,
+      true
+    )) astFailures.push(`write_model_type_import_missing:${typeName}`);
+    if (!hasTypeReExport(
+      writeModelAst,
+      "./launchSlaMonitorPrimitives",
+      typeName
+    )) astFailures.push(`write_model_type_reexport_missing:${typeName}`);
+  }
+
+  const expectedDeclarationDigests = {
+    LaunchSlaMonitorTrigger:
+      "45bb24d75085a58bea4a022ace898bd9886f010d5079f5021db6a120e918d1c2",
+    WorkerLaunchSlaMonitorInput:
+      "75a5070e92c4191409fc28705a18b4d0b659d68ed6c73ae9cd2796ec03e28a69",
+    launchSlaMonitorInputFromRequest:
+      "949a02e4ea3cd86bb6cdc6157daccbded8bbe36775fdc18b216b8a89c8664275"
+  };
+  const printer = ts.createPrinter({
+    newLine: ts.NewLineKind.LineFeed,
+    removeComments: true
+  });
+
+  function declarationDigest(name) {
+    const declaration = primitivesAst.statements.find(
+      (statement) =>
+        (ts.isFunctionDeclaration(statement) || ts.isTypeAliasDeclaration(statement)) &&
+        statement.name?.text === name
+    );
+    if (!declaration) return undefined;
+    const normalized = printer
+      .printNode(ts.EmitHint.Unspecified, declaration, primitivesAst)
+      .replace(/^export /, "");
+    return createHash("sha256").update(normalized).digest("hex");
+  }
+  for (const [name, expectedDigest] of Object.entries(expectedDeclarationDigests)) {
+    if (declarationDigest(name) !== expectedDigest) {
+      astFailures.push(`declaration_digest_mismatch:${name}`);
+    }
+  }
+
+  const routeWiringInput = {
+    optionName: "inputFromRequest",
+    parserModulePath: "./api-worker/launchSlaMonitorPrimitives",
+    parserName: "launchSlaMonitorInputFromRequest",
+    registrarModulePath: "./api-worker/launchWorkOrderSlaMonitorWriteRoutes",
+    registrarName: "registerWorkerLaunchWorkOrderSlaMonitorWriteRoutes"
+  };
+  if (!hasExactWorkerRouteParserWiring(apiWorkerSource, routeWiringInput)) {
+    astFailures.push("route_wiring_missing");
+  }
+
+  const fixtureImports = `import { registerWorkerLaunchWorkOrderSlaMonitorWriteRoutes } from "./api-worker/launchWorkOrderSlaMonitorWriteRoutes";
+import { launchSlaMonitorInputFromRequest } from "./api-worker/launchSlaMonitorPrimitives";`;
+  const invalidRouteFixtures = [
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerLaunchWorkOrderSlaMonitorWriteRoutes(app, { inputFromRequest: wrongParser }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerLaunchWorkOrderSlaMonitorWriteRoutes(app, { inputFromRequest: launchSlaMonitorInputFromRequest }); registerWorkerLaunchWorkOrderSlaMonitorWriteRoutes(app, { inputFromRequest: launchSlaMonitorInputFromRequest }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerLaunchWorkOrderSlaMonitorWriteRoutes(app, { inputFromRequest: launchSlaMonitorInputFromRequest, ...{ inputFromRequest: wrongParser } }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerLaunchWorkOrderSlaMonitorWriteRoutes(app, { inputFromRequest: launchSlaMonitorInputFromRequest, ["inputFrom" + "Request"]: wrongParser }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; const inputFromRequest = launchSlaMonitorInputFromRequest; registerWorkerLaunchWorkOrderSlaMonitorWriteRoutes(app, { inputFromRequest }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerLaunchWorkOrderSlaMonitorWriteRoutes(app, { inputFromRequest() { return launchSlaMonitorInputFromRequest(new Request("https://example.test")); } }); return app; }`,
+    `import * as routes from "./api-worker/launchWorkOrderSlaMonitorWriteRoutes";\nimport * as parsers from "./api-worker/launchSlaMonitorPrimitives";\nfunction createApiWorkerApp() { const app = {}; routes.registerWorkerLaunchWorkOrderSlaMonitorWriteRoutes(app, { inputFromRequest: parsers.launchSlaMonitorInputFromRequest }); return app; }`,
+    `async function createApiWorkerApp() { const app = {}; const routes = await import("./api-worker/launchWorkOrderSlaMonitorWriteRoutes"); const parsers = await import("./api-worker/launchSlaMonitorPrimitives"); routes.registerWorkerLaunchWorkOrderSlaMonitorWriteRoutes(app, { inputFromRequest: parsers.launchSlaMonitorInputFromRequest }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; if (Math.random()) return app; registerWorkerLaunchWorkOrderSlaMonitorWriteRoutes(app, { inputFromRequest: launchSlaMonitorInputFromRequest }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; return app; registerWorkerLaunchWorkOrderSlaMonitorWriteRoutes(app, { inputFromRequest: launchSlaMonitorInputFromRequest }); }`
+  ];
+  for (const source of invalidRouteFixtures) {
+    if (hasExactWorkerRouteParserWiring(source, routeWiringInput)) {
+      astFailures.push("route_wiring_negative_fixture_false_positive");
+    }
+  }
+
+  const registrarCallGraph = routeRegistrarCallGraphEvidence({
+    registrarExportName: "registerWorkerLaunchWorkOrderSlaMonitorWriteRoutes",
+    registrarModuleFileName: "launchWorkOrderSlaMonitorWriteRoutes.ts"
+  });
+  if (!registrarCallGraph.valid) {
+    astFailures.push(
+      `registrar_call_graph_invalid:${registrarCallGraph.callSites.length}:${registrarCallGraph.valueReferences.length}:${registrarCallGraph.moduleReferences.length}:${registrarCallGraph.unexpectedModuleReferences.length}:${registrarCallGraph.dynamicModuleAccesses.length}:${registrarCallGraph.forbiddenRequireReferences.length}`
+    );
+  }
+
+  if (
+    astFailures.length ||
+    missingWorkerFragments.length ||
+    missingPrimitivesFragments.length ||
+    !testDeclarationEvidence.valid ||
+    !testExecutionEvidence.valid ||
+    unsafeWorkerFragments.length ||
+    unsafeWriteModelFragments.length
+  ) {
+    return failed("cloudflare-api-worker-launch-sla-monitor-primitives-boundary", {
+      astFailures,
+      missingPrimitivesFragments,
+      missingWorkerFragments,
+      moduleSemanticDigest,
+      parserBindingWriteReferences,
+      testDeclarationEvidence,
+      testExecutionEvidence,
+      typeOwnershipEvidence,
+      unsafeWorkerFragments,
+      unsafeWriteModelFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-launch-sla-monitor-primitives-boundary", {
+    astValidated: true,
+    bindingWriteSelfTestValidated: bindingWriteReferencesSelfTest(),
+    declarationDigests: Object.keys(expectedDeclarationDigests).length,
+    dynamicModuleClassifierValidated: registrarCallGraph.dynamicModuleClassifierValidated,
+    esmOnlyRequirePolicyValidated: registrarCallGraph.esmOnlyRequirePolicyValidated,
+    moduleSemanticDigest,
+    registrarCallSites: registrarCallGraph.callSites.length,
+    registrarModuleReferences: registrarCallGraph.moduleReferences.length,
+    registrarValueReferences: registrarCallGraph.valueReferences.length,
+    testCasesValidated: testExecutionEvidence.executedTestCount,
+    testEvidenceSelfTestValidated: vitestTestCaseEvidenceSelfTest(),
+    typeReferencesValidated: typeOwnershipEvidence.canonicalReferenceCount,
+    module: path.relative(rootDir, apiWorkerLaunchSlaMonitorPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerLaunchSlaMonitorPrimitivesTestPath)
+  });
+}
+
 
 function checkApiWorkerAssignmentSubmissionPrimitivesBoundary(
   apiWorkerSource,
@@ -20825,6 +21166,8 @@ async function main() {
     apiWorkerPolicyViolationWorkOrderPrimitivesTestSource,
     apiWorkerUserDeprovisionPrimitivesSource,
     apiWorkerUserDeprovisionPrimitivesTestSource,
+    apiWorkerLaunchSlaMonitorPrimitivesSource,
+    apiWorkerLaunchSlaMonitorPrimitivesTestSource,
     apiWorkerAssignmentSubmissionPrimitivesSource,
     apiWorkerAssignmentSubmissionPrimitivesTestSource,
     apiWorkerAssignmentSubmissionReviewPrimitivesSource,
@@ -21127,6 +21470,8 @@ async function main() {
       fs.readFile(apiWorkerPolicyViolationWorkOrderPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerUserDeprovisionPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerUserDeprovisionPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerLaunchSlaMonitorPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerLaunchSlaMonitorPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAssignmentSubmissionPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerAssignmentSubmissionPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAssignmentSubmissionReviewPrimitivesPath, "utf8"),
@@ -21216,6 +21561,7 @@ async function main() {
     apiWorkerPolicyViolationStatusPrimitivesSource,
     apiWorkerPolicyViolationWorkOrderPrimitivesSource,
     apiWorkerUserDeprovisionPrimitivesSource,
+    apiWorkerLaunchSlaMonitorPrimitivesSource,
     apiWorkerAssignmentSubmissionPrimitivesSource,
     apiWorkerAssignmentSubmissionReviewPrimitivesSource,
     apiWorkerTemplateAssignmentPrimitivesSource,
@@ -21589,6 +21935,13 @@ async function main() {
       apiWorkerUserAccessControlWriteModelSource,
       apiWorkerUserDeprovisionPrimitivesSource,
       apiWorkerUserDeprovisionPrimitivesTestSource,
+      behaviorReport
+    ),
+    checkApiWorkerLaunchSlaMonitorPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerLaunchWorkOrderWriteModelSource,
+      apiWorkerLaunchSlaMonitorPrimitivesSource,
+      apiWorkerLaunchSlaMonitorPrimitivesTestSource,
       behaviorReport
     ),
     checkApiWorkerAssignmentSubmissionPrimitivesBoundary(

@@ -2,6 +2,15 @@ import type { QueryResultRow } from "pg";
 import { nonEmptyString } from "./requestPrimitives";
 import type { PostgresClientLike } from "./postgresTransaction";
 import { withWorkerPostgresTransaction } from "./postgresTransaction";
+import type {
+  LaunchSlaMonitorTrigger,
+  WorkerLaunchSlaMonitorInput
+} from "./launchSlaMonitorPrimitives";
+
+export type {
+  LaunchSlaMonitorTrigger,
+  WorkerLaunchSlaMonitorInput
+} from "./launchSlaMonitorPrimitives";
 
 /**
  * Slice S26 (`launchWorkOrderWriteModel.ts`) extracts the launch work-order
@@ -29,7 +38,6 @@ export type LaunchWorkOrderSlaEventType =
   | "due_date_changed";
 export type OrganizationUnitType = "district" | "school" | "department";
 export type OrganizationUnitStatus = "implementation" | "active" | "paused" | "archived";
-export type LaunchSlaMonitorTrigger = "manual" | "scheduled";
 export type LaunchSlaMonitorStatus = "completed" | "skipped" | "failed";
 export type WorkerLaunchWorkOrderSlaReviewEventType = Exclude<
   LaunchWorkOrderSlaEventType,
@@ -130,11 +138,6 @@ export type WorkerLaunchWorkOrderSlaReviewInput = {
   dueSoonHours?: number;
   escalateOverdueHours?: number;
   note?: string;
-};
-
-export type WorkerLaunchSlaMonitorInput = {
-  note?: string;
-  trigger?: LaunchSlaMonitorTrigger;
 };
 
 export type WorkerLaunchWorkOrderSlaState = {
