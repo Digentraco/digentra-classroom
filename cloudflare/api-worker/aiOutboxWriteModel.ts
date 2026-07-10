@@ -6,16 +6,13 @@ import {
   type WorkerEnterpriseOutboxEvent
 } from "./aiOutboxEventPrimitives";
 import type { AiOutboxClaimInput } from "./aiOutboxClaimPrimitives";
+import type { AiOutboxDispatchResultInput } from "./aiOutboxDispatchResultPrimitives";
 
 export type { AiOutboxClaimInput } from "./aiOutboxClaimPrimitives";
-
-export type AiOutboxDispatchResultOutcome = "sent" | "retrying" | "failed";
-
-export type AiOutboxDispatchResultInput = {
-  errorMessage?: string;
-  outcome: AiOutboxDispatchResultOutcome;
-  retryAfterSeconds: number;
-};
+export type {
+  AiOutboxDispatchResultInput,
+  AiOutboxDispatchResultOutcome
+} from "./aiOutboxDispatchResultPrimitives";
 
 export type AiOutboxWriteModelAuthorizationStatus = 404;
 

@@ -27,10 +27,8 @@ import { registerWorkerAiMediaWriteRoutes } from "./api-worker/aiMediaWriteRoute
 import { registerWorkerAiOperationsReadRoutes } from "./api-worker/aiOperationsReadRoutes";
 import { registerWorkerAiOutboxReadRoutes } from "./api-worker/aiOutboxReadRoutes";
 import { registerWorkerAiOutboxClaimWriteRoutes } from "./api-worker/aiOutboxClaimWriteRoutes";
-import {
-  aiOutboxClaimInputFromRequest,
-  boundedIntegerBodyField
-} from "./api-worker/aiOutboxClaimPrimitives";
+import { aiOutboxClaimInputFromRequest } from "./api-worker/aiOutboxClaimPrimitives";
+import { aiOutboxDispatchResultInputFromRequest } from "./api-worker/aiOutboxDispatchResultPrimitives";
 import { registerWorkerAiOutboxDispatchResultWriteRoutes } from "./api-worker/aiOutboxDispatchResultWriteRoutes";
 import { registerWorkerAiOutboxDispatchWriteRoutes } from "./api-worker/aiOutboxDispatchWriteRoutes";
 import { registerWorkerAiOutboxRetryWriteRoutes } from "./api-worker/aiOutboxRetryWriteRoutes";
@@ -649,7 +647,6 @@ type AiSafetyFlagSeverity = "info" | "warning" | "critical";
 type AiSafetyModelProvider = "demo" | "openai" | "fal" | "google" | "fallback";
 type EnterpriseAiProviderKey = "openai" | "fal" | "google";
 type EnterpriseOutboxEventStatus = "pending" | "processing" | "sent" | "failed";
-type AiOutboxDispatchResultOutcome = "sent" | "retrying" | "failed";
 type EnterpriseAiJobModality =
   | "text"
   | "image"
@@ -2195,12 +2192,6 @@ type AiOutboxEventsFilter = {
   status?: EnterpriseOutboxEventStatus;
 };
 
-type AiOutboxDispatchResultInput = {
-  errorMessage?: string;
-  outcome: AiOutboxDispatchResultOutcome;
-  retryAfterSeconds: number;
-};
-
 type LmsSyncRun = {
   assignmentId: string;
   assignmentTitle: string;
@@ -3203,11 +3194,6 @@ const enterpriseOutboxEventStatuses = new Set<EnterpriseOutboxEventStatus>([
   "pending",
   "processing",
   "sent",
-  "failed"
-]);
-const aiOutboxDispatchResultOutcomes = new Set<AiOutboxDispatchResultOutcome>([
-  "sent",
-  "retrying",
   "failed"
 ]);
 const enterpriseAiJobModalities = new Set<EnterpriseAiJobModality>([
@@ -9126,102 +9112,6 @@ async function aiProviderCredentialWriteInputFromRequest(
     secretHash: optionalAiProviderCredentialWriteString(parsed, "secretHash", 240),
     secretRef: aiModelConfigWriteString(parsed, "secretRef", 240),
     ...(status ? { status } : {})
-  };
-}
-
-const aiOutboxDispatchErrorSecretPattern =
-  /(postgres(?:ql)?:\/\/|authorization|bearer\s+[A-Za-z0-9._-]+|api[_ -]?key|client[_ -]?secret|password\s*=|sk-[A-Za-z0-9_-]{10,}|AIza[0-9A-Za-z_-]{20,})/i;
-
-function aiOutboxDispatchErrorMessage(value: unknown): string {
-  if (typeof value !== "string") {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const trimmed = value.trim();
-
-  if (
-    trimmed.length < 1 ||
-    trimmed.length > 2_000 ||
-    aiOutboxDispatchErrorSecretPattern.test(trimmed)
-  ) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  return trimmed;
-}
-
-async function aiOutboxDispatchResultInputFromRequest(
-  request: Request
-): Promise<AiOutboxDispatchResultInput> {
-  const contentLength = request.headers.get("Content-Length");
-
-  if (contentLength && Number(contentLength) > 4096) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (!request.body) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
-
-  if (!contentType.includes("application/json")) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const rawBody = await request.text();
-
-  if (!rawBody.trim() || rawBody.length > 4096) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  let parsed: unknown;
-
-  try {
-    parsed = JSON.parse(rawBody) as unknown;
-  } catch {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (!isRecord(parsed)) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const keys = Object.keys(parsed);
-
-  if (
-    keys.some((key) => key !== "outcome" && key !== "errorMessage" && key !== "retryAfterSeconds")
-  ) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const outcome = nonEmptyString(parsed.outcome);
-
-  if (!outcome || !aiOutboxDispatchResultOutcomes.has(outcome as AiOutboxDispatchResultOutcome)) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (outcome === "sent") {
-    if (parsed.errorMessage !== undefined || parsed.retryAfterSeconds !== undefined) {
-      throw new WorkerAuthorizationError(400, "invalid_request_body");
-    }
-
-    return {
-      outcome,
-      retryAfterSeconds: 60
-    };
-  }
-
-  return {
-    errorMessage: aiOutboxDispatchErrorMessage(parsed.errorMessage),
-    outcome: outcome as AiOutboxDispatchResultOutcome,
-    retryAfterSeconds: boundedIntegerBodyField(
-      parsed,
-      "retryAfterSeconds",
-      60,
-      30,
-      86_400
-    )
   };
 }
 
