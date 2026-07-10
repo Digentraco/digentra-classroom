@@ -32,6 +32,16 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `9ce00fd8` recorded Slice S44au continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger. The record
+  binds runtime commit `5ad97ee3` to the missing-module RED, exact normalized-
+  AST parity, canonical SLA-review input ownership, direct parser tests,
+  import-aware binding-write and fail-closed route-wiring evidence, complete
+  local verification, the tightened 27,300-line ratchet, and the explicit no-
+  remote-state/no-production-deployment boundary. Live production evidence
+  remains pending.
+
 - 2026-07-10: Commit `5ad97ee3` completed Slice S44au by extracting the
   bounded launch work-order SLA review parser and canonical
   `WorkerLaunchWorkOrderSlaReviewInput` into
