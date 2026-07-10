@@ -32,6 +32,14 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `ed896da0` recorded Slice S44an continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `ddca206b` launch SLA monitor primitive extraction, exact AST parity, direct
+  parser tests, complete local verification, corrected 28,000-line ratchet
+  documentation, and no-remote-state/live-evidence boundary survive context
+  compaction and satisfy the continuity ledger gate.
+
 - 2026-07-10: Commit `ddca206b` completed Slice S44an by extracting
   `LaunchSlaMonitorTrigger`, `WorkerLaunchSlaMonitorInput`, and the bounded
   launch SLA monitor request parser into
