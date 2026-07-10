@@ -26,6 +26,7 @@ import { registerWorkerAiMediaReadRoutes } from "./api-worker/aiMediaReadRoutes"
 import { registerWorkerAiMediaWriteRoutes } from "./api-worker/aiMediaWriteRoutes";
 import { registerWorkerAiOperationsReadRoutes } from "./api-worker/aiOperationsReadRoutes";
 import { registerWorkerAiOutboxReadRoutes } from "./api-worker/aiOutboxReadRoutes";
+import { aiOutboxEventsFiltersFromRequest } from "./api-worker/aiOutboxReadQueryPrimitives";
 import { registerWorkerAiOutboxClaimWriteRoutes } from "./api-worker/aiOutboxClaimWriteRoutes";
 import { aiOutboxClaimInputFromRequest } from "./api-worker/aiOutboxClaimPrimitives";
 import { aiOutboxDispatchResultInputFromRequest } from "./api-worker/aiOutboxDispatchResultPrimitives";
@@ -646,7 +647,6 @@ type AiSafetyRiskLevel = "low" | "medium" | "high";
 type AiSafetyFlagSeverity = "info" | "warning" | "critical";
 type AiSafetyModelProvider = "demo" | "openai" | "fal" | "google" | "fallback";
 type EnterpriseAiProviderKey = "openai" | "fal" | "google";
-type EnterpriseOutboxEventStatus = "pending" | "processing" | "sent" | "failed";
 type EnterpriseAiJobModality =
   | "text"
   | "image"
@@ -2187,11 +2187,6 @@ type AiSafetyEvaluationRow = QueryResultRow & {
   requested_by_user_id: string | null;
 };
 
-type AiOutboxEventsFilter = {
-  limit?: number;
-  status?: EnterpriseOutboxEventStatus;
-};
-
 type LmsSyncRun = {
   assignmentId: string;
   assignmentTitle: string;
@@ -3189,12 +3184,6 @@ const enterpriseAiProviderKeys = new Set<EnterpriseAiProviderKey>([
   "openai",
   "fal",
   "google"
-]);
-const enterpriseOutboxEventStatuses = new Set<EnterpriseOutboxEventStatus>([
-  "pending",
-  "processing",
-  "sent",
-  "failed"
 ]);
 const enterpriseAiJobModalities = new Set<EnterpriseAiJobModality>([
   "text",
@@ -8650,35 +8639,6 @@ function workerRolePathParam(value: string | undefined): EnterpriseRole {
   }
 
   return role as EnterpriseRole;
-}
-
-function aiOutboxEventStatusQueryParam(
-  params: URLSearchParams
-): EnterpriseOutboxEventStatus | undefined {
-  if (params.getAll("status").length > 1) {
-    throw new WorkerAuthorizationError(400, "invalid_query_parameter");
-  }
-
-  const value = params.get("status")?.trim();
-
-  if (!value) {
-    return undefined;
-  }
-
-  if (!enterpriseOutboxEventStatuses.has(value as EnterpriseOutboxEventStatus)) {
-    throw new WorkerAuthorizationError(400, "invalid_query_parameter");
-  }
-
-  return value as EnterpriseOutboxEventStatus;
-}
-
-function aiOutboxEventsFiltersFromRequest(request: Request): AiOutboxEventsFilter {
-  const params = new URL(request.url).searchParams;
-
-  return {
-    limit: boundedIntegerQueryParam(params, "limit", 1, 100),
-    status: aiOutboxEventStatusQueryParam(params)
-  };
 }
 
 function aiModelConfigWriteString(
