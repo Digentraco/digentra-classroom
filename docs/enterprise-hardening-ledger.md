@@ -32,6 +32,14 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `d8c44dc` recorded Slice S44ag continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `7e21736` assignment-submission-review primitive, normalized declaration
+  digests and control-flow bypass fixtures, 28,200 line ratchet, zero-warning
+  local evidence, and no-remote-state boundary survive context compaction and
+  satisfy the continuity-ledger gate.
+
 - 2026-07-10: Commit `7e21736` completed Slice S44ag by extracting
   `WorkerAssignmentSubmissionReviewRubricScoreInput`,
   `WorkerAssignmentSubmissionReviewInput`, strict score and optional-boolean
