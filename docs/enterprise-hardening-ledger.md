@@ -32,6 +32,18 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `59d506f4` recorded Slice S44ba continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger. The record
+  binds runtime commit `7a3702ca` to the missing-module RED, exact normalized-
+  AST parity, canonical student-input ownership, private name/grade helper
+  ownership, shared identifier call-site ownership, direct parser tests, fail-
+  closed route-wiring and executed-test evidence, complete local verification,
+  the unchanged monotonic 26,800-line ratchet, SecOps and scanner evidence,
+  explicit scanner warning disclosure, and the no-remote-state/no-production-
+  deployment boundary. Managed PostgreSQL and live production evidence remain
+  pending.
+
 - 2026-07-10: Commit `7a3702ca` completed Slice S44ba by extracting the
   bounded student-create parser, canonical `WorkerCreateStudentInput`, private
   student name/grade validators, and shared student/classroom/organization-unit
