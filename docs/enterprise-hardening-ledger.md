@@ -32,6 +32,13 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `e237b4e` recorded Slice S44ad continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `045d5a3` zero-warning SAST control restoration, stale-token cleanup, 28,600
+  line posture, local verification evidence, and no-remote-state boundary
+  survive context compaction and satisfy the continuity-ledger gate.
+
 - 2026-07-10: Commit `045d5a3` completed Slice S44ad by restoring the
   repository's zero-warning lint and SAST/SARIF contract. The cleanup removed
   14 extraction-residue shell bindings, three unused read-model generic
