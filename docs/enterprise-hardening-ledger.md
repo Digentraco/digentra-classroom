@@ -32,6 +32,46 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `f5ec67c` completed Slice S44ab by extracting
+  `WorkerTemplateVersionCreationInput`, `WorkerTemplateRollbackInput`, four
+  shared text/tag/timestamp validators, `templateVersionInputFromRequest`, and
+  `templateRollbackInputFromRequest` into
+  `cloudflare/api-worker/templateVersionPrimitives.ts` (179 lines).
+  `templateWriteModel.ts` now consumes and re-exports both canonical request
+  types through type-only boundaries, while the shell only injects the two
+  canonical parsers into the existing version and rollback routes.
+
+  `templateVersionPrimitives.test.ts` captured RED on the missing module and
+  added 10 direct tests covering text normalization and unsafe/oversized input,
+  nullish optional values, tag collection/item limits, timestamp normalization,
+  complete version and rollback payloads, exact field maxima (500/120/180
+  characters, 24 tags, and a 60-character tag), malformed/non-object/non-JSON
+  bodies for both parsers, exact allowlists, and exact/oversized declared and
+  actual 4,096-character request limits. The new fail-closed boundary gate
+  registers the test, includes the primitive in combined Worker source,
+  prevents duplicate shell/write-model ownership, and uses TypeScript AST to
+  prove both runtime imports, exact route/parser wiring, type-only write-model
+  imports/re-exports, and each parser's independent request envelope. Synthetic
+  AST self-checks reject type-only fake runtime imports, swapped route parsers,
+  swapped type aliases, and cross-function envelope false positives while
+  accepting equivalent split type re-exports.
+
+  Independent review found one P2 and two P3 gaps in rollback-envelope proof,
+  split re-export handling, and exact upper-bound acceptance; all three were
+  closed with direct tests and AST-scoped verifier fixtures before commit.
+  Local verification passed: focused primitive/route/write-model tests 88/88,
+  `npm run typecheck`, `npm run verify:cloudflare-api-worker` 103/103 with 208
+  behavior files / 3,179 tests, full `npm test` 639 files / 5,845 tests, lint
+  with 0 errors (23 pre-existing warnings), `npm audit --audit-level=high` with
+  0 vulnerabilities, route-auth and security-baseline gates, exact AST
+  function/type parity, 662 shell functions / 294 top-level aliases / 0 dead
+  aliases / 0 classes, and staged diff checks. The entrypoint reached 28,738
+  lines and the ratchet tightened from 29,000 to 28,800. No SQL, auth,
+  tenant/RLS, template authorization, route guard order, transaction, version
+  or rollback mutation, evidence, audit, response behavior, Cloudflare state,
+  credentials, production deployment, or managed PostgreSQL smoke changed.
+  Exhaustive security review and live production evidence remain pending.
+
 - 2026-07-10: Commit `3e6dc57` recorded Slice S44aa continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the
