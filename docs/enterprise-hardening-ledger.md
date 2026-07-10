@@ -32,6 +32,46 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `5ad97ee3` completed Slice S44au by extracting the
+  bounded launch work-order SLA review parser and canonical
+  `WorkerLaunchWorkOrderSlaReviewInput` into
+  `cloudflare/api-worker/launchWorkOrderSlaReviewPrimitives.ts` (81 lines).
+  The shell imports only the parser for the existing SLA-review registrar;
+  `launchWorkOrderWriteModel.ts` type-imports and re-exports the canonical
+  input while retaining all SLA calculation and PostgreSQL command ownership.
+  Normalized TypeScript AST SHA-256 values for the input
+  (`23622339...6bff`) and parser (`9e4c20a6...c82d`) match both pre-split
+  shell/write-model declarations exactly.
+
+  `launchWorkOrderSlaReviewPrimitives.test.ts` captured a missing-module RED
+  state and then added eight direct cases covering empty and normalized
+  commands, exact numeric and 500-character note boundaries, invalid values,
+  exact keys and identity or secret injection, every non-object JSON root,
+  malformed/non-JSON input, missing Content-Type, and exact/oversized declared
+  and actual 4,096-character envelopes. The S44au gate pins both declaration
+  digests, complete primitive (`959a0072...7c31`) and test
+  (`3dfc6173...b22d`) semantic digests, seven canonical input references, zero
+  wrapped uses, parser and imported-helper binding-write safety, exactly one
+  shared-helper call in the primitive parser, one reachable canonical
+  registrar, robust negative route-wiring fixtures, and executed eight-test
+  identity. The shared launch-input gate preserves eight helper consumers; its
+  generic binding-write self-test now covers imported bindings while proving
+  local shadows are excluded.
+
+  Local verification passed: focused parser/route/write-model plus Worker
+  tests 1,010/1,010, `npm run typecheck`,
+  `npm run verify:cloudflare-api-worker` 122/122 with 226 Worker test files /
+  3,334 test cases, full `npm test` with 657 test files / 6,000 test cases,
+  `npm run lint`, route-auth 138/138, object-auth 55/55, side-effect policy
+  13/13, SAST/SARIF with zero results/warnings/secrets, dependency audit with
+  zero vulnerabilities, exact AST parity, and diff checks. The shell is 27,244
+  lines under the tightened 27,300-line ratchet, with 618 functions, 273 type
+  aliases, zero dead aliases, and zero classes. SLA calculations, SQL, session
+  authority, `implementation.manage`, tenant UUID/RLS, object authorization,
+  transaction/mutation/notification/evidence/audit ordering, route responses,
+  credentials, Cloudflare state, and production deployment did not change.
+  Managed PostgreSQL and live production evidence remain pending.
+
 - 2026-07-10: Commit `66820bef` recorded Slice S44at continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger. The record

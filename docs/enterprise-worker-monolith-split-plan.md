@@ -86,7 +86,7 @@ Out of scope (do not touch during this plan):
 The route layer is done. This plan is exclusively about the **command/query
 layer and the shell**.
 
-### 3a. Current status (2026-07-10, commit `8f1afb6f` -- Slice S44at landed, Wave 10 continuing)
+### 3a. Current status (2026-07-10, commit `5ad97ee3` -- Slice S44au landed, Wave 10 continuing)
 
 Per section 2 rule 1, the verifier report is the source of truth; this table
 is a convenience snapshot refreshed at each wave close, not a replacement for
@@ -97,22 +97,22 @@ section 2 rule 2 regardless of this table.
 
 | Metric | Value | Source |
 | --- | --- | --- |
-| `cloudflare/api-worker.ts` lines | 27,321 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
-| Total functions in entrypoint | 619 | TypeScript AST declaration audit |
-| Top-level type aliases | 274 total / 0 zero-consumer | TypeScript AST + identifier reference-count audit |
+| `cloudflare/api-worker.ts` lines | 27,244 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
+| Total functions in entrypoint | 618 | TypeScript AST declaration audit |
+| Top-level type aliases | 273 total / 0 zero-consumer | TypeScript AST + identifier reference-count audit |
 | Top-level classes | 0 | TypeScript AST declaration audit after S44b |
 | Write commands `*InPostgres` still inline | 0 | `rg -c '^async function \w+InPostgres\('` |
 | Read models `read*FromPostgres` still inline | 0 | `rg -c '^async function read\w+FromPostgres\('` |
 | SQL constants `*Sql` still inline | 86 | `rg -c '^const \w+Sql = '` |
 | Route register calls (already modular) | 113 | `rg -c 'registerWorker\w+\(app'` |
-| Files under `cloudflare/api-worker/` | 450 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
-| Worker behavior tests (contract-scoped) | 225 files / 3,326 tests, all green | `work/cloudflare-api-worker-vitest-report.json` |
-| Full repo test suite | 656 files / 5,992 tests, all green | `npm test` |
+| Files under `cloudflare/api-worker/` | 452 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
+| Worker behavior tests (contract-scoped) | 226 files / 3,334 tests, all green | `work/cloudflare-api-worker-vitest-report.json` |
+| Full repo test suite | 657 files / 6,000 tests, all green | `npm test` |
 | Route migration status | 138 canonical, 138 moved, 0 missing writes | contract report (unchanged — route layer was already done) |
-| `verify:cloudflare-api-worker` checks | 121/121 passing | contract report |
-| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44at landed) | this plan + hardening ledger |
+| `verify:cloudflare-api-worker` checks | 122/122 passing | contract report |
+| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44au landed) | this plan + hardening ledger |
 
-Since baseline: entrypoint down 36,733 lines (-57.3%), 722 functions removed,
+Since baseline: entrypoint down 36,810 lines (-57.5%), 723 functions removed,
 97 `*InPostgres` commands and all 40 `read*FromPostgres` models extracted, 195 SQL
 constants moved with their owners before S40, then 3 session/RBAC SQL constants
 moved with the authority boundary and 4 API idempotency SQL constants moved in
@@ -181,6 +181,7 @@ cloudflare/api-worker/
   accessReviewCompletionPrimitives.ts ← LANDED S44ar (`bffca3fe`): access-review completion parser/type
   userRolesPrimitives.ts              ← LANDED S44as (`6a79a3fd`): user-role update parser/type/vocabulary
   rolePermissionsPrimitives.ts        ← LANDED S44at (`8f1afb6f`): role-permission parser/helper/type/vocabulary
+  launchWorkOrderSlaReviewPrimitives.ts ← LANDED S44au (`5ad97ee3`): SLA review parser/type
   assignmentSubmissionPrimitives.ts  ← LANDED S44af (`1c3a6592`): submission parser/helpers/type
   assignmentSubmissionReviewPrimitives.ts ← LANDED S44ag (`7e217365`): review parser/helpers/types
 ```
@@ -1083,13 +1084,50 @@ ordering, mutation/evidence/audit behavior, credentials, Cloudflare state,
 managed PostgreSQL, and production deployment did not move. Live production
 evidence remains pending.
 
+S44au (`5ad97ee3`) moved the bounded launch work-order SLA review parser and
+canonical `WorkerLaunchWorkOrderSlaReviewInput` into
+`launchWorkOrderSlaReviewPrimitives.ts` (81 lines). The shell imports only the
+parser for the existing SLA-review registrar; `launchWorkOrderWriteModel.ts`
+type-imports and re-exports the canonical input while retaining all SLA state
+calculation, work-order selection/mutation, PostgreSQL SQL, session authority,
+tenant/RLS, transaction, notification, operational-record, and audit
+ownership. The parser continues to consume the canonical shared
+`launchInputSafeText` helper. Normalized AST SHA-256 values for the input
+(`23622339...6bff`) and parser (`9e4c20a6...c82d`) match both pre-split shell
+and write-model declarations exactly.
+
+The missing-module RED test became eight direct cases covering empty and
+normalized commands, exact 1/168 due-soon and 1/720 escalation limits, exact
+500-character notes, invalid numeric/note values, unknown keys and identity or
+secret injection, every non-object JSON root, malformed/non-JSON input,
+missing Content-Type, and exact/oversized declared and actual 4,096-character
+envelopes. The S44au gate pins both declaration digests, complete primitive
+(`959a0072...7c31`) and test (`3dfc6173...b22d`) semantic digests, seven
+canonical input references with zero wrappers, parser and imported-helper
+binding-write safety, exactly one helper call in the primitive parser, one
+reachable canonical registrar, robust negative route-wiring fixtures, and
+executed eight-test identity. The shared launch-input gate still proves eight
+live `launchInputSafeText` consumers after the ownership move, and its generic
+binding-write self-test now covers imported bindings plus local-shadow
+exclusion. Focused parser/route/write-model plus Worker tests passed
+1,010/1,010; Worker verification passed 122/122 with 226 files / 3,334 tests;
+full tests passed 657 files / 6,000 tests; typecheck, lint, route-auth 138/138,
+object-auth 55/55, side-effect policy 13/13, SAST/SARIF with zero results/
+warnings/secrets, audit with zero vulnerabilities, exact AST parity, and diff
+checks passed. The shell reached 27,244 lines and the ratchet tightened from
+27,400 to 27,300. Route/response behavior, SLA-review SQL and calculations,
+session proof, `implementation.manage`, tenant UUID/RLS, object authorization,
+transaction/mutation/notification/evidence/audit ordering, credentials,
+Cloudflare state, managed PostgreSQL, and production deployment did not move.
+Live production evidence remains pending.
+
 ## 11. Line-count ratchet gate (added in Slice S1, tightened every wave)
 
 `scripts/verify/cloudflare-api-worker-contract.mjs` has a check
 `api-worker-entrypoint-line-budget`:
 
 ```js
-const apiWorkerMaxLines = 27400; // ratchet: lower after each wave, never raise
+const apiWorkerMaxLines = 27300; // ratchet: lower after each wave, never raise
 ```
 
 - Fails when `apiWorkerSource.split("\n").length > apiWorkerMaxLines`.
@@ -1256,6 +1294,9 @@ against the same fixture/report before deleting any orchestration logic.
   S44at extracted role-permission parsing, normalization, its canonical request
   type, and the exact local permission vocabulary, reducing the entrypoint to
   27,321 lines under the unchanged 27,400 ratchet (`8f1afb6f`).
+  S44au extracted launch work-order SLA review parsing and its canonical request
+  type, reducing the entrypoint to 27,244 lines and tightening the ratchet from
+  27,400 to 27,300 (`5ad97ee3`).
 - Expected trajectory (indicative, not contractual, re-baselined from the
   Wave 4 actual): W5–W6 ≈ 47k, W7 ≈ 40k, W8 ≈ 31k, W9 ≈ 27k, W10 = measured
   floor.
