@@ -32,6 +32,66 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `e05fafa0` completed Slice S44al by extracting
+  `WorkerPolicyViolationWorkOrdersInput` and the bounded policy-violation
+  remediation work-order request parser into
+  `cloudflare/api-worker/policyViolationWorkOrderPrimitives.ts` (73 lines).
+  `customerComplianceWriteModel.ts` now consumes and re-exports the canonical
+  request type through a type-only boundary, while the shell injects only the
+  parser into the existing route. Normalized TypeScript AST SHA-256 values for
+  the type (`dcdbf9bc...99f`) and parser (`970ffb26...25a`) match the pre-split
+  declarations at `f279611d`; route guard, authorization, session proof,
+  tenant resolution, RLS transaction, mutation, audit, evidence, and response
+  paths remain in their existing owners.
+
+  `policyViolationWorkOrderPrimitives.test.ts` keeps eight direct test cases
+  and now explicitly proves empty/note-only commands, null/blank/non-string
+  notes, requests without Content-Type, note normalization and exact
+  500-character limits, ID trim/order/dedup behavior, empty/exact-100/101-item
+  collections, path safety, identity injection rejection, malformed JSON, and
+  exact/oversized declared and actual 4,096-character request envelopes. The
+  S44al gate pins both moved declarations, the complete primitive module, the
+  complete test module, exact TypeChecker ownership sites, parser binding
+  write safety, one reachable canonical registrar call, and the executed
+  eight-test identity from the v1-compatible dot+JSON Vitest report.
+
+  Local verification passed: focused primitive/route/model tests 38/38,
+  `npm run typecheck`, `npm run verify:cloudflare-api-worker` 112/112 with 217
+  behavior files / 3,260 tests, full `npm test` 648 files / 5,926 tests,
+  `npm run lint`, `npm run verify:enterprise-route-auth` for 138 protected
+  routes, `npm run verify:enterprise-sast-sarif` with 0 findings,
+  `npm audit --audit-level=low` with 0 vulnerabilities, exact AST parity, and
+  `git diff --check`. The shell reached 27,838 lines with 162 lines of
+  headroom under the unchanged 28,000 ratchet. No SQL, auth, tenant/RLS,
+  transaction, policy-violation mutation, evidence, audit, response behavior,
+  credentials, Cloudflare state, production deployment, or managed PostgreSQL
+  smoke changed. Live production evidence remains pending.
+
+- 2026-07-10: Commit `48430773` closed the defensive verifier findings found
+  during S44al review without mixing them into the runtime extraction. Exact
+  canonical type-use identities now retain the complete semantic ancestry,
+  including block and control-flow containers. Parser binding-write evidence
+  resolves the canonical symbol across direct, object/array destructuring,
+  increment, and existing-target `for-in`/`for-of` writes while excluding
+  local shadows. CommonJS evidence resolves real Node declaration provenance,
+  static literal keys such as `module[key]`, direct or renamed
+  `createRequire` factories, and derived loaders, without treating ordinary
+  application `.require` methods or local `module`/`globalThis`/
+  `createRequire` receivers as Node loaders. Exact fixture identities prevent
+  false-positive/false-negative count compensation. The pre-S44al state passed
+  Worker 111/111, full 647 files / 5,918 tests, typecheck, lint, SAST, and diff
+  checks. No runtime behavior or remote state changed.
+
+- 2026-07-10: Commit `2a160b58` isolated the first generic verifier maintenance
+  checkpoint before S44al. The S44ak status boundary moved from source-token
+  evidence to TypeChecker-backed canonical ownership, full primitive/test
+  semantic digests, parser binding-write checks, exact executed-test evidence,
+  and registrar graph analysis. The behavior report retained schema v1 and its
+  legacy dot totals while adding JSON per-file evidence. This checkpoint passed
+  focused tests 24/24, Worker 111/111, typecheck, lint, and diff checks. No
+  work-order parser, route, SQL, auth, tenant/RLS, runtime behavior, credential,
+  Cloudflare state, or production deployment changed.
+
 - 2026-07-10: Commit `9fe99d1a` recorded Slice S44ak continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the

@@ -86,7 +86,7 @@ Out of scope (do not touch during this plan):
 The route layer is done. This plan is exclusively about the **command/query
 layer and the shell**.
 
-### 3a. Current status (2026-07-10, commit `fc85890f` -- Slice S44ak landed, Wave 10 continuing)
+### 3a. Current status (2026-07-10, commit `e05fafa0` -- Slice S44al landed, Wave 10 continuing)
 
 Per section 2 rule 1, the verifier report is the source of truth; this table
 is a convenience snapshot refreshed at each wave close, not a replacement for
@@ -97,22 +97,22 @@ section 2 rule 2 regardless of this table.
 
 | Metric | Value | Source |
 | --- | --- | --- |
-| `cloudflare/api-worker.ts` lines | 27,906 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
-| Total functions in entrypoint | 631 | TypeScript AST declaration audit |
-| Top-level type aliases | 284 total / 0 zero-consumer | TypeScript AST + identifier reference-count audit |
+| `cloudflare/api-worker.ts` lines | 27,838 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
+| Total functions in entrypoint | 630 | TypeScript AST declaration audit |
+| Top-level type aliases | 283 total / 0 zero-consumer | TypeScript AST + identifier reference-count audit |
 | Top-level classes | 0 | TypeScript AST declaration audit after S44b |
 | Write commands `*InPostgres` still inline | 0 | `rg -c '^async function \w+InPostgres\('` |
 | Read models `read*FromPostgres` still inline | 0 | `rg -c '^async function read\w+FromPostgres\('` |
 | SQL constants `*Sql` still inline | 86 | `rg -c '^const \w+Sql = '` |
 | Route register calls (already modular) | 113 | `rg -c 'registerWorker\w+\(app'` |
-| Files under `cloudflare/api-worker/` | 432 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
-| Worker behavior tests (contract-scoped) | 216 files / 3,252 tests, all green | `work/cloudflare-api-worker-vitest-report.json` |
-| Full repo test suite | 647 files / 5,918 tests, all green | `npm test` |
+| Files under `cloudflare/api-worker/` | 434 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
+| Worker behavior tests (contract-scoped) | 217 files / 3,260 tests, all green | `work/cloudflare-api-worker-vitest-report.json` |
+| Full repo test suite | 648 files / 5,926 tests, all green | `npm test` |
 | Route migration status | 138 canonical, 138 moved, 0 missing writes | contract report (unchanged — route layer was already done) |
-| `verify:cloudflare-api-worker` checks | 111/111 passing | contract report |
-| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44ak landed) | this plan + hardening ledger |
+| `verify:cloudflare-api-worker` checks | 112/112 passing | contract report |
+| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44al landed) | this plan + hardening ledger |
 
-Since baseline: entrypoint down 36,148 lines (-56.4%), 710 functions removed,
+Since baseline: entrypoint down 36,216 lines (-56.5%), 711 functions removed,
 97 `*InPostgres` commands and all 40 `read*FromPostgres` models extracted, 195 SQL
 constants moved with their owners before S40, then 3 session/RBAC SQL constants
 moved with the authority boundary and 4 API idempotency SQL constants moved in
@@ -172,6 +172,7 @@ cloudflare/api-worker/
   assignmentLmsSyncPrimitives.ts     ← LANDED S44ai (`46a579ed`): assignment LMS sync parser/type
   lmsReadinessPrimitives.ts          ← LANDED S44aj (`3a889a4b`): LMS readiness parser/type
   policyViolationStatusPrimitives.ts ← LANDED S44ak (`fc85890f`): policy-violation status parser/type
+  policyViolationWorkOrderPrimitives.ts ← LANDED S44al (`e05fafa0`): policy-violation work-order parser/type
   assignmentSubmissionPrimitives.ts  ← LANDED S44af (`1c3a6592`): submission parser/helpers/type
   assignmentSubmissionReviewPrimitives.ts ← LANDED S44ag (`7e217365`): review parser/helpers/types
 ```
@@ -781,6 +782,30 @@ duplicate, spread, computed, shorthand, method, namespace, dynamic,
 conditional, and unreachable parser wiring. Authorization, route guard order,
 tenant/RLS, transaction, policy-violation mutation, evidence, audit, and
 response behavior did not move.
+S44al (`e05fafa0`) moved policy-violation remediation work-order request
+parsing and canonical `WorkerPolicyViolationWorkOrdersInput` ownership into
+`policyViolationWorkOrderPrimitives.ts`. The shell still injects the parser
+into the same existing route, while `customerComplianceWriteModel.ts` consumes
+and re-exports the canonical type through type-only boundaries. The parser and
+type are normalized-AST identical to the pre-split declarations. The paired
+test keeps eight direct behavior cases while explicitly exercising empty and
+note-only commands, null/blank/non-string notes, missing Content-Type,
+normalization/order/deduplication, empty/exact-100/101-item ID collections,
+path safety, exact 500-character notes, identity injection, malformed JSON,
+and exact/oversized declared and actual 4,096-character envelopes.
+
+The generic verifier maintenance was deliberately isolated before the runtime
+slice in commits `2a160b58` and `48430773`. It preserves the v1 dot-reporter
+contract while adding JSON per-file execution evidence, exact TypeScript
+symbol ownership with complete semantic ancestry, parser write detection for
+direct/destructured/loop targets, Node CommonJS loader provenance, full module
+semantic digests, and fail-closed self-tests. The S44al-specific gate pins two
+declaration digests, the primitive and test semantic digests, exact canonical
+type references, one reachable registrar call, and the real eight-test
+execution result. Authorization, route guard order, tenant/RLS, transaction,
+policy-violation mutation, evidence, audit, response behavior, credentials,
+Cloudflare state, and production deployment did not move. Live production
+evidence remains pending.
 
 ## 11. Line-count ratchet gate (added in Slice S1, tightened every wave)
 
@@ -923,6 +948,9 @@ against the same fixture/report before deleting any orchestration logic.
   S44ak extracted policy-violation status parsing and its canonical request
   type, reducing the entrypoint to 27,906 lines under the unchanged 28,000
   ratchet (`fc85890f`).
+  S44al extracted policy-violation remediation work-order parsing and its
+  canonical request type, reducing the entrypoint to 27,838 lines under the
+  unchanged 28,000 ratchet (`e05fafa0`).
 - Expected trajectory (indicative, not contractual, re-baselined from the
   Wave 4 actual): W5–W6 ≈ 47k, W7 ≈ 40k, W8 ≈ 31k, W9 ≈ 27k, W10 = measured
   floor.
