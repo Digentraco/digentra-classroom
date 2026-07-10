@@ -32,6 +32,13 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `baeba1f` recorded Slice S44z continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `e3d54fd` usage report query primitive, complete period-branch tests, 29,000
+  line ratchet, local verification evidence, and no-remote-state boundary
+  survive context compaction and satisfy the continuity-ledger gate.
+
 - 2026-07-10: Commit `e3d54fd` completed Slice S44z by extracting
   `usageReportDateQueryParam` and `usageReportPeriodFromRequest` into
   `cloudflare/api-worker/usageReportQueryPrimitives.ts`, with a canonical
