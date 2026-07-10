@@ -8436,10 +8436,12 @@ function checkApiWorkerLaunchReadinessWriteModelBoundary(
 function checkApiWorkerRequestPrimitivesBoundary(
   apiWorkerSource,
   requestPrimitivesSource,
-  requestPrimitivesTestSource
+  requestPrimitivesTestSource,
+  behaviorReport
 ) {
   const requiredWorkerFragments = [
     "./api-worker/requestPrimitives",
+    "timestampMs",
     "workerLegacyIdToUuid",
     "workerPathParamPattern"
   ];
@@ -8451,6 +8453,7 @@ function checkApiWorkerRequestPrimitivesBoundary(
     "async function workerLegacyIdToUuid(",
     "function isRecord(value: unknown): value is Record<string, unknown>",
     "function nonEmptyString(value: unknown): string | undefined",
+    "function timestampMs(value: unknown): number | undefined",
     "function boundedNumber(value: unknown, fallback: number, min: number, max: number): number",
     "function nonNegativeInteger(value: unknown, fallback: number): number",
     "function isoTimestamp(value: unknown): string | undefined",
@@ -8466,6 +8469,7 @@ function checkApiWorkerRequestPrimitivesBoundary(
     "export async function workerLegacyIdToUuid(",
     "export function isRecord(value: unknown): value is Record<string, unknown>",
     "export function nonEmptyString(value: unknown): string | undefined",
+    "export function timestampMs(value: unknown): number | undefined",
     "export function boundedNumber(value: unknown, fallback: number, min: number, max: number): number",
     "export function nonNegativeInteger(value: unknown, fallback: number): number",
     "export function isoTimestamp(value: unknown): string | undefined",
@@ -8477,7 +8481,8 @@ function checkApiWorkerRequestPrimitivesBoundary(
     "validates tenant headers without accepting invalid tenant keys",
     "keeps request-id and Hyperdrive binding checks deterministic",
     "derives deterministic UUIDs from legacy identifiers",
-    "normalizes common request primitive values"
+    "normalizes common request primitive values",
+    "parses finite string and Date timestamps without accepting other values"
   ];
   const missingWorkerFragments = requiredWorkerFragments.filter(
     (fragment) => !apiWorkerSource.includes(fragment)
@@ -8491,22 +8496,128 @@ function checkApiWorkerRequestPrimitivesBoundary(
   const missingRequestPrimitivesTestFragments = requiredRequestPrimitivesTestFragments.filter(
     (fragment) => !requestPrimitivesTestSource.includes(fragment)
   );
+  const requestPrimitivesAst = ts.createSourceFile(
+    "cloudflare/api-worker/requestPrimitives.ts",
+    requestPrimitivesSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const workerAst = ts.createSourceFile(
+    "cloudflare/api-worker.ts",
+    apiWorkerSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const workerHasTimestampMsImport = workerAst.statements.some(
+    (statement) =>
+      ts.isImportDeclaration(statement) &&
+      ts.isStringLiteral(statement.moduleSpecifier) &&
+      statement.moduleSpecifier.text === "./api-worker/requestPrimitives" &&
+      statement.importClause?.namedBindings &&
+      ts.isNamedImports(statement.importClause.namedBindings) &&
+      statement.importClause.namedBindings.elements.some(
+        (element) => !element.propertyName && element.name.text === "timestampMs"
+      )
+  );
+  const timestampMsBindingWriteReferences = bindingWriteReferences(
+    requestPrimitivesAst,
+    "timestampMs"
+  );
+  const timestampMsDeclaration = requestPrimitivesAst.statements.find(
+    (statement) => ts.isFunctionDeclaration(statement) && statement.name?.text === "timestampMs"
+  );
+  const declarationPrinter = ts.createPrinter({
+    newLine: ts.NewLineKind.LineFeed,
+    removeComments: true
+  });
+  const timestampMsDeclarationDigest = timestampMsDeclaration
+    ? createHash("sha256").update(
+        declarationPrinter
+          .printNode(ts.EmitHint.Unspecified, timestampMsDeclaration, requestPrimitivesAst)
+          .replace(/^export /, "")
+      ).digest("hex")
+    : undefined;
+  const timestampTestTitle =
+    "parses finite string and Date timestamps without accepting other values";
+  const timestampTestFilePath = path.join(
+    "cloudflare",
+    "api-worker",
+    "requestPrimitives.test.ts"
+  );
+  const timestampTestDeclarationEvidence = executableVitestTestDeclarationEvidence({
+    expectedSemanticDigest:
+      "7dcbf8286f9ce0e1de1c627468ef728291365c112ee25e3b54f01ff1b73bb180",
+    parserModulePath: "./requestPrimitives",
+    parserName: "timestampMs",
+    suiteTitle: "Worker request primitives",
+    testFilePath: timestampTestFilePath,
+    testSource: requestPrimitivesTestSource,
+    testTitles: [timestampTestTitle]
+  });
+  const timestampTestExecutionEvidence = executedVitestTestCaseEvidence(behaviorReport, {
+    suiteTitle: "Worker request primitives",
+    testFilePath: timestampTestFilePath,
+    testTitles: [timestampTestTitle]
+  });
+  const astFailures = [];
+
+  if (requestPrimitivesAst.parseDiagnostics.length) {
+    astFailures.push("request_primitives_parse_diagnostics");
+  }
+  if (workerAst.parseDiagnostics.length) {
+    astFailures.push("worker_parse_diagnostics");
+  }
+  if (!workerHasTimestampMsImport) {
+    astFailures.push("worker_timestamp_ms_import_missing");
+  }
+  if (
+    timestampMsDeclarationDigest !==
+    "5f9ce36d50aedd6a025479391c5d6d5c2aaf9241ad3b7eeb62f0d0b6401ff298"
+  ) {
+    astFailures.push("timestamp_ms_declaration_digest_mismatch");
+  }
+  if (timestampMsBindingWriteReferences.length) {
+    astFailures.push("timestamp_ms_binding_write_detected");
+  }
+  if (!bindingWriteReferencesSelfTest()) {
+    astFailures.push("binding_write_reference_self_test_failed");
+  }
+  if (!vitestTestCaseEvidenceSelfTest()) {
+    astFailures.push("vitest_test_case_evidence_self_test_failed");
+  }
 
   if (
+    astFailures.length ||
     missingWorkerFragments.length ||
     unsafeWorkerFragments.length ||
     missingRequestPrimitivesFragments.length ||
-    missingRequestPrimitivesTestFragments.length
+    missingRequestPrimitivesTestFragments.length ||
+    !timestampTestDeclarationEvidence.valid ||
+    !timestampTestExecutionEvidence.valid
   ) {
     return failed("cloudflare-api-worker-request-primitives-boundary", {
+      astFailures,
       missingRequestPrimitivesFragments,
       missingRequestPrimitivesTestFragments,
       missingWorkerFragments,
+      timestampMsBindingWriteReferences,
+      timestampMsDeclarationDigest,
+      timestampTestDeclarationEvidence,
+      timestampTestExecutionEvidence,
       unsafeWorkerFragments
     });
   }
 
   return passed("cloudflare-api-worker-request-primitives-boundary", {
+    astValidated: true,
+    bindingWriteSelfTestValidated: bindingWriteReferencesSelfTest(),
+    timestampMsBindingWriteValidated: true,
+    timestampMsDeclarationDigest,
+    timestampTestCasesValidated: timestampTestExecutionEvidence.executedTestCount,
+    testEvidenceSelfTestValidated: vitestTestCaseEvidenceSelfTest(),
+    workerTimestampMsImportValidated: true,
     module: path.relative(rootDir, apiWorkerRequestPrimitivesPath),
     tests: path.relative(rootDir, apiWorkerRequestPrimitivesTestPath)
   });
@@ -22242,7 +22353,8 @@ async function main() {
     checkApiWorkerRequestPrimitivesBoundary(
       apiWorkerSource,
       apiWorkerRequestPrimitivesSource,
-      apiWorkerRequestPrimitivesTestSource
+      apiWorkerRequestPrimitivesTestSource,
+      behaviorReport
     ),
     checkApiWorkerEmptyJsonObjectBodyLimit(
       apiWorkerEmptyJsonObjectPrimitivesSource,

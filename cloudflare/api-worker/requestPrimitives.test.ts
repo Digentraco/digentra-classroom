@@ -8,6 +8,7 @@ import {
   nonNegativeInteger,
   requestIdFor,
   stringArray,
+  timestampMs,
   validatedTenantExternalKey,
   workerLegacyIdToUuid,
   workerPathParamPattern
@@ -77,5 +78,17 @@ describe("Worker request primitives", () => {
     expect(stringArray(["a", "", "b", 3])).toEqual(["a", "b"]);
     expect(workerPathParamPattern.test("assignment_001")).toBe(true);
     expect(workerPathParamPattern.test("../assignment")).toBe(false);
+  });
+
+  it("parses finite string and Date timestamps without accepting other values", () => {
+    const timestamp = Date.parse("2026-07-10T12:30:00.000Z");
+
+    expect(timestampMs("2026-07-10T12:30:00.000Z")).toBe(timestamp);
+    expect(timestampMs(new Date(timestamp))).toBe(timestamp);
+    expect(timestampMs("1969-12-31T23:59:59.999Z")).toBe(-1);
+    expect(timestampMs("not-a-date")).toBeUndefined();
+    expect(timestampMs(new Date(Number.NaN))).toBeUndefined();
+    expect(timestampMs(0)).toBeUndefined();
+    expect(timestampMs(null)).toBeUndefined();
   });
 });

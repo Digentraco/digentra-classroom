@@ -225,6 +225,7 @@ import {
   nonNegativeInteger,
   requestIdFor,
   stringArray,
+  timestampMs,
   workerLegacyIdToUuid,
   workerPathParamPattern
 } from "./api-worker/requestPrimitives";
@@ -10525,12 +10526,6 @@ async function assertOperationalRecordPayloadDigest(row: OperationalRecordDigest
 
 function safeErrorType(error: unknown): string {
   return error instanceof Error && error.name ? error.name : typeof error;
-}
-
-function timestampMs(value: unknown): number | undefined {
-  const parsed = typeof value === "string" || value instanceof Date ? Date.parse(String(value)) : NaN;
-
-  return Number.isFinite(parsed) ? parsed : undefined;
 }
 
 function booleanValue(value: unknown, fallback: boolean): boolean {

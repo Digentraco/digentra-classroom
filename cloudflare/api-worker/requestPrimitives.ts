@@ -53,6 +53,12 @@ export function nonEmptyString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
+export function timestampMs(value: unknown): number | undefined {
+  const parsed = typeof value === "string" || value instanceof Date ? Date.parse(String(value)) : NaN;
+
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
 export function boundedNumber(value: unknown, fallback: number, min: number, max: number): number {
   return typeof value === "number" && Number.isFinite(value)
     ? Math.max(min, Math.min(max, value))
