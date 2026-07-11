@@ -58,8 +58,9 @@ hasForbiddenRuntimeBinding({});
 
 const runtimeGuardsSource = `
 const forbiddenRuntimeBindings = ${JSON.stringify(forbiddenSecretNames)};
-export function hasForbiddenRuntimeBinding() {
-  return forbiddenRuntimeBindings.length > 0;
+export function hasForbiddenRuntimeBinding(env) {
+  const runtimeEnv = env;
+  return forbiddenRuntimeBindings.some((key) => runtimeEnv[key] !== undefined);
 }
 `;
 
