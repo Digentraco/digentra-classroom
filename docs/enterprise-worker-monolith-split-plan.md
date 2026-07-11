@@ -3087,6 +3087,147 @@ Cloudflare remote state, managed PostgreSQL, production deployment, or live
 production evidence changed; this is local/static refactor evidence, not
 production approval.
 
+### S44bt pre-implementation acceptance matrix — launch work-order update request boundary
+
+S44bt owns the complete HTTP-request-to-domain-input boundary for
+`PATCH /api/enterprise/launch-work-orders/:id`. The exact six-key body
+allowlist, four-value `LaunchWorkOrderStatus`, three-value
+`LaunchWorkOrderPriority`, canonical `WorkerLaunchWorkOrderUpdateInput`,
+read-only status/priority vocabularies, private invalid-request and due-date
+helpers, and `launchWorkOrderUpdateInputFromRequest` move together into
+`launchWorkOrderUpdatePrimitives.ts`. The module exports only the three
+canonical types, the two read-only vocabularies, and the parser. Body-key and
+error/timestamp helpers remain private.
+
+The parser must reuse `launchInputSafeText` from `launchInputPrimitives.ts`,
+`isRecord`, `isoTimestamp`, and `workerPathParamPattern` from
+`requestPrimitives.ts`, and the exact `WorkerAuthorizationError` identity from
+`workerErrors.ts`. It may not copy safe-text, path-identifier, record,
+timestamp, or error-class policy. The shared vocabularies must be declared as
+`ReadonlySet` values and the whole-program gate must reject direct, aliased,
+computed, reflective, or wrapper-mediated mutation.
+
+The old shell parser requires at least one state mutation (`status`,
+`priority`, `ownerUserId`, or `dueAt`); `ownerName` and `note` are annotations
+and cannot independently authorize a mutation. S44bt preserves that rule, the
+4,096-character declared/actual ceilings, optional JSON content type, empty-
+body rejection, exact key and vocabulary matching, 160-character owner
+identifier/name limits, 600-character note limit, control-character denial,
+path-safe owner identity, omitted blank note semantics, and canonical ISO
+due-date normalization. No new normalization, field alias, mutation command,
+or permissive fallback is allowed.
+
+One pre-existing fail-closed defect is deliberately separated from the
+behavior-preserving move and must be proved RED before implementation:
+`optionalLaunchWorkOrderTimestamp` currently throws a generic hydration error
+for an invalid request `dueAt`, so the route adapter classifies client input as
+`launch_work_order_update_unavailable`/503 instead of the existing generic
+`invalid_request_body`/400 contract. S44bt must add a retained Worker
+integration that proves the current 503, then make the request-owned helper
+raise `WorkerAuthorizationError(400, "invalid_request_body")` before any
+PostgreSQL client is created. The shell's existing generic
+`optionalLaunchWorkOrderTimestamp` remains the launch payload-hydration owner
+for persisted rows and keeps its current generic-error semantics; it is not a
+second request parser or due-date policy owner.
+
+`launchWorkOrderWriteModel.ts` must type-import and re-export the three
+canonical contracts, remove its duplicate declarations, and retain byte-
+identical runtime JavaScript against the pre-slice baseline.
+`launchReadinessWriteModel.ts` must type-import the same contracts and remove
+its private duplicates. `incidentWriteModel.ts` and
+`customerComplianceWriteModel.ts` must type-import the priority/status
+contracts and remove their private duplicates. All four write-model runtime
+emissions must remain byte-identical. `snapshotReadModel.ts` may continue
+through the launch-work-order write-model compatibility bridge; its private
+status/priority sets remain legitimate persisted-row read-model vocabularies
+and may not become request-contract owners.
+
+The shell must type-import the three contracts and value-import only the two
+read-only vocabularies plus `launchWorkOrderUpdateInputFromRequest`. It must
+remove its duplicate priority/status/input declarations, mutable vocabularies,
+and parser. Existing shell hydration, queue sorting, incident/compliance,
+launch-approval, and DB-write consumers continue to use the canonical types or
+read-only vocabularies without changing their runtime paths. The route
+registrar retains one exact parser injection into
+`registerWorkerLaunchWorkOrderUpdateWriteRoutes`. No shell wrapper, duplicate
+or renamed semantic owner, shadow declaration, namespace/aliased/computed
+access, dynamic/CommonJS loader, imported-binding write, second parser, or
+second route/response sink is permitted.
+
+Enterprise control classification for this slice:
+
+- route enablement, Hyperdrive cache posture/binding, tenant-header
+  validation, path parameter parsing, request id, injected clock, success
+  envelope, authorization adaptation, and redacted 503 handling remain in
+  `launchWorkOrderUpdateWriteRoutes.ts`;
+- DB-backed session authority, `implementation.manage`, app rate limiting,
+  object visibility, owner organization-unit scope, tenant GUC/RLS,
+  transaction/locking, operational and notification persistence, sealed
+  audit, rollback, and redaction remain in `launchWorkOrderWriteModel.ts` and
+  its injected dependencies;
+- idempotency and side-effect classification remain unchanged; this PATCH
+  updates tenant-scoped PostgreSQL state and creates no provider, webhook,
+  queue, or externally retried side effect at the request parser boundary;
+- webhook replay and AI governance are outside this boundary and may not be
+  introduced, bypassed, or weakened;
+- privacy preserves the strict flat allowlist, generic public error identity,
+  control-character denial, identity-shape validation, single body read, and
+  no request/body mutation or raw-body logging;
+- production remains fail closed for disabled routes, cache-enabled or missing
+  Hyperdrive, missing/invalid tenant context, oversized or malformed bodies,
+  non-object/empty roots, unknown fields, annotation-only requests, invalid
+  vocabularies, unsafe owner fields, invalid due dates, missing/revoked or
+  spoof-conflicting sessions, permission/object-scope denial, rate-limit
+  denial, and persistence/audit failures.
+
+Direct tests must cover every status and priority, status/priority/owner/due
+date update shapes, annotation attachment, blank-note omission, trimmed owner
+fields, canonical timezone normalization, exact declared/actual size
+boundaries, absent/accepted/invalid content types, malformed JSON, arrays/null/
+empty roots, unknown/identity-shaped keys, annotation-only requests, invalid
+vocabulary casing/types, owner type/length/control/path failures, invalid due
+date type/value, exact `WorkerAuthorizationError(400,
+"invalid_request_body")`, source/request immutability, and one
+`Request.text()` read. The eleven retained Worker integrations must bind cache
+and production-default denial, tenant/body pre-DB denial including the new
+invalid-due-date case, session/permission/spoof/rate-limit controls,
+tenant-scoped success with operational/notification/sealed-audit evidence, and
+rollback/redaction. Existing route-module and launch write-model tests remain
+additional guards.
+
+The 147th verifier boundary must live in a dedicated check module. It must pin
+module/private/type/value/parser declarations, exact imports/exports,
+registrar wiring, all four write-model type bridges and runtime emissions,
+shell consumers, direct tests, retained integrations, and normalized semantic
+digests. A whole-program TypeScript TypeChecker pass across every non-test
+Cloudflare source must prove canonical symbol identity, hard-coded exact
+reference counts, type-only declaration/re-export ownership, the allowed
+snapshot read-model vocabularies, static module access, binding immutability,
+and read-only vocabulary non-mutation. It must bind real Vitest symbols, exact
+assertion counts, top-level suites, reachable assertions, executed evidence,
+and a report newer than every source/test input.
+
+Parse-clean negative fixtures must cover export/import/type/body-key and
+status/priority vocabulary drift; declared/actual size, content type, JSON/
+root/key/mutation-presence, text/path/timestamp, error, parser, route, and each
+type bridge; mutable or widened vocabularies; private-helper export or
+duplicate/renamed/shadowed owners; aliases, wrappers, namespace/default/
+import-equals/createRequire, dynamic import, CommonJS/module/Reflect/global
+loaders, binding or set mutation, split/spread semantic collections, opaque or
+permissive request parsers, fake/commented/mocked/skipped/conditional/loop/
+nested/empty-callback/early-exit/unreachable test evidence, retained-
+integration drift, recursive analysis, false-positive stability, and genuinely
+stale reports.
+
+The measured shell reduction must lower the current 24,800 ratchet to 24,700
+when the entrypoint permits it and may never raise the gate. Route/response
+behavior except the independently RED-proved invalid-due-date classification,
+feature flags, auth/session, tenant/RLS, object authorization,
+transaction/mutation/audit order, rate limiting, idempotency, credentials,
+Cloudflare remote state, managed PostgreSQL, and production deployment must
+not change. This remains local/static refactor evidence, not production
+approval.
+
 ## 11. Line-count ratchet gate (added in Slice S1, tightened every wave)
 
 `scripts/verify/cloudflare-api-worker-contract.mjs` has a check
