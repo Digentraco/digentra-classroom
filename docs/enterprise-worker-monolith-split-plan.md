@@ -2421,10 +2421,10 @@ contracts, Worker authorization-error adapter, and
 private; the module exports only the two canonical types,
 `templateVisibilities`, and `templatePublishInputFromRequest`.
 
-`templateWriteModel.ts` must type-import and re-export the canonical publish
+`templateWriteModel.ts` must type-import and re-export both canonical publish
 contracts instead of retaining duplicate declarations. The shell must import
-those same types/vocabulary and the parser, remove its duplicate type aliases,
-inline vocabulary declaration, parser, body-key set, and the four template-
+the canonical visibility type, vocabulary, and parser, remove its duplicate
+type aliases, inline vocabulary declaration, parser, body-key set, and the four template-
 only approval adapters (`assertApprovalSubmissionKeys`,
 `approvalSubmissionText`, `approvalSubmissionId`, and
 `approvalSubmissionOptionalId`). The existing
