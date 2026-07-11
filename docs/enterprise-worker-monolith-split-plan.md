@@ -1883,6 +1883,79 @@ classes. No credentials, Cloudflare remote state, production deployment,
 managed PostgreSQL, or live production evidence changed; this remains
 local/static refactor evidence, not production approval.
 
+### S44bl pre-implementation acceptance matrix — adoption-readiness runtime primitives
+
+S44bl owns one complete deterministic adoption-readiness projection boundary,
+not isolated one-line helpers. The private seven-day due-date extension
+constant and these seven functions move together into
+`adoptionReadinessRuntimePrimitives.ts`:
+
+- `defaultWorkerAdoptionReadinessNote`;
+- `workerAdoptionReadinessMilestoneIds`;
+- `workerAdoptionAssignmentDueAt`;
+- `workerResourceTypeLabel`;
+- `workerAdoptionResourceType`;
+- `workerAdoptionResourceSubject`;
+- `buildWorkerAdoptionAssignmentResource`.
+
+Canonical types stay owned by their existing modules: session authority by
+`sessionAuthority.ts`, adoption request input by
+`adoptionReadinessHardeningPrimitives.ts`, generated resources by
+`approvalSubmissionPrimitives.ts`, and assignment/classroom records by
+`assignmentWriteModel.ts`. S44bl may type-import those owners but must not
+create compatible duplicate domain types. The shell keeps milestone updates,
+security-policy mutation, resource persistence, assignment preparation,
+transaction boundaries, route wiring, and response assembly.
+
+The complete consumer graph is fixed before extraction. The default note is
+injected once into `createLaunchReadinessWriteModel`; milestone IDs are consumed
+once by `completeAdoptionReadinessMilestonesInTransaction`; resource building
+is consumed once by
+`adoptionReadinessResourceForAssignmentInTransaction`; due-date selection is
+consumed once by `prepareWorkerAdoptionAssignment`; and the resource type,
+subject, and label helpers are private calls inside the canonical builder. No
+callback, mutable alias, collection mutation, alternate loader, or second
+response/persistence sink is permitted.
+
+Enterprise control classification for this behavior-preserving slice:
+
+- auth/session: applicable only to the established authority `userName` used
+  in the default audit note; authority creation and permission checks stay put;
+- tenant GUC/RLS, object authorization, SQL, transaction, audit sealing,
+  idempotency, persistence, and response envelope: no owner moves; retained
+  Worker tests must still prove the same tenant-scoped transaction, COMMIT and
+  ROLLBACK behavior, audit actions, and persisted assignment/resource sink;
+- webhook replay: not applicable because this path is an authenticated HTTP
+  command and consumes no provider event;
+- AI governance: applicable to the deterministic resource's complete existing
+  governance payload, teacher note, safety notice, provenance, and review flag;
+  no model/provider call or AI policy/evaluation owner moves;
+- observability and privacy: the functions emit no logs or secrets; the existing
+  authority display name remains bounded to the same persisted default note;
+- feature flag and fail-closed posture: route-disabled behavior must still stop
+  before PostgreSQL, while assignment-persistence failure must still roll back
+  without exposing connection details.
+
+Direct tests must cover custom/default notes, milestone inclusion/exclusion,
+future/equal/past/invalid due dates, resource-type and subject normalization and
+fallbacks, label formatting/fallback, complete deterministic resource and
+governance payloads, and input immutability. Retained real Worker integration
+must cover disabled production configuration, the successful tenant-scoped
+transaction including exact persisted resource/governance/due-date evidence,
+and rollback/redaction on assignment persistence failure.
+
+The 139th verifier boundary must use TypeScript AST/TypeChecker ownership for
+all seven exports, the one exact static shell import, all direct and private
+calls, and canonical type-only imports. It must pin semantic module/direct-test
+digests plus the downstream transaction-consumer AST digests; reject duplicate
+shell declarations, missing/extra/aliased/namespace imports, dynamic or CommonJS
+module access, imported-binding writes, wrong arguments/results/call counts,
+helper substitution, detached or alternate return values, downstream consumer
+drift, and comment-only test evidence; and execute deliberately invalid fixtures
+for each category. The expected shell reduction is roughly one hundred net
+lines, so the measured result must lower the 25,800 ratchet to the next valid
+hundred-line ceiling without ever raising it.
+
 Route/response behavior, production feature flags, SQL, auth/session,
 tenant/RLS, object authorization, transaction/mutation/evidence/audit
 ownership, credentials, Cloudflare remote state, managed PostgreSQL, and
