@@ -376,6 +376,134 @@ export function loadConfig() {
     expect(result.status).toBe("failed");
   });
 
+  it("rejects callback parameters that shadow the captured runtime environment", () => {
+    const shadowedGuardSource = runtimeGuardsSource.replace(
+      ".some((key) => runtimeEnv[key] !== undefined)",
+      ".some((runtimeEnv: any) => runtimeEnv[runtimeEnv] !== undefined)"
+    );
+    expect(shadowedGuardSource).toContain("(runtimeEnv: any)");
+
+    expect(checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      apiWorkerSource,
+      shadowedGuardSource,
+      workerConfigSource
+    ).status).toBe("failed");
+  });
+
+  it("rejects function parameters that shadow the forbidden-binding owner", () => {
+    const shadowedGuardSource = runtimeGuardsSource
+      .replace(
+        "hasForbiddenRuntimeBinding(env: object)",
+        "hasForbiddenRuntimeBinding(forbiddenRuntimeBindings: any)"
+      )
+      .replace(
+        "const runtimeEnv = env as Record<string, unknown>",
+        "const runtimeEnv = forbiddenRuntimeBindings as Record<string, unknown>"
+      );
+    expect(shadowedGuardSource).toContain("forbiddenRuntimeBindings: any");
+
+    expect(checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      apiWorkerSource,
+      shadowedGuardSource,
+      workerConfigSource
+    ).status).toBe("failed");
+  });
+
+  it("rejects async forbidden-binding callbacks whose Promise result is always truthy", () => {
+    const asyncGuardSource = runtimeGuardsSource.replace(
+      ".some((key) =>",
+      ".some(async (key) =>"
+    );
+    expect(asyncGuardSource).toContain(".some(async (key)");
+
+    expect(checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      apiWorkerSource,
+      asyncGuardSource,
+      workerConfigSource
+    ).status).toBe("failed");
+  });
+
+  it("rejects a local undefined binding that changes guard comparison semantics", () => {
+    const shadowedUndefinedSource = runtimeGuardsSource.replace(
+      "  return forbiddenRuntimeBindings.some",
+      "  const undefined = 1;\n  return forbiddenRuntimeBindings.some"
+    );
+    expect(shadowedUndefinedSource).toContain("const undefined = 1");
+
+    expect(checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      apiWorkerSource,
+      shadowedUndefinedSource,
+      workerConfigSource
+    ).status).toBe("failed");
+  });
+
+  it("rejects import aliases instead of the canonical owner bindings", () => {
+    const aliasedWorkerSource = apiWorkerSource
+      .replace(
+        "import { loadConfig, type ApiWorkerConfig }",
+        "import { loadConfig as configuredLoadConfig, type ApiWorkerConfig }"
+      )
+      .replace(
+        "import { hasForbiddenRuntimeBinding }",
+        "import { hasForbiddenRuntimeBinding as rejectsForbiddenRuntimeBinding }"
+      )
+      .replaceAll("loadConfig(", "configuredLoadConfig(")
+      .replaceAll("hasForbiddenRuntimeBinding(", "rejectsForbiddenRuntimeBinding(");
+    expect(aliasedWorkerSource).toContain("loadConfig as configuredLoadConfig");
+
+    expect(checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      aliasedWorkerSource,
+      runtimeGuardsSource,
+      workerConfigSource
+    ).status).toBe("failed");
+  });
+
+  it("rejects dead queue guard padding when the real denial condition is removed", () => {
+    const paddedWorkerSource = apiWorkerSource
+      .replace("if (hasForbiddenRuntimeBinding(input.env))", "if (false)")
+      .replace(
+        "}\nfunction createApiWorkerApp()",
+        "  if (false) { hasForbiddenRuntimeBinding(input.env); }\n}\nfunction createApiWorkerApp()"
+      );
+    expect(paddedWorkerSource).toContain("if (false) { hasForbiddenRuntimeBinding(input.env); }");
+
+    expect(checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      paddedWorkerSource,
+      runtimeGuardsSource,
+      workerConfigSource
+    ).status).toBe("failed");
+  });
+
+  it("rejects dead queue config padding when the guarded assignment is removed", () => {
+    const paddedWorkerSource = apiWorkerSource
+      .replace("config = loadConfig(input.env);", "config = {};")
+      .replace(
+        "}\nfunction createApiWorkerApp()",
+        "  if (false) { loadConfig(input.env); }\n}\nfunction createApiWorkerApp()"
+      );
+    expect(paddedWorkerSource).toContain("if (false) { loadConfig(input.env); }");
+
+    expect(checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      paddedWorkerSource,
+      runtimeGuardsSource,
+      workerConfigSource
+    ).status).toBe("failed");
+  });
+
   it.each([
     ["Worker shell", `${apiWorkerSource}\nconst broken = ;`, runtimeGuardsSource, workerConfigSource],
     ["runtime guard owner", apiWorkerSource, `${runtimeGuardsSource}\nconst broken = ;`, workerConfigSource],
