@@ -26,8 +26,9 @@ context compaction.
 
 ## Current Source Baseline
 
-- Latest verified Worker runtime slice: `84faf899` (S44bj curriculum-standard
-  primitives), with local verifier and test evidence recorded on 2026-07-11.
+- Latest verified Worker runtime slice: `706e4868` (S44bk procurement storage
+  service projections), with local verifier and test evidence recorded on
+  2026-07-11.
 - Current engineering focus: Wave 10 Worker shell reduction plus the separately
   tracked live managed-service and production-evidence blockers.
 - Current production status: local/static controls are not production approval;
