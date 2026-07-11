@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { inspectFullHistoryCheckoutConfiguration } from "./enterprise-documentation-architecture-contract.mjs";
 
 const rootDir = process.cwd();
 const docPath = path.join(rootDir, "docs", "enterprise-security-baseline.md");
@@ -22,6 +23,9 @@ const docRequiredTokens = [
   "`git status --short`",
   "`git log --oneline -8`",
   "`npm run verify:enterprise-continuity-ledger`",
+  "`npm run verify:enterprise-documentation-architecture`",
+  "docs/enterprise-change-log/README.md",
+  "docs/enterprise-documentation-architecture.md",
   "Newest user request wins",
   "Current Enterprise Sequence",
   "Recent Enterprise Completion Log",
@@ -448,6 +452,10 @@ const packageRequiredScripts = new Map([
     "node scripts/verify/enterprise-continuity-ledger-contract.mjs"
   ],
   [
+    "verify:enterprise-documentation-architecture",
+    "node scripts/verify/enterprise-documentation-architecture-contract.mjs"
+  ],
+  [
     "smoke:cloudflare-edge-preview",
     "node --import tsx scripts/smoke/cloudflare-edge-preview-smoke.ts"
   ],
@@ -866,6 +874,22 @@ async function main() {
       path: enterpriseReadinessWorkflowPath
     }
   );
+
+  {
+    const checkoutEvidence = inspectFullHistoryCheckoutConfiguration(
+      enterpriseReadinessWorkflow ?? ""
+    );
+    pushResult(
+      results,
+      "enterprise-readiness-workflow-fetches-full-git-history",
+      "Every enterprise readiness checkout fetches full Git history for migration and append-only evidence",
+      checkoutEvidence.valid,
+      {
+        ...checkoutEvidence,
+        path: enterpriseReadinessWorkflowPath
+      }
+    );
+  }
 
   pushResult(
     results,

@@ -1,8 +1,8 @@
 # Cloudflare API Worker Monolith Split — End-to-End Execution Plan
 
 > **For agentic workers:** execute this plan slice-by-slice using the Slice
-> Protocol in section 6. Every slice is an atomic, reviewable, `main`-pushable
-> unit. Never batch multiple slices into one commit.
+> Protocol in section 6. Every slice is an atomic, reviewable commit sequence.
+> Never batch multiple slices into one sequence.
 
 **Goal:** Reduce `cloudflare/api-worker.ts` from a 64k-line monolith to a thin
 wiring shell by extracting every remaining PostgreSQL write command, read
@@ -20,10 +20,12 @@ and a monotonic line-count ratchet.
 **Tech stack:** Hono + Cloudflare Workers, `pg` over Hyperdrive, Vitest with
 fake PostgreSQL clients, Node contract verifiers, GitHub Actions CI gates.
 
-**Model workflow:** plan/review-of-plan = Fable 5 thinking xhigh;
-implementation = Sonnet 5 thinking xhigh; independent diff review =
-GPT-5.5 extra high. Review model must check every slice against section 5
-invariants and section 7 test standard before push.
+**Model workflow:** planning and implementation use the current primary model at
+extra-high reasoning. Independent diff review uses `gpt-5.6-sol` at `ultra`.
+If that reviewer is unavailable, record the limitation instead of silently
+lowering the review. Review must check every slice against section 5 invariants
+and section 7 test standard before any commit. Push occurs only after an
+explicit user request.
 
 ---
 
@@ -251,8 +253,8 @@ Write-model module contract (mirrors `districtLaunchUnitActionWriteModel.ts`):
 
 ## 6. Slice Protocol (the repeatable recipe)
 
-Every slice follows exactly these steps. Steps 1–3 are local; commits in
-steps 4–6 go to `main` in order.
+Every slice follows exactly these steps. Steps 1–4 are local; commits in
+steps 5–7 go to `main` in order.
 
 **Step 0 — Anchor refresh (2 min).**
 ```bash
@@ -288,12 +290,20 @@ npm test
 npm audit --audit-level=moderate
 git diff --check
 npm run verify:enterprise-security-baseline
+npm run verify:enterprise-documentation-architecture
 npm run verify:enterprise-continuity-ledger
 ```
 All green. Verifier changes required for green are part of Step 2's edit set
 (section 8).
 
-**Step 4 — Commit 1 (tests + module):**
+**Step 4 — Independent review before commit.**
+Review the complete unstaged slice diff against sections 5 and 7. Close every
+actionable finding, rerun the affected focused checks and the Step 3 matrix,
+and preserve the review outcome in the daily record. Do not commit while a
+finding remains open. If the required reviewer is unavailable, stop and record
+that limitation instead of lowering the review level.
+
+**Step 5 — Commit 1 (tests + module):**
 ```bash
 git add cloudflare/api-worker/<domain>WriteModel.ts \
         cloudflare/api-worker/<domain>WriteModel.test.ts
@@ -303,22 +313,24 @@ git commit -m "test: add <domain> write model coverage"
 contains the old code at this commit — the module is additive until the next
 commit swaps the wiring. This matches the observed repo trio pattern.)
 
-**Step 5 — Commit 2 (the move):**
+**Step 6 — Commit 2 (the move):**
 ```bash
 git add cloudflare/api-worker.ts scripts/verify/cloudflare-api-worker-contract.mjs
 git commit -m "refactor: extract <domain> write model"
 ```
 
-**Step 6 — Commit 3 (ledger):**
-Update `docs/enterprise-security-baseline.md` (boundary row) and
-`docs/enterprise-hardening-ledger.md` (dated entry, local-evidence wording).
+**Step 7 — Commit 3 (continuity):**
+Update the matching
+`docs/enterprise-change-log/YYYY/MM/YYYY-MM-DD.md` entry and its index row.
+Update `docs/enterprise-security-baseline.md` only when the stable control or
+risk contract changes; do not add another long-form daily narrative there.
+Keep this plan's current measurement table and concise completion pointer
+current without duplicating the daily evidence narrative.
 ```bash
 git commit -m "docs: record <domain> write model boundary"
-git push origin main
 ```
-
-**Step 7 — Review.** Independent review (GPT-5.5) of the pushed trio against
-sections 5 and 7. Findings become a follow-up fix slice, never an amend.
+Push the completed sequence only when the user explicitly requests the remote
+action.
 
 ## 7. Write-model test standard (mandatory per slice)
 
@@ -378,12 +390,18 @@ In `scripts/verify/cloudflare-api-worker-contract.mjs`:
 
 ## 9. Documentation protocol (per slice)
 
-- `docs/enterprise-security-baseline.md`: one boundary row (commit hash, what
-  moved, what intentionally stayed, verification numbers) — same style as the
-  existing `f9bfdfd` district-launch write-model row.
-- `docs/enterprise-hardening-ledger.md`: dated entry; explicitly state this is
-  local/static refactor evidence, not live provider evidence; state that no
-  Cloudflare/Clerk/KMS/managed-PostgreSQL remote resource was touched.
+- `docs/enterprise-change-log/YYYY/MM/YYYY-MM-DD.md`: one dated entry with the
+  commit hash, what moved, what intentionally stayed, verification numbers,
+  review findings/closure, and the local-versus-live evidence boundary.
+- `docs/enterprise-change-log/README.md`: update the date row's exact entry
+  count and unique commit references.
+- `docs/enterprise-hardening-ledger.md`: current rules/blockers only; never add
+  dated history back to this canonical ledger.
+- `docs/enterprise-security-baseline.md`: update only when a stable control,
+  release gate, or risk status changes. Historical completion rows are frozen
+  compatibility evidence.
+- Run `npm run verify:enterprise-documentation-architecture` and
+  `npm run verify:enterprise-continuity-ledger` after documentation changes.
 - No OpenAPI regeneration needed (routes unchanged); if any route file is
   touched beyond wiring, run `npm run contract:enterprise-api` and commit the
   diff or prove there is none.
@@ -2131,11 +2149,11 @@ S1 ratchet constant (section 11) in the same commit.
 
 | Risk | Mitigation |
 | --- | --- |
-| Silent behavior drift during move | Verbatim-move rule + SQL-order tests + untouched integration suite (1,847 tests) + independent review model |
+| Silent behavior drift during move | Verbatim-move rule + SQL-order tests + the current contract-scoped integration suite from a regenerated report + independent review model |
 | Verifier fragment lists go stale | Section 8 protocol is part of the same commit as the move; verifier green is a push precondition |
 | Queue consumer path forgotten | S2 explicitly includes `recordAiOutboxDispatchResultFromQueueInPostgres`; queue wiring covered by existing `aiOutboxQueue.test.ts` |
 | Shared SQL moved too early | Section 5 rule 7: SQL moves with its last inline consumer |
-| Line ratchet blocks hotfixes | Ratchet only guards `api-worker.ts`; hotfixes adding lines must extract equivalent lines or land as their own reviewed exception commit that documents the raise as a gate change |
+| Line ratchet blocks hotfixes | Ratchet only guards `api-worker.ts`; a hotfix that adds shell lines must extract at least the same number in the same sequence. The ratchet is never raised; if that cannot be achieved safely, stop and redesign the change. |
 | Context loss between sessions | This plan + ledger entries per slice + section 2 freshness rules; resume = read baseline ledger, run verifier, pick next unchecked slice |
 | Evidence-chain invalidation | Refactor ≠ security sprint rule; no control levels change; ledger wording keeps local-evidence vs live-evidence distinction |
 
@@ -2157,5 +2175,6 @@ S1 ratchet constant (section 11) in the same commit.
 
 ---
 
-_Plan owner: Fable 5 (planning). Implementation: Sonnet 5. Review: GPT-5.5._
+_Plan owner: Digentra engineering. Planning and implementation: current primary
+model at extra-high. Independent review: `gpt-5.6-sol` at `ultra`._
 _Created 2026-07-05 against commit `5eaab010`. Update in-place per section 2._

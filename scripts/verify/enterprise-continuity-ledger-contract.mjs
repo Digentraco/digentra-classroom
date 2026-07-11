@@ -5,6 +5,8 @@ import { fileURLToPath } from "node:url";
 
 const rootDir = process.cwd();
 const docPath = path.join(rootDir, "docs", "enterprise-security-baseline.md");
+const hardeningLedgerPath = path.join(rootDir, "docs", "enterprise-hardening-ledger.md");
+const changeLogRoot = path.join(rootDir, "docs", "enterprise-change-log");
 const packagePath = path.join(rootDir, "package.json");
 const readinessPath = path.join(rootDir, "scripts", "verify", "enterprise-production-readiness.mjs");
 const deploymentDocPath = path.join(rootDir, "docs", "enterprise-deployment.md");
@@ -16,6 +18,7 @@ const resumeProtocolTokens = [
   "`git status --short`",
   "`git log --oneline -8`",
   "`npm run verify:enterprise-security-baseline`",
+  "`npm run verify:enterprise-documentation-architecture`",
   "`npm run verify:enterprise-continuity-ledger`",
   "Next Enterprise Backlog",
   "Newest user request wins"
@@ -23,28 +26,42 @@ const resumeProtocolTokens = [
 
 const materialPathPatterns = [
   /^\.env(\.|$)/,
+  /^\.agents\//,
+  /^\.codex\//,
+  /^\.dockerignore$/,
   /^\.github\//,
-  /^app\.json$/,
+  /^\.gitignore$/,
+  /^\.gitleaksignore$/,
+  /^\.npmrc$/,
+  /^AGENTS\.md$/,
+  /^Digentra Classroom\.md$/,
+  /^app(?:\.config\.(?:[cm]?[jt]s)|\.json)$/,
+  /^assets\//,
+  /^babel\.config\.(?:[cm]?[jt]s)$/,
+  /^docker-compose(?:\.[^/]+)?\.ya?ml$/,
+  /^Dockerfile(?:\..+)?$/,
   /^eas\.json$/,
+  /^eslint\.config\.(?:[cm]?[jt]s)$/,
+  /^metro\.config\.(?:[cm]?[jt]s)$/,
   /^package(-lock)?\.json$/,
-  /^wrangler\.jsonc$/,
+  /^skills-lock\.json$/,
+  /^tsconfig(?:\.[^/]+)?\.json$/,
+  /^vitest\.config\.(?:[cm]?[jt]s)$/,
+  /^wrangler(?:\.[^/]+)?\.jsonc$/,
   /^cloudflare\//,
   /^docs\/enterprise-/,
+  /^docs\/product\//,
   /^docs\/openapi\/enterprise-api\.openapi\.json$/,
-  /^scripts\/contracts\//,
-  /^scripts\/db\//,
-  /^scripts\/e2e\//,
-  /^scripts\/smoke\//,
-  /^scripts\/verify\//,
+  /^scripts\//,
   /^server\//,
-  /^src\/features\/enterprise\//,
-  /^src\/screens\//,
-  /^src\/components\/Enterprise/
+  /^src\//,
+  /^tests?\//
 ];
 
 const ignoredLedgerOnlyFiles = new Set([
   "docs/enterprise-hardening-ledger.md",
-  "docs/enterprise-security-baseline.md"
+  "docs/enterprise-security-baseline.md",
+  "docs/enterprise-documentation-architecture.md"
 ]);
 
 function runGit(args) {
@@ -72,12 +89,17 @@ function pushResult(results, name, title, passed, details = {}) {
   });
 }
 
-function isMaterialPath(filePath) {
+export function isMaterialPath(filePath) {
   return materialPathPatterns.some((pattern) => pattern.test(filePath));
 }
 
 export function isLedgerOnlyCommit(files) {
-  return files.length > 0 && files.every((filePath) => ignoredLedgerOnlyFiles.has(filePath));
+  return files.length > 0 && files.every(
+    (filePath) =>
+      ignoredLedgerOnlyFiles.has(filePath) ||
+      filePath === "docs/enterprise-change-log/README.md" ||
+      /^docs\/enterprise-change-log\/\d{4}\/\d{2}\/\d{4}-\d{2}-\d{2}\.md$/.test(filePath)
+  );
 }
 
 function isDirectRun() {
@@ -121,11 +143,27 @@ async function readText(filePath) {
   }
 }
 
+async function readDailyChangeLogs(directory) {
+  const sources = [];
+  const entries = await fs.readdir(directory, { withFileTypes: true }).catch(() => []);
+  for (const entry of entries) {
+    const absolutePath = path.join(directory, entry.name);
+    if (entry.isDirectory()) {
+      sources.push(...await readDailyChangeLogs(absolutePath));
+    } else if (entry.isFile() && entry.name.endsWith(".md")) {
+      sources.push(await readText(absolutePath) ?? "");
+    }
+  }
+  return sources;
+}
+
 async function main() {
   await fs.mkdir(path.dirname(reportPath), { recursive: true });
 
-  const [doc, packageJsonText, readiness, deploymentDoc] = await Promise.all([
+  const [doc, hardeningLedger, dailyChangeLogs, packageJsonText, readiness, deploymentDoc] = await Promise.all([
     readText(docPath),
+    readText(hardeningLedgerPath),
+    readDailyChangeLogs(changeLogRoot),
     readText(packagePath),
     readText(readinessPath),
     readText(deploymentDocPath)
@@ -137,8 +175,9 @@ async function main() {
   const materialCommits = commits.filter(
     (commit) => commit.materialFiles.length > 0 && !isLedgerOnlyCommit(commit.files)
   );
+  const continuitySource = [doc ?? "", hardeningLedger ?? "", ...dailyChangeLogs].join("\n");
   const missingLedgerEntries = materialCommits.filter(
-    (commit) => !doc?.includes(`\`${commit.shortHash}\``)
+    (commit) => !continuitySource.includes(`\`${commit.shortHash}\``)
   );
   const missingResumeTokens = resumeProtocolTokens.filter((token) => !doc?.includes(token));
 
@@ -179,6 +218,30 @@ async function main() {
       "node scripts/verify/enterprise-continuity-ledger-contract.mjs",
     {
       actualCommand: packageJson?.scripts?.["verify:enterprise-continuity-ledger"]
+    }
+  );
+
+  const documentationArchitecture = spawnSync(
+    "npm",
+    ["run", "verify:enterprise-documentation-architecture"],
+    {
+      cwd: rootDir,
+      encoding: "utf8",
+      timeout: 120_000
+    }
+  );
+  pushResult(
+    results,
+    "documentation-architecture-valid",
+    "Daily documentation architecture passes its fail-closed contract",
+    documentationArchitecture.status === 0 &&
+      !documentationArchitecture.error &&
+      !documentationArchitecture.signal,
+    {
+      exitCode: documentationArchitecture.status,
+      signal: documentationArchitecture.signal,
+      stderrTail: documentationArchitecture.stderr?.slice(-4000),
+      stdoutTail: documentationArchitecture.stdout?.slice(-4000)
     }
   );
 

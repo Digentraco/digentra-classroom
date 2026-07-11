@@ -2,14 +2,15 @@
 
 Last reviewed: 2026-07-02.
 
-This document is the living enterprise source of truth for Digentra Classroom.
+This document is the stable enterprise control baseline for Digentra Classroom.
 When a future Codex context starts cold, read this file after `git status` and
 `git log --oneline -8` before choosing the next enterprise slice.
 
 ## Update Rule
 
-Every material enterprise change must update this document before commit when it
-changes one of these surfaces:
+Every material enterprise change must update the matching daily file under
+`docs/enterprise-change-log/YYYY/MM/`. Update this baseline before commit only
+when the change modifies one of these stable surfaces:
 
 - Database models, migrations, roles, backup, restore, RLS, data retention, or
   operational evidence.
@@ -26,6 +27,11 @@ changes one of these surfaces:
 Generated reports under `work/` are evidence outputs. They do not replace this
 ledger because they are ignored build artifacts.
 
+Long-form completion history in this file is frozen compatibility evidence for
+existing verification contracts. New daily narratives belong in the daily
+change log. The enforced structure is documented in
+`docs/enterprise-documentation-architecture.md`.
+
 ## Active Resume Protocol
 
 When a future Codex context starts cold or resumes after compaction, use this
@@ -33,8 +39,11 @@ protocol before selecting the next enterprise slice:
 
 - Run `git status --short` and do not overwrite unrelated user changes.
 - Run `git log --oneline -8` and compare the latest material enterprise commit
-  with the Recent Enterprise Completion Log.
+  with `docs/enterprise-change-log/README.md`, the relevant latest daily file,
+  and the current hardening ledger. The frozen completion log below is
+  historical compatibility evidence, not the current resume source.
 - Run `npm run verify:enterprise-security-baseline` and
+  `npm run verify:enterprise-documentation-architecture` and
   `npm run verify:enterprise-continuity-ledger` before trusting the ledger.
 - Read Current Enterprise Sequence and Next Enterprise Backlog, then continue
   with the highest-impact unfinished database, backend, frontend, mobile,
@@ -67,6 +76,9 @@ protocol before selecting the next enterprise slice:
    trust evidence must be repeatable and reviewable.
 
 ## Recent Enterprise Completion Log
+
+This historical section is frozen for compatibility. Current material history
+is indexed in `docs/enterprise-change-log/README.md`.
 
 Continuity short-hash index for the current split run:
 `36a3cef`, `84faf89`, `9359645`, `6031122`, `6d9e351`, `006625b`, `2943f32`, `1387b30`, `6fad076`, `603d67d`, `503ecd8`, `d4dd9cb`, `a57d848`, `878355b`, `5b3585d`, `5eac2aa`, `7e04600`, `6fb4050`, `fe687a6`, `a805c29`, `cbed2e3`, `1d5a82e`, `e2b7f8f`, `dd524a8`, `59d506f`, `7a3702c`, `b023e21`, `4d3a53e`, `4bdb3b0`, `b57894d`, `4efd81e`, `2ed24c4`, `6d1a5f2`, `2b040e0`, `62740d0`, `6a5488f`, `d2e4f08`, `11c02ef`, `9ce00fd`, `5ad97ee`, `66820be`, `8f1afb6`, `7cde4bd`, `6a79a3f`, `75e11dc`, `bffca3f`, `92e5d37`, `34a6324`, `04b9a8b`, `52a7ddd`, `3601f71`, `6aa139f`, `74741ec`, `5e9d79e`, `6e02468`, `ed896da`, `ddca206`, `3cd7dd8`, `1e118d9`, `8a49f9f`, `e05fafa`, `4843077`, `2a160b5`, `9fe99d1`, `fc85890`, `8fcef18`, `3a889a4`,

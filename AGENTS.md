@@ -12,6 +12,34 @@ Digentra Classroom is an enterprise multi-tenant SaaS that evolved from a teache
 into a full school/district platform. Every change must preserve the enterprise contract.
 If a change conflicts with a constraint below, the constraint wins — find another way.
 
+## Current Working Protocol
+
+1. Start from current evidence: `git status --short`, `git log --oneline -8`,
+   the relevant `work/*-report.json`, and the active plan. Never trust a cached
+   line/test/route count when it is cheap to regenerate.
+2. Read current rules in this file, product scope and launch meaning in
+   `Digentra Classroom.md`, and current blockers in
+   `docs/enterprise-hardening-ledger.md`.
+   Open `docs/enterprise-change-log/README.md` only when historical commit
+   context is needed, then read only the relevant day.
+3. Use test-first, bounded runtime slices. Preserve auth, tenant GUC/RLS,
+   transaction, audit, response, and feature-flag behavior unless a separately
+   approved behavior change explicitly owns that scope.
+4. For the active Worker split, implementation uses the current primary model
+   at extra-high reasoning. Deep independent review uses `gpt-5.6-sol` at
+   `ultra`; if unavailable, report that instead of silently lowering review.
+5. Close all actionable independent-review findings before commit. Keep runtime,
+   continuity documentation, and ledger indexing atomic and separately
+   reviewable. Do not amend away the evidence trail.
+6. Push, deploy, publish, mutate credentials, or change remote resources only
+   after an explicit user request. Local dry-runs and read-only inspection do
+   not imply production approval.
+7. When reporting security work, describe the exact attempted action, trust
+   boundary, expected denial, and evidence instead of relying on ambiguous
+   shorthand labels.
+8. After editing a daily change log, run
+   `npm run docs:sync-enterprise-change-log` before continuity verification.
+
 ---
 
 ## 🚨 Enterprise Constraints (DO NOT BREAK)
@@ -108,36 +136,19 @@ compliance policy, organization unit mutations.
 - Production evidence requires reviewer/change-ticket approval.
 
 ### 12. CI/CD Gate Order (do not reorder)
-1. `verify:enterprise-route-auth` (static)
-2. `verify:enterprise-web-session-cookie`
-3. `verify:enterprise-object-auth`
-4. `verify:enterprise-webhook-replay`
-5. `verify:enterprise-observability-privacy`
-6. `verify:cloudflare-deployment`
-7. `verify:cloudflare-api-worker`
-8. `verify:cloudflare-hyperdrive-live`
-9. `verify:enterprise-sso-live-evidence`
-10. `verify:enterprise-session-authority-live-evidence`
-11. `verify:enterprise-database-credential-isolation-live-evidence`
-12. `verify:enterprise-production-database-parity`
-13. `verify:enterprise-database-promotion-evidence`
-14. `verify:enterprise-database-completion`
-15. `verify:enterprise-continuity-ledger`
-16. `verify:enterprise-secops-provenance`
-17. `verify:enterprise-sast-sarif`
-18. `verify:enterprise-security-scanner-cli`
-19. `verify:enterprise-signed-artifacts`
-20. `verify:enterprise-tabletop-incident-drill`
-21. `verify:enterprise-production-runbooks`
-22. `verify:enterprise-production-config`
-23. `verify:enterprise-local-postgres-compose`
-24. `verify:enterprise:production-release` (full PostgreSQL release gate)
-25. `verify:cloudflare-protected-deployment:env`
-26. `verify:cloudflare-live-edge-evidence:env`
 
-Production deployment requires **all** of these green, **plus** manual
-`workflow_dispatch` with `confirm_cloudflare_production=true` + change ticket +
-previous worker version id.
+- `scripts/verify/enterprise-production-readiness.mjs` is the canonical ordered
+  local/release gate list. Do not duplicate that evolving list in prose.
+- `.github/workflows/enterprise-readiness.yml` is the canonical protected
+  workflow order and environment mapping.
+- `verify:enterprise-continuity-ledger` transitively requires
+  `verify:enterprise-documentation-architecture`, so daily history integrity is
+  part of release continuity without creating a parallel approval path.
+- Production deployment requires the full release gate green, manual
+  `workflow_dispatch` with `confirm_cloudflare_production=true`, a change
+  ticket, and the previous Worker version id.
+- Never skip, reorder, or convert a required check to optional merely to make a
+  release pass.
 
 ### 13. OpenAPI Contract
 - After changing `server/api` routes: `npm run contract:enterprise-api`.
@@ -161,16 +172,18 @@ When refactoring (e.g. breaking monoliths, splitting modules), preserve these:
    Never split code before tests follow.
 2. **Atomic commits** — one module = one commit. Never "big-bang" PRs.
 3. **CI gate must stay green** after each commit. Don't disable gates to make CI pass.
-4. **No new env vars or feature flags without updating** `feature-flags.ts`,
-   `ApiWorkerBindings`, and the corresponding `verify:*` gate.
+4. **No new env vars or feature flags without updating**
+   `cloudflare/api-worker/workerConfig.ts` (`ApiWorkerBindings` + `loadConfig`),
+   its tests, the relevant Wrangler environment, and the production/Worker
+   `verify:*` gates.
 5. **No bypass routes** — never add a route that skips `getEnterpriseActorWithPermission`.
 6. **Type-safety preserved** — keep Zod validation at every route boundary.
 7. **Bundle budget** — `cloudflare/api-worker.ts` final target ≤ 2,000 lines
    (Wave 10 of `docs/enterprise-worker-monolith-split-plan.md`). CI enforces a
    monotonic ratchet today via `checkApiWorkerEntrypointLineBudget` in
    `scripts/verify/cloudflare-api-worker-contract.mjs`
-   (`apiWorkerMaxLines`, currently 49400) — the constant is lowered at every
-   wave-closing slice and must never be raised.
+   (`apiWorkerMaxLines`) — read the current value from source/report, lower it
+   at every wave-closing slice, and never raise it.
 8. **Backward-compatible API** — `success: true` envelope must remain.
    New clients prefer `errorInfo.code / requestId / details` but legacy keeps working.
 9. **Schema migrations** are append-only. Never drop a column without
@@ -183,11 +196,11 @@ When refactoring (e.g. breaking monoliths, splitting modules), preserve these:
 
 ```
 src/                              Mobile (Expo + RN + Router)
-src/app/                          33 typed-route ekran
+src/app/                          Typed route entrypoints
 src/screens/                      Screen bileşenleri
 src/components/                   Paylaşılan UI (EnterpriseRouteGuard dahil)
 src/features/resource-generation/ Core AI flow (resource.generate)
-src/features/enterprise/          250+ enterprise modül + test çifti
+src/features/enterprise/          Enterprise feature modules + tests
 src/storage/                      AsyncStorage + SecureStore
 src/config/appConfig.ts           Runtime config (variant + production guard'ları)
 src/theme/                        colors / typography / spacing
@@ -207,6 +220,7 @@ cloudflare/edge-router.ts         Auth/routing shell
 
 scripts/                          Build / ci / contracts / db / deploy / dev / e2e / smoke / verify
 docs/                             Enterprise dokümanları + openapi/
+docs/enterprise-change-log/       Günlük append-only değişiklik kayıtları + indeks
 work/                             Evidence + screenshots + JSON reports (sha256)
 ```
 
@@ -221,6 +235,8 @@ work/                             Evidence + screenshots + JSON reports (sha256)
 | `db:*` | Migrations, backups, restore drills | Local + CI |
 | `db:verify:live` | Full live PostgreSQL verifier | CI + manual |
 | `verify:enterprise:production-release` | The release gate | Pre-deploy |
+| `verify:enterprise-documentation-architecture` | Daily history/index integrity | Local + CI through continuity |
+| `docs:sync-enterprise-change-log` | Rebuild daily metadata and newest-first index | After daily log edits |
 | `verify:cloudflare-protected-deployment:env` | Protected deploy gate | Manual dispatch |
 | `contract:enterprise-api` | Regenerate OpenAPI | After route change |
 
@@ -228,7 +244,8 @@ work/                             Evidence + screenshots + JSON reports (sha256)
 
 ## 🧪 When in Doubt
 
-1. Check `docs/enterprise-*.md` — there is a doc for every concern.
+1. Check the canonical `docs/enterprise-*.md` for current rules, then use
+   `docs/enterprise-change-log/README.md` to open only the relevant day.
 2. Run `npm run verify:<area>` — the contract verifier tells you what's wrong.
 3. Trust the verifier output + `work/*-report.json` over any narrative doc for
    "what is the current state" — generated reports and CI gates are the source
@@ -242,7 +259,9 @@ work/                             Evidence + screenshots + JSON reports (sha256)
 
 ## 🔒 Hardening Status Semantics (Critical)
 
-From `docs/enterprise-hardening-ledger.md`. Read before touching any Partial row.
+From `docs/enterprise-hardening-ledger.md`. Read before touching any Partial
+row; use the daily change-log index only when historical commit context is
+needed.
 
 - **Partial** = control is coded + tested, but **blocked on external dependency**
   (real prod credentials, managed provider, prod IdP/JWKS, prod catalog audit,
@@ -266,4 +285,4 @@ From `docs/enterprise-hardening-ledger.md`. Read before touching any Partial row
 
 ---
 
-_Last updated: 2026-06-30 — written during initial end-to-end review._
+_Last updated: 2026-07-11 — daily documentation architecture and current Worker ratchet recorded._
