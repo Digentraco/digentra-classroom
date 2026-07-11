@@ -21,11 +21,12 @@ and a monotonic line-count ratchet.
 fake PostgreSQL clients, Node contract verifiers, GitHub Actions CI gates.
 
 **Model workflow:** planning and implementation use the current primary model at
-extra-high reasoning. Independent diff review uses `gpt-5.6-sol` at `ultra`.
-If that reviewer is unavailable, record the limitation instead of silently
-lowering the review. Review must check every slice against section 5 invariants
-and section 7 test standard before any commit. Push occurs only after an
-explicit user request.
+extra-high reasoning. Routine per-slice independent review is not a completion
+gate. Before any edit, the implementing model must enumerate the complete
+runtime path and acceptance matrix required by Step 0, then close that matrix
+directly in the slice. An additional reviewer is used only when the user
+explicitly requests one; it is never a substitute for upfront design. Push
+occurs only after an explicit user request.
 
 ---
 
@@ -257,12 +258,32 @@ Write-model module contract (mirrors `districtLaunchUnitActionWriteModel.ts`):
 Every slice follows exactly these steps. Steps 1–4 are local; commits in
 steps 5–7 go to `main` in order.
 
-**Step 0 — Anchor refresh (2 min).**
+**Step 0 — Anchor refresh and complete acceptance design.**
 ```bash
 rg -n '^async function <fnName>InPostgres\(' cloudflare/api-worker.ts
 rg -n '<domainPrefix>\w*Sql' cloudflare/api-worker.ts
 npm run verify:cloudflare-api-worker   # must be green before starting
 ```
+
+Before writing the RED test, record the complete slice matrix in the active
+plan or task plan. It must identify:
+
+- every declaration and type that moves, plus every declaration that stays;
+- every import, direct call, callback, alias, collection mutation, return, and
+  response sink on the moved path;
+- every affected auth/session, tenant GUC/RLS, object-authorization,
+  transaction, idempotency, replay, AI-governance, audit, observability,
+  privacy, feature-flag, and fail-closed boundary, including an explicit
+  `not applicable` reason for categories the path cannot reach;
+- the direct behavior tests and retained real Worker integration paths that
+  prove both normal and degraded/error behavior;
+- the deliberately invalid fixtures required to prove declaration, ownership,
+  wiring, control-flow, alias, mutation, return, and consumer failures;
+- the exact verifier check/report ownership and expected line-ratchet effect.
+
+Do not start extraction while any applicable category is unresolved. The
+matrix is the design input for Steps 1–4, not a checklist reconstructed after
+implementation.
 
 **Step 1 — RED: focused write-model test (local only).**
 Create `cloudflare/api-worker/<domain>WriteModel.test.ts` importing from the
@@ -297,12 +318,15 @@ npm run verify:enterprise-continuity-ledger
 All green. Verifier changes required for green are part of Step 2's edit set
 (section 8).
 
-**Step 4 — Independent review before commit.**
-Review the complete unstaged slice diff against sections 5 and 7. Close every
-actionable finding, rerun the affected focused checks and the Step 3 matrix,
-and preserve the review outcome in the daily record. Do not commit while a
-finding remains open. If the required reviewer is unavailable, stop and record
-that limitation instead of lowering the review level.
+**Step 4 — Acceptance closure before commit.**
+Compare the complete unstaged slice diff against every Step 0 matrix item and
+sections 5 and 7. Prove each applicable declaration, consumer, alias/mutation,
+return/response sink, enterprise boundary, direct test, retained integration
+path, deliberately invalid fixture, verifier/report entry, and ratchet effect.
+Close every gap in the same slice, rerun the affected focused checks and the
+Step 3 matrix, and preserve the acceptance evidence in the daily record. Do
+not commit while any matrix item is open, indirect, or supported only by source
+text when TypeScript symbol/AST or executed behavior evidence is available.
 
 **Step 5 — Commit 1 (tests + module):**
 ```bash
@@ -2195,7 +2219,7 @@ S1 ratchet constant (section 11) in the same commit.
 
 | Risk | Mitigation |
 | --- | --- |
-| Silent behavior drift during move | Verbatim-move rule + SQL-order tests + the current contract-scoped integration suite from a regenerated report + independent review model |
+| Silent behavior drift during move | Step 0 end-to-end acceptance matrix + verbatim-move rule + SQL-order tests + exact TypeScript ownership/consumer proofs + the current contract-scoped integration suite from a regenerated report |
 | Verifier fragment lists go stale | Section 8 protocol is part of the same commit as the move; verifier green is a push precondition |
 | Queue consumer path forgotten | S2 explicitly includes `recordAiOutboxDispatchResultFromQueueInPostgres`; queue wiring covered by existing `aiOutboxQueue.test.ts` |
 | Shared SQL moved too early | Section 5 rule 7: SQL moves with its last inline consumer |
@@ -2222,5 +2246,6 @@ S1 ratchet constant (section 11) in the same commit.
 ---
 
 _Plan owner: Digentra engineering. Planning and implementation: current primary
-model at extra-high. Independent review: `gpt-5.6-sol` at `ultra`._
+model at extra-high. Additional review is user-requested, not a routine
+per-slice completion gate._
 _Created 2026-07-05 against commit `5eaab010`. Update in-place per section 2._

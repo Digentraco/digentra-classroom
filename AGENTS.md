@@ -26,10 +26,16 @@ If a change conflicts with a constraint below, the constraint wins — find anot
    transaction, audit, response, and feature-flag behavior unless a separately
    approved behavior change explicitly owns that scope.
 4. For the active Worker split, implementation uses the current primary model
-   at extra-high reasoning. Deep independent review uses `gpt-5.6-sol` at
-   `ultra`; if unavailable, report that instead of silently lowering review.
-5. Close all actionable independent-review findings before commit. Keep runtime,
-   continuity documentation, and ledger indexing atomic and separately
+   at extra-high reasoning. Before editing a slice, map its complete runtime
+   path and acceptance matrix: declaration/type ownership, every import and
+   consumer, aliases and mutation sites, return/response sinks, enterprise
+   control boundaries, direct and retained integration tests, deliberately
+   invalid fixtures, verifier ownership, and line-ratchet impact.
+5. Close every item in that acceptance matrix in the same slice and rerun the
+   affected focused checks plus the full required local gate set before commit.
+   Independent review is not a routine per-slice gate and must not substitute
+   for upfront design; use it only when the user explicitly requests it. Keep
+   runtime, continuity documentation, and ledger indexing atomic and separately
    reviewable. Do not amend away the evidence trail.
 6. Push, deploy, publish, mutate credentials, or change remote resources only
    after an explicit user request. Local dry-runs and read-only inspection do

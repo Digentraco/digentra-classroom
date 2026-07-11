@@ -40,9 +40,11 @@ const agentsRequiredTokens = [
   "docs/enterprise-change-log/README.md",
   "verify:enterprise-documentation-architecture",
   "cloudflare/api-worker/workerConfig.ts",
-  "gpt-5.6-sol",
   "extra-high",
-  "ultra",
+  "complete runtime",
+  "acceptance matrix",
+  "invalid fixtures",
+  "Independent review is not a routine per-slice gate",
   "docs:sync-enterprise-change-log",
   "explicit user request"
 ];
@@ -58,8 +60,16 @@ const agentsMeaningPatterns = [
     pattern: /Start from current evidence:[\s\S]{0,300}Never trust a cached[\s\S]{0,120}line\/test\/route count/
   },
   {
-    code: "review_before_commit",
-    pattern: /Close all actionable independent-review findings before commit\./
+    code: "acceptance_matrix_before_edit",
+    pattern: /Before editing a slice,[\s\S]{0,180}complete runtime[\s\S]{0,180}acceptance matrix/
+  },
+  {
+    code: "acceptance_matrix_closed_before_commit",
+    pattern: /Close every item in that acceptance matrix[\s\S]{0,240}before commit\./
+  },
+  {
+    code: "independent_review_user_requested",
+    pattern: /Independent review is not a routine per-slice gate[\s\S]{0,180}user explicitly requests it\./
   },
   {
     code: "remote_action_requires_explicit_request",
@@ -72,8 +82,12 @@ const agentsMeaningPatterns = [
 ];
 const agentsForbiddenPatterns = [
   {
-    code: "commit_before_review",
-    pattern: /commit before (?:independent )?review/i
+    code: "acceptance_after_implementation",
+    pattern: /(?:acceptance (?:matrix|design)|acceptance criteria)[^.\n]{0,80}after[^.\n]{0,50}(?:implementation|coding)|(?:implement|code|coding)[^.\n]{0,80}before[^.\n]{0,60}(?:acceptance (?:matrix|design)|acceptance criteria)/i
+  },
+  {
+    code: "commit_before_acceptance_closure",
+    pattern: /commit[^.\n]{0,80}(?:before|while)[^.\n]{0,60}(?:acceptance|matrix)[^.\n]{0,60}(?:closed|complete|pending)|(?:acceptance|matrix)[^.\n]{0,60}(?:pending|open)[^.\n]{0,60}commit/i
   },
   {
     code: "automatic_remote_action",
@@ -86,10 +100,6 @@ const agentsForbiddenPatterns = [
   {
     code: "generic_cached_measurement",
     pattern: /\b(?:cached|fixed)\b[^\n]{0,50}(?:line|test|route|ratchet|budget)[^\n]{0,50}\b\d{3,}\b|\b(?:current|numeric|fixed|cached)\b[^.\n]{0,60}(?:worker )?(?:line )?(?:budget|ratchet)[^.\n]{0,60}(?:trust|authoritative)/i
-  },
-  {
-    code: "review_after_commit",
-    pattern: /review[^.\n]{0,80}after[^.\n]{0,40}commit|commit[^.\n]{0,80}(?:before|prior to)[^.\n]{0,40}review|commit[^.\n]{0,80}(?:while|during)[^.\n]{0,50}review (?:is )?pending|review (?:is )?pending[^.\n]{0,80}commit/i
   }
 ];
 const productCharterRequiredTokens = [

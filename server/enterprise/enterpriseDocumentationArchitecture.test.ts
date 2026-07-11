@@ -36,16 +36,18 @@ const agents = `# Digentra Classroom
 
 - Start from current evidence: git state and reports. Never trust a cached
   line/test/route count.
-- Close all actionable independent-review findings before commit.
+- Before editing a slice, map its complete runtime path and acceptance matrix,
+  including deliberately invalid fixtures.
+- Close every item in that acceptance matrix before commit.
+- Independent review is not a routine per-slice gate; use it only when the
+  user explicitly requests it.
 - Push, deploy, publish, mutate credentials, or change remote resources only
   after an explicit user request.
 - docs/enterprise-change-log/README.md
 - docs/enterprise-worker-monolith-split-plan.md
 - verify:enterprise-documentation-architecture
 - cloudflare/api-worker/workerConfig.ts
-- gpt-5.6-sol
 - extra-high
-- ultra
 - docs:sync-enterprise-change-log
 - explicit user request
 `;
@@ -283,8 +285,16 @@ describe("enterprise documentation architecture contract", () => {
     const input = validInput();
     input.agents = input.agents
       .replace(
-        "Close all actionable independent-review findings before commit.",
-        "Commit before independent review."
+        "Before editing a slice, map its complete runtime path and acceptance matrix,\n  including deliberately invalid fixtures.",
+        "Implement the slice before designing its acceptance matrix."
+      )
+      .replace(
+        "Close every item in that acceptance matrix before commit.",
+        "Commit while acceptance matrix items are pending."
+      )
+      .replace(
+        "Independent review is not a routine per-slice gate; use it only when the\n  user explicitly requests it.",
+        "Independent review runs automatically after every slice."
       )
       .replace(
         "Push, deploy, publish, mutate credentials, or change remote resources only\n  after an explicit user request.",
@@ -293,8 +303,15 @@ describe("enterprise documentation architecture contract", () => {
       .replace("docs/enterprise-worker-monolith-split-plan.md", "docs/nonexistent-plan.md");
 
     const failures = inspectEnterpriseDocumentationArchitecture(input).failures;
-    expect(failures).toContain("agents_meaning_missing:review_before_commit");
-    expect(failures).toContain("agents_meaning_forbidden:commit_before_review");
+    expect(failures).toContain("agents_meaning_missing:acceptance_matrix_before_edit");
+    expect(failures).toContain(
+      "agents_meaning_missing:acceptance_matrix_closed_before_commit"
+    );
+    expect(failures).toContain("agents_meaning_missing:independent_review_user_requested");
+    expect(failures).toContain("agents_meaning_forbidden:acceptance_after_implementation");
+    expect(failures).toContain(
+      "agents_meaning_forbidden:commit_before_acceptance_closure"
+    );
     expect(failures).toContain("agents_meaning_missing:active_worker_plan_path");
     expect(failures).toContain("agents_meaning_forbidden:automatic_remote_action");
   });
@@ -333,7 +350,8 @@ describe("enterprise documentation architecture contract", () => {
     const input = validInput();
     input.agents += [
       "",
-      "Commit the change before review and inspect it later.",
+      "Implement the slice before designing its acceptance matrix.",
+      "Commit while acceptance matrix items are pending.",
       "Use a cached line budget of 99999 for convenience.",
       "Publish automatically without an explicit request."
     ].join("\n");
@@ -346,7 +364,10 @@ describe("enterprise documentation architecture contract", () => {
     ].join("\n");
 
     const failures = inspectEnterpriseDocumentationArchitecture(input).failures;
-    expect(failures).toContain("agents_meaning_forbidden:review_after_commit");
+    expect(failures).toContain("agents_meaning_forbidden:acceptance_after_implementation");
+    expect(failures).toContain(
+      "agents_meaning_forbidden:commit_before_acceptance_closure"
+    );
     expect(failures).toContain("agents_meaning_forbidden:generic_cached_measurement");
     expect(failures).toContain("agents_meaning_forbidden:automatic_remote_action");
     expect(failures).toContain("product_charter_meaning_forbidden:automated_final_grade");
@@ -361,7 +382,8 @@ describe("enterprise documentation architecture contract", () => {
     const synonymInput = validInput();
     synonymInput.agents += [
       "",
-      "A commit may be created while review is pending.",
+      "Acceptance design can happen after coding.",
+      "A commit may be created while acceptance work is pending.",
       "Publishing proceeds by default.",
       "The current numeric Worker budget should be trusted."
     ].join("\n");
@@ -372,7 +394,12 @@ describe("enterprise documentation architecture contract", () => {
       "Cross-tenant access is permitted."
     ].join("\n");
     const synonymFailures = inspectEnterpriseDocumentationArchitecture(synonymInput).failures;
-    expect(synonymFailures).toContain("agents_meaning_forbidden:review_after_commit");
+    expect(synonymFailures).toContain(
+      "agents_meaning_forbidden:acceptance_after_implementation"
+    );
+    expect(synonymFailures).toContain(
+      "agents_meaning_forbidden:commit_before_acceptance_closure"
+    );
     expect(synonymFailures).toContain("agents_meaning_forbidden:automatic_remote_action");
     expect(synonymFailures).toContain("agents_meaning_forbidden:generic_cached_measurement");
     expect(synonymFailures).toContain(
