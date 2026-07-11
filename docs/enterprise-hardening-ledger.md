@@ -32,6 +32,56 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-11: Commit `84faf899` completed Slice S44bj by moving the
+  curriculum-standard create/update request parser, canonical
+  `WorkerCurriculumStandardInput`, private bounded-text helper, shared code
+  normalizer, and seven-subject vocabulary into
+  `cloudflare/api-worker/curriculumStandardPrimitives.ts` (114 lines). The
+  shell imports the parser and normalizer; `curriculumWriteModel.ts`
+  type-imports and re-exports the canonical input. Curriculum SQL,
+  `curriculum.manage`, PostgreSQL session authority, tenant GUC/RLS,
+  transaction, mutation, evidence, audit, route, and response ownership remain
+  unchanged.
+
+  The missing-module RED test became seven direct cases covering the complete
+  vocabulary, normalization, optional strand behavior, exact field and 8,192-
+  character body boundaries, control characters, malformed roots, unknown or
+  identity-shaped fields, JSON content type, and declared/actual body limits.
+  Four retained production-app integration tests prove invalid create/update
+  requests stop before PostgreSQL and valid requests retain Hyperdrive and
+  sealed-audit behavior.
+
+  The boundary gate pins five declaration digests, module/test/integration
+  digests, ten canonical type references, six exact write-model use sites,
+  helper/vocabulary calls, binding-write safety, exact normalizer injection,
+  one reachable registrar, 17 route-wiring negative fixtures, seven executed
+  direct tests, four integration tests, and four real `createApiWorkerApp`
+  symbol calls. Independent Sol Ultra review found one P3 because the
+  write-model type re-export was initially protected by source text. The final
+  gate requires one top-level type-only export resolved to the canonical
+  TypeScript symbol, exactly ten canonical references, and negative fixtures
+  proving commented-out and aliased exports fail. Follow-up review confirmed
+  the finding closed and no P0-P3 remained.
+
+  Local verification passed: Worker verification 137/137 with 242 files /
+  3,467 tests, full `npm test` with 673 files / 6,133 tests, typecheck, lint,
+  route-auth 138/138, object-auth 55/55 across 19 object surfaces, side-effect
+  policy 13/13 across 97 mutating routes, SAST/SARIF with zero findings or
+  warnings, dependency audit with zero vulnerabilities, SecOps provenance
+  30/30, Cloudflare deployment contract 8/8, staged security scanning with zero
+  blocked findings or vulnerabilities, and a local production-config Wrangler
+  dry-run. Scanner output retains ten explicit non-fatal pre-existing TSX
+  partial-parse warnings.
+
+  The shell is 25,785 lines and the monotonic ratchet tightened from 25,900 to
+  25,800, with 583 functions, 254 type aliases, zero dead aliases, and zero
+  classes. Route/response behavior, production feature flags, SQL,
+  identity/session, tenant/RLS, object authorization,
+  transaction/mutation/evidence/audit ownership, credentials, Cloudflare
+  remote state, managed PostgreSQL, and production deployment did not change.
+  Managed PostgreSQL and live production evidence remain pending; this
+  local/static result is not production approval.
+
 - 2026-07-11: Commit `93596457` recorded Slice S44bi continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger. The record
