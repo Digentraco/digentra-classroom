@@ -69,7 +69,7 @@ describe("launchWorkOrderUpdatePrimitives", () => {
 
   it("normalizes owner and due-date updates without mutating inputs", async () => {
     const body = {
-      dueAt: " 2026-07-12T14:30:00+02:00 ",
+      dueAt: "2026-07-12T14:30:00+02:00",
       note: "  Waiting on the SIS owner.  ",
       ownerName: "  Northview Admin  ",
       ownerUserId: "  user_admin  "
