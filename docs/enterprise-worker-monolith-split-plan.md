@@ -2740,6 +2740,103 @@ aliases, and zero classes. No credentials, Cloudflare remote state, managed
 PostgreSQL, production deployment, or live production evidence changed; this
 is local/static refactor evidence, not production approval.
 
+### S44br pre-implementation acceptance matrix — data-export creation request boundary
+
+S44br owns the complete HTTP-request-to-domain-input boundary for
+`POST /api/enterprise/data-governance/exports`. The exact four-key body
+allowlist, four-value `DataExportScope`, two-value `DataExportFormat`, canonical
+`WorkerDataExportCreateInput`, private scope/format/body-key vocabularies,
+private invalid-request factory, and `dataExportCreateInputFromRequest` move
+together into `dataExportCreatePrimitives.ts`. The module exports only the three
+canonical types and the parser; its body-key and vocabulary sets remain
+private because no external runtime consumer needs them.
+
+The new module must reuse `assertNoOutboxSecretFields` from
+`aiOutboxEventPrimitives.ts`, `isRecord` from `requestPrimitives.ts`,
+`workerStudentIdentifier` from `studentIdentityPrimitives.ts`, and exact
+`WorkerAuthorizationError` identity from `workerErrors.ts`. It may not copy
+secret traversal, record validation, identifier policy, or error classes.
+`dataGovernanceWriteModel.ts` must type-import and re-export all three canonical
+contracts, remove its duplicate declarations, and retain byte-identical runtime
+JavaScript. `snapshotReadModel.ts` continues to consume frontend snapshot
+`DataExportScope`/`DataExportFormat` contracts and private hydration
+vocabularies; the ownership gate must classify that read-model boundary
+explicitly rather than treating it as a second Worker request-contract owner.
+
+The shell must import only `dataExportCreateInputFromRequest`, remove its
+duplicate scope/format/input declarations, both local vocabularies, the parser,
+and the now-unused `workerStudentIdentifier` import. The route registrar must
+retain one exact parser injection into
+`registerWorkerDataExportCreateWriteRoutes`. No shell wrapper, duplicate key/
+vocabulary collection, renamed semantic clone, namespace or aliased access,
+computed/dynamic/CommonJS loader, imported-binding write, second parser, or
+second route/response sink is permitted.
+
+Enterprise control classification for this behavior-preserving slice:
+
+- route enablement, Hyperdrive cache posture, Hyperdrive binding, tenant-header
+  validation, request id, 201 success envelope, authorization adaptation, and
+  redacted 503 handling remain in `dataExportCreateWriteRoutes.ts`;
+- DB-backed session authority, `data.manage`, app rate limiting, tenant GUC/RLS,
+  SERIALIZABLE transaction, live student/organization-unit object
+  reauthorization, export count/persistence, operational evidence, sealed
+  audit, rollback, and redaction remain in `dataGovernanceWriteModel.ts` and its
+  injected dependencies;
+- idempotency/side-effect classification remains unchanged; the parser performs
+  no DB, provider, queue, webhook, audit, or network side effect;
+- webhook replay and AI governance are outside this parser boundary and may not
+  be introduced, bypassed, or weakened;
+- privacy preserves secret traversal before any PostgreSQL work, the strict
+  four-key allowlist, generic `invalid_request_body` identity, 2,048-character
+  declared/actual body ceilings, JSON content-type rule, and canonical bounded
+  student/organization identifier policy;
+- production remains fail closed for oversized, malformed, non-object, empty,
+  unknown/secret/identity-shaped, invalid scope/format/identifier, cross-scope,
+  or mutually conflicting student/organization input. Student and organization
+  filters remain optional only for `students` scope and mutually exclusive.
+
+Direct tests must cover every scope and format, full valid student and
+organization-unit filters, tenant-wide students scope, omitted/null/blank
+optionals, exact declared/actual body ceilings, absent/accepted/invalid content
+types, malformed JSON, arrays/null/empty roots, unknown/secret/identity-shaped
+keys, invalid scope/format/identifiers, filter use outside `students`, mutually
+exclusive filters, exact `WorkerAuthorizationError(400,
+"invalid_request_body")`, request/source immutability, and one `Request.text()`
+read. The eleven retained Worker integrations must bind production default-
+denial, invalid-body pre-DB denial, session and `data.manage` authority, rate-
+limit ordering, revoked-session and spoofed-tenant denial, missing live student
+scope denial, tenant-scoped Hyperdrive success with counts/sealed audit, and
+both operational-record and audit rollback/redaction. Existing route-module and
+write-model tests remain additional guards.
+
+The 145th verifier boundary must live in a dedicated check module. It must pin
+module/private/type/parser declarations, imports/exports, registrar wiring,
+write-model type bridge, direct tests, retained integrations, and normalized
+semantic digests. A whole-program TypeScript TypeChecker pass across every
+non-test Cloudflare source must prove canonical symbols, exact reference
+counts, type-only declaration/export ownership, allowed separate snapshot
+read-model ownership, static module access, and binding immutability. It must
+bind real Vitest symbols, exact assertion counts, top-level suites, reachable
+assertions, executed evidence, and a report newer than every source/test input.
+
+Parse-clean negative fixtures must cover export/import/type/body-key,
+scope/format vocabulary, declared/actual size, content type, JSON/root/key,
+secret traversal, identifier, cross-scope, mutual-exclusion, error, parser,
+route, type-bridge, and permissive-fallback drift; private-helper export or
+duplicate/renamed owner; aliases, wrappers, dynamic import, CommonJS,
+`module.require`, namespace/default/import-equals `createRequire`, binding
+mutation, split/spread semantic collections, permissive `Request.json()`
+parsers, fake/commented/mocked/skipped/conditional/loop/unreachable test
+evidence, retained-integration drift, recursive analysis, false-positive
+stability, and genuinely stale reports.
+
+The shell reduction must lower the current 25,100 ratchet to 25,000 when the
+measured entrypoint permits it and may never raise the gate. Route/response
+behavior, feature flags, auth/session, tenant/RLS, object authorization,
+transaction/mutation/audit order, rate limiting, idempotency, credentials,
+Cloudflare remote state, managed PostgreSQL, and production deployment must not
+change. This remains local/static refactor evidence, not production approval.
+
 ## 11. Line-count ratchet gate (added in Slice S1, tightened every wave)
 
 `scripts/verify/cloudflare-api-worker-contract.mjs` has a check
