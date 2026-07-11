@@ -2583,9 +2583,11 @@ snapshot types and its private hydration vocabularies; that separate read-
 model contract must be explicitly classified by the ownership gate rather
 than mistaken for a second Worker request-contract owner.
 
-The shell must import the parser, both status sets, and all three canonical
-types, then remove its duplicate status/input type declarations, both local
-sets, all four optional validators, and the parser. The complete value
+The shell must import the parser, both status sets, and the two canonical
+status types, then remove its duplicate status/input type declarations, both
+local sets, all four optional validators, and the parser. The canonical input
+type remains consumed by the new parser and the `templateWriteModel.ts` type-
+only bridge; it must not become an unused shell import. The complete value
 consumer graph is fixed before extraction: the governance route registrar
 receives the one imported parser; `templateVersionSnapshotFromRecord` and
 `templateLineageTemplateFromRow` retain their exact status-set arguments and
