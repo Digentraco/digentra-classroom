@@ -348,6 +348,7 @@ import {
 import { dataSubjectRequestCreateInputFromRequest } from "./api-worker/dataSubjectRequestCreatePrimitives";
 import { dataGovernanceHardeningInputFromRequest } from "./api-worker/dataGovernanceHardeningPrimitives";
 import { dataRetentionRunInputFromRequest } from "./api-worker/dataRetentionPrimitives";
+import { dataExportCreateInputFromRequest } from "./api-worker/dataExportCreatePrimitives";
 import { retryIdpDirectoryEventInputFromEventIdParam } from "./api-worker/idpDirectoryEventPrimitives";
 import {
   optionalWorkerWorkspaceModeFromValue,
@@ -378,10 +379,7 @@ import {
 } from "./api-worker/lmsSyncRunRuntimePrimitives";
 import { renewalReadinessHardeningInputFromRequest } from "./api-worker/renewalReadinessHardeningPrimitives";
 import { districtLaunchUnitActionInputFromRequest } from "./api-worker/districtLaunchUnitActionPrimitives";
-import {
-  createStudentInputFromRequest,
-  workerStudentIdentifier
-} from "./api-worker/studentIdentityPrimitives";
+import { createStudentInputFromRequest } from "./api-worker/studentIdentityPrimitives";
 import {
   createClassroomInputFromRequest,
   workerClassroomGradeLevel,
@@ -889,8 +887,6 @@ type WorkerPlanLimitMetric =
   | "organization_teacher_seats"
   | "organization_students";
 type WorkerPlanLimitEventStatus = "warning" | "blocked" | "resolved";
-type DataExportScope = "tenant" | "resources" | "students" | "audit";
-type DataExportFormat = "json" | "csv";
 type EnterpriseReportType =
   | "usage_summary"
   | "audit_activity"
@@ -2749,13 +2745,6 @@ type WorkerImplementationChecklistItem = {
   updatedAt?: string;
 };
 
-type WorkerDataExportCreateInput = {
-  format: DataExportFormat;
-  organizationUnitId?: string;
-  scope: DataExportScope;
-  studentId?: string;
-};
-
 type WorkerReportExportCreateInput = {
   format: EnterpriseReportFormat;
   periodEnd?: string;
@@ -3178,13 +3167,6 @@ const policyActions = new Set<PolicyAction>([
   "student.access",
   "source.import"
 ]);
-const dataExportScopes = new Set<DataExportScope>([
-  "tenant",
-  "resources",
-  "students",
-  "audit"
-]);
-const dataExportFormats = new Set<DataExportFormat>(["json", "csv"]);
 const enterpriseReportTypes = new Set<EnterpriseReportType>([
   "usage_summary",
   "audit_activity",
@@ -4878,86 +4860,6 @@ async function rosterSyncJobInputFromRequest(
   assertRosterSyncPayloadAllowed(input);
 
   return input;
-}
-
-async function dataExportCreateInputFromRequest(
-  request: Request
-): Promise<WorkerDataExportCreateInput> {
-  const contentLength = request.headers.get("Content-Length");
-
-  if (contentLength && Number(contentLength) > 2048) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
-
-  if (contentType && !contentType.includes("application/json")) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const rawBody = await request.text();
-
-  if (rawBody.length > 2048) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  let parsed: unknown;
-
-  try {
-    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
-  } catch {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (
-    !isRecord(parsed) ||
-    Object.keys(parsed).some((key) =>
-      key !== "format" &&
-      key !== "organizationUnitId" &&
-      key !== "scope" &&
-      key !== "studentId"
-    )
-  ) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  assertNoOutboxSecretFields(
-    parsed,
-    () => new WorkerAuthorizationError(400, "invalid_request_body")
-  );
-
-  if (!dataExportScopes.has(parsed.scope as DataExportScope)) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (!dataExportFormats.has(parsed.format as DataExportFormat)) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const studentId = parsed.studentId === undefined || parsed.studentId === null || parsed.studentId === ""
-    ? undefined
-    : workerStudentIdentifier(parsed.studentId);
-  const organizationUnitId =
-    parsed.organizationUnitId === undefined ||
-    parsed.organizationUnitId === null ||
-    parsed.organizationUnitId === ""
-      ? undefined
-      : workerStudentIdentifier(parsed.organizationUnitId);
-
-  if ((studentId || organizationUnitId) && parsed.scope !== "students") {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (studentId && organizationUnitId) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  return {
-    format: parsed.format as DataExportFormat,
-    ...(organizationUnitId ? { organizationUnitId } : {}),
-    scope: parsed.scope as DataExportScope,
-    ...(studentId ? { studentId } : {})
-  };
 }
 
 function reportExportPeriodTimestamp(value: unknown, nowMs: number): string | undefined {

@@ -6,6 +6,7 @@ import ts from "typescript";
 import { checkApiWorkerLmsSyncRunHydrationPrimitivesBoundary } from "./cloudflare-api-worker/checks/lms-sync-run-hydration.mjs";
 import { checkApiWorkerLmsSyncRunRuntimePrimitivesBoundary } from "./cloudflare-api-worker/checks/lms-sync-run-runtime.mjs";
 import { checkApiWorkerOperationalRecordPersistenceBoundary } from "./cloudflare-api-worker/checks/operational-record-persistence.mjs";
+import { checkApiWorkerDataExportCreatePrimitivesBoundary } from "./cloudflare-api-worker/checks/data-export-create-primitives.mjs";
 import { checkApiWorkerTemplateGovernancePrimitivesBoundary } from "./cloudflare-api-worker/checks/template-governance-primitives.mjs";
 import { checkApiWorkerTemplatePublishPrimitivesBoundary } from "./cloudflare-api-worker/checks/template-publish-primitives.mjs";
 
@@ -21,8 +22,8 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Revalidated at Slice S44bq (2026-07-11): verifier count 25,018 lines.
-const apiWorkerMaxLines = 25100;
+// Revalidated at Slice S44br (2026-07-11): verifier count 24,920 lines.
+const apiWorkerMaxLines = 25000;
 const enterpriseApiContractPath = path.join(
   rootDir,
   "src",
@@ -2005,6 +2006,18 @@ const apiWorkerTemplateGovernancePrimitivesTestPath = path.join(
   "api-worker",
   "templateGovernancePrimitives.test.ts"
 );
+const apiWorkerDataExportCreatePrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "dataExportCreatePrimitives.ts"
+);
+const apiWorkerDataExportCreatePrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "dataExportCreatePrimitives.test.ts"
+);
 const apiWorkerSnapshotReadModelPath = path.join(
   rootDir,
   "cloudflare",
@@ -2397,6 +2410,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "operationalRecordPersistence.test.ts"),
   path.join("cloudflare", "api-worker", "templatePublishPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "templateGovernancePrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "dataExportCreatePrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "generateResourceWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "aiMediaLifecycleWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "aiProviderConfigWriteModel.test.ts"),
@@ -25355,6 +25369,7 @@ function checkApiWorkerStudentIdentityPrimitivesBoundary(
   studentIdentityPrimitivesSource,
   studentIdentityPrimitivesTestSource,
   dataSubjectRequestCreatePrimitivesSource,
+  dataExportCreatePrimitivesSource,
   behaviorReport
 ) {
   const forbiddenWorkerFragments = [
@@ -25463,6 +25478,13 @@ function checkApiWorkerStudentIdentityPrimitivesBoundary(
     true,
     ts.ScriptKind.TS
   );
+  const dataExportCreatePrimitivesAst = ts.createSourceFile(
+    "cloudflare/api-worker/dataExportCreatePrimitives.ts",
+    dataExportCreatePrimitivesSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
   const moduleSemanticDigest = semanticTypescriptSourceDigest(
     studentIdentityPrimitivesSource,
     "cloudflare/api-worker/studentIdentityPrimitives.ts"
@@ -25476,7 +25498,7 @@ function checkApiWorkerStudentIdentityPrimitivesBoundary(
     "workerStudentIdentifier"
   );
   const workerImportedBindingWriteReferences = Object.fromEntries(
-    ["createStudentInputFromRequest", "workerStudentIdentifier"].map((binding) => [
+    ["createStudentInputFromRequest"].map((binding) => [
       binding,
       bindingWriteReferences(workerAst, binding)
     ])
@@ -25486,6 +25508,10 @@ function checkApiWorkerStudentIdentityPrimitivesBoundary(
       dataSubjectRequestCreatePrimitivesAst,
       "workerStudentIdentifier"
     );
+  const dataExportIdentifierBindingWriteReferences = bindingWriteReferences(
+    dataExportCreatePrimitivesAst,
+    "workerStudentIdentifier"
+  );
   const importedBindingWriteReferences = Object.fromEntries(
     ["isRecord", "nonEmptyString", "workerPathParamPattern", "WorkerAuthorizationError"].map(
       (binding) => [binding, bindingWriteReferences(primitivesAst, binding)]
@@ -25592,7 +25618,12 @@ function checkApiWorkerStudentIdentityPrimitivesBoundary(
     dataSubjectRequestCreatePrimitivesAst,
     "workerStudentIdentifier"
   );
-  const expectedWorkerIdentifierCallSites = [
+  const dataExportIdentifierCallSites = identifierCallSites(
+    dataExportCreatePrimitivesAst,
+    "workerStudentIdentifier"
+  );
+  const expectedWorkerIdentifierCallSites = [];
+  const expectedDataExportIdentifierCallSites = [
     "dataExportCreateInputFromRequest:VariableDeclaration:organizationUnitId",
     "dataExportCreateInputFromRequest:VariableDeclaration:studentId"
   ].sort();
@@ -25610,6 +25641,9 @@ function checkApiWorkerStudentIdentityPrimitivesBoundary(
   if (dataSubjectRequestCreatePrimitivesAst.parseDiagnostics.length) {
     astFailures.push("data_subject_request_create_primitives_parse_diagnostics");
   }
+  if (dataExportCreatePrimitivesAst.parseDiagnostics.length) {
+    astFailures.push("data_export_create_primitives_parse_diagnostics");
+  }
   if (
     moduleSemanticDigest !==
     "308bbcab270437d735d5cb9a2f8c660497060ef6e9231ce9b4980057e73d5dae"
@@ -25626,6 +25660,9 @@ function checkApiWorkerStudentIdentityPrimitivesBoundary(
   }
   if (dataSubjectRequestIdentifierBindingWriteReferences.length) {
     astFailures.push("data_subject_request_identifier_binding_write_detected");
+  }
+  if (dataExportIdentifierBindingWriteReferences.length) {
+    astFailures.push("data_export_identifier_binding_write_detected");
   }
   if (!bindingWriteReferencesSelfTest()) {
     astFailures.push("binding_write_reference_self_test_failed");
@@ -25648,6 +25685,10 @@ function checkApiWorkerStudentIdentityPrimitivesBoundary(
     JSON.stringify(dataSubjectRequestIdentifierCallSites) !==
     JSON.stringify(expectedDataSubjectRequestIdentifierCallSites)
   ) astFailures.push("data_subject_request_identifier_call_sites_invalid");
+  if (
+    JSON.stringify(dataExportIdentifierCallSites) !==
+    JSON.stringify(expectedDataExportIdentifierCallSites)
+  ) astFailures.push("data_export_identifier_call_sites_invalid");
   if (!hasNamedTypeImportOrExport(
     writeModelAst,
     "./studentIdentityPrimitives",
@@ -25708,7 +25749,7 @@ function checkApiWorkerStudentIdentityPrimitivesBoundary(
 
   const routeWiringInput = {
     optionName: "inputFromRequest",
-    parserImportBindings: ["createStudentInputFromRequest", "workerStudentIdentifier"],
+    parserImportBindings: ["createStudentInputFromRequest"],
     parserModulePath: "./api-worker/studentIdentityPrimitives",
     parserName: "createStudentInputFromRequest",
     registrarModulePath: "./api-worker/studentCreateWriteRoutes",
@@ -25718,7 +25759,7 @@ function checkApiWorkerStudentIdentityPrimitivesBoundary(
     astFailures.push("route_wiring_missing");
   }
   const fixtureImports = `import { registerWorkerStudentCreateWriteRoutes } from "./api-worker/studentCreateWriteRoutes";
-import { createStudentInputFromRequest, workerStudentIdentifier } from "./api-worker/studentIdentityPrimitives";`;
+import { createStudentInputFromRequest } from "./api-worker/studentIdentityPrimitives";`;
   const invalidRouteFixtures = [
     `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerStudentCreateWriteRoutes(app, { inputFromRequest: wrongParser }); return app; }`,
     `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerStudentCreateWriteRoutes(app, { inputFromRequest: createStudentInputFromRequest }); registerWorkerStudentCreateWriteRoutes(app, { inputFromRequest: createStudentInputFromRequest }); return app; }`,
@@ -25759,6 +25800,8 @@ import { createStudentInputFromRequest, workerStudentIdentifier } from "./api-wo
   ) {
     return failed("cloudflare-api-worker-student-identity-primitives-boundary", {
       astFailures,
+      dataExportIdentifierBindingWriteReferences,
+      dataExportIdentifierCallSites,
       dataSubjectRequestIdentifierBindingWriteReferences,
       dataSubjectRequestIdentifierCallSites,
       identifierBindingWriteReferences,
@@ -25788,7 +25831,8 @@ import { createStudentInputFromRequest, workerStudentIdentifier } from "./api-wo
     identifierCallSitesValidated:
       workerIdentifierCallSites.length +
       primitivesIdentifierCallSites.length +
-      dataSubjectRequestIdentifierCallSites.length,
+      dataSubjectRequestIdentifierCallSites.length +
+      dataExportIdentifierCallSites.length,
     moduleSemanticDigest,
     registrarCallSites: registrarCallGraph.callSites.length,
     registrarModuleReferences: registrarCallGraph.moduleReferences.length,
@@ -36238,6 +36282,8 @@ async function main() {
     apiWorkerTemplatePublishPrimitivesTestSource,
     apiWorkerTemplateGovernancePrimitivesSource,
     apiWorkerTemplateGovernancePrimitivesTestSource,
+    apiWorkerDataExportCreatePrimitivesSource,
+    apiWorkerDataExportCreatePrimitivesTestSource,
     apiWorkerSnapshotReadModelSource,
     apiWorkerSnapshotReadModelTestSource,
     apiWorkerOperationalSummaryReadModelSource,
@@ -36602,6 +36648,8 @@ async function main() {
       fs.readFile(apiWorkerTemplatePublishPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerTemplateGovernancePrimitivesPath, "utf8"),
       fs.readFile(apiWorkerTemplateGovernancePrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerDataExportCreatePrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerDataExportCreatePrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerSnapshotReadModelPath, "utf8"),
       fs.readFile(apiWorkerSnapshotReadModelTestPath, "utf8"),
       fs.readFile(apiWorkerOperationalSummaryReadModelPath, "utf8"),
@@ -37143,6 +37191,7 @@ async function main() {
       apiWorkerStudentIdentityPrimitivesSource,
       apiWorkerStudentIdentityPrimitivesTestSource,
       apiWorkerDataSubjectRequestCreatePrimitivesSource,
+      apiWorkerDataExportCreatePrimitivesSource,
       behaviorReport
     ),
     checkApiWorkerClassroomIdentityPrimitivesBoundary(
@@ -37342,6 +37391,16 @@ async function main() {
       typeOwnershipContext: cloudflareTypeOwnershipProgramContext(),
       workerSource: apiWorkerSource,
       writeModelSource: apiWorkerTemplateWriteModelSource
+    }),
+    checkApiWorkerDataExportCreatePrimitivesBoundary({
+      behaviorReport,
+      integrationTestSource: apiWorkerTestSource,
+      moduleSource: apiWorkerDataExportCreatePrimitivesSource,
+      rootDir,
+      testSource: apiWorkerDataExportCreatePrimitivesTestSource,
+      typeOwnershipContext: cloudflareTypeOwnershipProgramContext(),
+      workerSource: apiWorkerSource,
+      writeModelSource: apiWorkerDataGovernanceWriteModelSource
     }),
     checkApiWorkerGenerateResourceWriteModelBoundary(
       apiWorkerSource,

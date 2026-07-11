@@ -17,6 +17,11 @@ import type {
   DataRetentionMode,
   WorkerDataRetentionRunInput
 } from "./dataRetentionPrimitives";
+import type {
+  DataExportFormat,
+  DataExportScope,
+  WorkerDataExportCreateInput
+} from "./dataExportCreatePrimitives";
 
 export type {
   DataSubjectRequestStatus,
@@ -31,6 +36,11 @@ export type {
   DataRetentionMode,
   WorkerDataRetentionRunInput
 } from "./dataRetentionPrimitives";
+export type {
+  DataExportFormat,
+  DataExportScope,
+  WorkerDataExportCreateInput
+} from "./dataExportCreatePrimitives";
 
 /**
  * Slice S24 (`dataGovernanceWriteModel.ts`) extracts the data-governance
@@ -46,8 +56,6 @@ export type {
  * helpers are exclusive to this write boundary and move with the module.
  */
 
-export type DataExportScope = "tenant" | "resources" | "students" | "audit";
-export type DataExportFormat = "json" | "csv";
 export type DataExportStatus = "queued" | "completed" | "failed";
 export type EnterpriseReportType =
   | "usage_summary"
@@ -131,13 +139,6 @@ export type WorkerDataSubjectRequestStudent = {
   organizationUnitId?: string;
   status: "active";
   tenantId: string;
-};
-
-export type WorkerDataExportCreateInput = {
-  format: DataExportFormat;
-  organizationUnitId?: string;
-  scope: DataExportScope;
-  studentId?: string;
 };
 
 export type WorkerDataExport = {

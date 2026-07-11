@@ -376,46 +376,100 @@ export function testDigestEvidence({
       ts.isVariableDeclaration(declaration) && declaration.initializer &&
       staticallyNonEmpty(declaration.initializer, next));
   }
-  function hasPositiveLengthAssertion(loop) {
-    if (!ts.isBlock(loop.parent)) return false;
-    const loopIndex = loop.parent.statements.indexOf(loop);
-    if (loopIndex < 0) return false;
-    const iterableText = loop.expression.getText(sourceFile);
-    return loop.parent.statements.slice(0, loopIndex).some((statement) => {
+  function hasPositiveLengthAssertionBefore(node, expression) {
+    let statement = node;
+    while (statement.parent && !ts.isBlock(statement.parent) && !ts.isSourceFile(statement.parent)) {
+      statement = statement.parent;
+    }
+    if (!statement.parent || !ts.isBlock(statement.parent)) return false;
+    const statementIndex = statement.parent.statements.indexOf(statement);
+    if (statementIndex < 0) return false;
+    const iterableText = expression.getText(sourceFile);
+    return statement.parent.statements.slice(0, statementIndex).some((candidate) => {
       let proven = false;
-      function inspect(node) {
-        if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
-            node.expression.name.text === "toHaveLength" && node.arguments.length === 1 &&
-            ts.isNumericLiteral(node.arguments[0]) && Number(node.arguments[0].text) > 0 &&
-            ts.isCallExpression(node.expression.expression) &&
-            ts.isIdentifier(node.expression.expression.expression) &&
-            node.expression.expression.expression.text === "expect" &&
-            same(node.expression.expression.expression) &&
-            node.expression.expression.arguments[0]?.getText(sourceFile) === iterableText) {
+      function inspect(current) {
+        if (ts.isCallExpression(current) && ts.isPropertyAccessExpression(current.expression) &&
+            current.expression.name.text === "toHaveLength" && current.arguments.length === 1 &&
+            ts.isNumericLiteral(current.arguments[0]) && Number(current.arguments[0].text) > 0 &&
+            ts.isCallExpression(current.expression.expression) &&
+            ts.isIdentifier(current.expression.expression.expression) &&
+            current.expression.expression.expression.text === "expect" &&
+            same(current.expression.expression.expression) &&
+            current.expression.expression.arguments[0]?.getText(sourceFile) === iterableText) {
           proven = true;
         }
-        ts.forEachChild(node, inspect);
+        ts.forEachChild(current, inspect);
       }
-      inspect(statement);
+      inspect(candidate);
       return proven;
     });
+  }
+  function hasPositiveLengthAssertion(loop) {
+    return hasPositiveLengthAssertionBefore(loop, loop.expression);
   }
   function provablyNonEmptyForOf(node) {
     return staticallyNonEmpty(node.expression) || hasPositiveLengthAssertion(node);
   }
+  function containsBoundExpect(node) {
+    let found = false;
+    function inspect(current) {
+      if (ts.isCallExpression(current) && ts.isIdentifier(current.expression) &&
+          current.expression.text === "expect" && same(current.expression)) found = true;
+      ts.forEachChild(current, inspect);
+    }
+    inspect(node);
+    return found;
+  }
+  function staticBoolean(node) {
+    if (node.kind === ts.SyntaxKind.TrueKeyword) return true;
+    if (node.kind === ts.SyntaxKind.FalseKeyword) return false;
+    if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) ||
+        ts.isTypeAssertionExpression(node) || ts.isSatisfiesExpression(node) ||
+        ts.isNonNullExpression(node)) return staticBoolean(node.expression);
+    if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) {
+      const value = staticBoolean(node.operand);
+      return value === undefined ? undefined : !value;
+    }
+    return undefined;
+  }
+  function statementAlwaysExits(statement) {
+    if (ts.isReturnStatement(statement) || ts.isThrowStatement(statement)) return true;
+    if (ts.isBlock(statement)) {
+      return statement.statements.some((candidate) => statementAlwaysExits(candidate));
+    }
+    if (ts.isIfStatement(statement)) {
+      const condition = staticBoolean(statement.expression);
+      if (condition === true) return statementAlwaysExits(statement.thenStatement);
+      if (condition === false) {
+        return Boolean(statement.elseStatement && statementAlwaysExits(statement.elseStatement));
+      }
+      return Boolean(statement.elseStatement &&
+        statementAlwaysExits(statement.thenStatement) && statementAlwaysExits(statement.elseStatement));
+    }
+    return false;
+  }
+  function iterationCallbackReachable(node) {
+    const call = node.parent;
+    if (!ts.isCallExpression(call) || !call.arguments.includes(node) ||
+        !ts.isPropertyAccessExpression(call.expression) ||
+        !["every", "filter", "find", "findIndex", "flatMap", "forEach", "map", "some"]
+          .includes(call.expression.name.text)) return undefined;
+    return staticallyNonEmpty(call.expression.expression) ||
+      hasPositiveLengthAssertionBefore(call, call.expression.expression);
+  }
+  function storedNestedCallable(node) {
+    return ts.isFunctionDeclaration(node) || ts.isVariableDeclaration(node.parent) ||
+      ts.isPropertyAssignment(node.parent) ||
+      (ts.isBinaryExpression(node.parent) && node.parent.right === node &&
+        node.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken);
+  }
   function recordUnreachableAssertions(block, title) {
     let unreachable = false;
     for (const statement of block.statements) {
-      if (unreachable) {
-        let containsExpect = false;
-        function findExpect(node) {
-          if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "expect") containsExpect = true;
-          ts.forEachChild(node, findExpect);
-        }
-        findExpect(statement);
-        if (containsExpect) placementFailures.push(`unreachable_expect:${title}`);
+      if (unreachable && containsBoundExpect(statement)) {
+        placementFailures.push(`unreachable_expect:${title}`);
       }
-      if (ts.isReturnStatement(statement) || ts.isThrowStatement(statement)) unreachable = true;
+      if (statementAlwaysExits(statement)) unreachable = true;
     }
   }
   function visit(node, suites = [], activeTitle, controlDepth = 0) {
@@ -454,6 +508,15 @@ export function testDigestEvidence({
       if (!same(node.expression)) mismatches.push(`expect:${activeTitle}`);
       if (enforceUnconditionalAssertions && controlDepth > 0) {
         placementFailures.push(`conditional_expect:${activeTitle}`);
+      }
+    }
+    if (activeTitle && (ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) ||
+        ts.isArrowFunction(node)) && containsBoundExpect(node)) {
+      const callbackReachable = iterationCallbackReachable(node);
+      if (callbackReachable === false) {
+        placementFailures.push(`empty_callback_expect:${activeTitle}`);
+      } else if (callbackReachable === undefined && storedNestedCallable(node)) {
+        placementFailures.push(`nested_callable_expect:${activeTitle}`);
       }
     }
     const nextControlDepth = controlDepth + (isControlFlow(node) ? 1 : 0);

@@ -277,10 +277,6 @@ function isNodeModuleLoaderFactoryImport(node) {
   if (!ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier) ||
       !["module", "node:module"].includes(node.moduleSpecifier.text) ||
       !node.importClause) return false;
-  if (node.importClause.name) return true;
-  if (node.importClause.namedBindings && ts.isNamespaceImport(node.importClause.namedBindings)) {
-    return true;
-  }
   return Boolean(node.importClause.namedBindings &&
     ts.isNamedImports(node.importClause.namedBindings) &&
     node.importClause.namedBindings.elements.some((element) =>
@@ -301,6 +297,7 @@ function moduleAccesses(sourceFile, fragment) {
   const functions = new Map();
   const memberFunctions = new Map();
   const createRequireAliases = new Set();
+  const nodeModuleObjectAliases = new Set();
   function unwrap(node) {
     while (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) ||
       ts.isTypeAssertionExpression(node) || ts.isSatisfiesExpression(node) ||
@@ -308,15 +305,21 @@ function moduleAccesses(sourceFile, fragment) {
     return node;
   }
   for (const statement of sourceFile.statements) {
-    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier) ||
-        !["module", "node:module"].includes(statement.moduleSpecifier.text) ||
-        !statement.importClause?.namedBindings ||
-        !ts.isNamedImports(statement.importClause.namedBindings)) continue;
-    for (const element of statement.importClause.namedBindings.elements) {
-      if ((element.propertyName?.text ?? element.name.text) === "createRequire") {
-        createRequireAliases.add(element.name.text);
+    if (ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier) &&
+        ["module", "node:module"].includes(statement.moduleSpecifier.text) && statement.importClause) {
+      if (statement.importClause.name) nodeModuleObjectAliases.add(statement.importClause.name.text);
+      if (statement.importClause.namedBindings && ts.isNamespaceImport(statement.importClause.namedBindings)) {
+        nodeModuleObjectAliases.add(statement.importClause.namedBindings.name.text);
+      }
+      if (statement.importClause.namedBindings && ts.isNamedImports(statement.importClause.namedBindings)) {
+        for (const element of statement.importClause.namedBindings.elements) {
+          if ((element.propertyName?.text ?? element.name.text) === "createRequire") {
+            createRequireAliases.add(element.name.text);
+          }
+        }
       }
     }
+    if (isNodeModuleImportEquals(statement)) nodeModuleObjectAliases.add(statement.name.text);
   }
   function collect(node) {
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
@@ -374,6 +377,41 @@ function moduleAccesses(sourceFile, fragment) {
       propertyName(node) === "require" && ts.isIdentifier(unwrap(node.expression)) &&
       unwrap(node.expression).text === "module";
   }
+  function isGlobalRequire(node) {
+    return (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) &&
+      propertyName(node) === "require" && isGlobalObject(node.expression);
+  }
+  function isGlobalObject(input, seen = new Set()) {
+    const node = unwrap(input);
+    if (!ts.isIdentifier(node) || seen.has(node.text)) return false;
+    if (node.text === "globalThis") return true;
+    const next = new Set([...seen, node.text]);
+    return (initializers.get(node.text) ?? []).some((initializer) =>
+      isGlobalObject(initializer, next));
+  }
+  function isNodeModuleObject(input, seen = new Set()) {
+    const node = unwrap(input);
+    if (!ts.isIdentifier(node) || seen.has(node.text)) return false;
+    if (nodeModuleObjectAliases.has(node.text)) return true;
+    const next = new Set([...seen, node.text]);
+    return (initializers.get(node.text) ?? []).some((initializer) =>
+      isNodeModuleObject(initializer, next));
+  }
+  function isCreateRequireFactory(input) {
+    const node = unwrap(input);
+    if (ts.isIdentifier(node)) return createRequireAliases.has(node.text);
+    return (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) &&
+      propertyName(node) === "createRequire" && isNodeModuleObject(node.expression);
+  }
+  function reflectApplyTarget(node) {
+    if (!ts.isCallExpression(node) ||
+        !(ts.isPropertyAccessExpression(node.expression) ||
+          ts.isElementAccessExpression(node.expression)) ||
+        propertyName(node.expression) !== "apply" ||
+        !ts.isIdentifier(unwrap(node.expression.expression)) ||
+        unwrap(node.expression.expression).text !== "Reflect") return undefined;
+    return node.arguments[0];
+  }
   function returnedExpressions(node) {
     if (!node) return [];
     if (ts.isArrowFunction(node) && !ts.isBlock(node.body)) return [node.body];
@@ -397,8 +435,7 @@ function moduleAccesses(sourceFile, fragment) {
     if (seen.has(node)) return false;
     const next = new Set([...seen, node]);
     if (ts.isIdentifier(node) && node.text === "require") return true;
-    if (ts.isIdentifier(node) && createRequireAliases.has(node.text)) return true;
-    if (isModuleRequire(node)) return true;
+    if (isCreateRequireFactory(node) || isModuleRequire(node) || isGlobalRequire(node)) return true;
     if (ts.isFunctionExpression(node) || ts.isArrowFunction(node) ||
         ts.isMethodDeclaration(node) || ts.isGetAccessorDeclaration(node) ||
         ts.isSetAccessorDeclaration(node)) {
@@ -425,25 +462,37 @@ function moduleAccesses(sourceFile, fragment) {
   }
   function loaderArguments(node) {
     if (node.expression.kind === ts.SyntaxKind.ImportKeyword) return node.arguments[0] ? [node.arguments[0]] : [];
+    const reflectTarget = reflectApplyTarget(node);
+    if (reflectTarget && loader(reflectTarget)) {
+      const argumentArray = node.arguments[2];
+      if (!argumentArray) return [];
+      const value = unwrap(argumentArray);
+      return ts.isArrayLiteralExpression(value)
+        ? [...value.elements].map((element) => ts.isSpreadElement(element) ? element.expression : element)
+        : [argumentArray];
+    }
     if (!loader(node.expression)) return [];
     return [...node.arguments].flatMap((argument) =>
       ts.isArrayLiteralExpression(unwrap(argument))
         ? [...unwrap(argument).elements].map((element) => ts.isSpreadElement(element) ? element.expression : element)
         : [argument]);
   }
+  function isLoaderInvocation(node) {
+    return node.expression.kind === ts.SyntaxKind.ImportKeyword || loader(node.expression) ||
+      Boolean(reflectApplyTarget(node) && loader(reflectApplyTarget(node)));
+  }
   function visit(node) {
     if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier &&
         ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text.includes(fragment)) {
       accesses.push({ kind: ts.isImportDeclaration(node) ? "static_import" : "export", value: node.moduleSpecifier.text });
     }
-    if (isNodeModuleLoaderFactoryImport(node) || isNodeModuleImportEquals(node)) {
-      const value = ts.isImportDeclaration(node)
-        ? node.moduleSpecifier.text
-        : node.moduleReference.expression.text;
-      accesses.push({ kind: "loader_factory", value });
+    if (isNodeModuleLoaderFactoryImport(node)) {
+      accesses.push({ kind: "loader_factory", value: node.moduleSpecifier.text });
     }
-    if (ts.isCallExpression(node) &&
-        (node.expression.kind === ts.SyntaxKind.ImportKeyword || loader(node.expression))) {
+    if (ts.isCallExpression(node) && isCreateRequireFactory(node.expression)) {
+      accesses.push({ kind: "loader_factory", value: "node:module" });
+    }
+    if (ts.isCallExpression(node) && isLoaderInvocation(node)) {
       const values = loaderArguments(node).flatMap((argument) => staticStrings(argument));
       accesses.push({ kind: "loader", value: values[0] });
     }
@@ -452,6 +501,8 @@ function moduleAccesses(sourceFile, fragment) {
   visit(sourceFile);
   return accesses;
 }
+
+export { moduleAccesses as hardenedModuleAccesses };
 
 function typeBridgeEvidence(sourceFile, moduleName) {
   const imports = sourceFile.statements.filter(ts.isImportDeclaration).filter((statement) =>
