@@ -1,4 +1,8 @@
 import type { QueryResultRow } from "pg";
+import {
+  isDataSubjectRequestType,
+  type DataSubjectRequestType
+} from "./dataSubjectRequestCreatePrimitives";
 import type {
   AccessReview,
   AccessReviewFinding,
@@ -30,7 +34,6 @@ import type {
   DataRetentionSummary,
   DataSubjectRequest,
   DataSubjectRequestStatus,
-  DataSubjectRequestType,
   DistrictLaunchUnitAction,
   CustomerSuccessLifecycleStage,
   CustomerSuccessMilestone,
@@ -1559,12 +1562,6 @@ const enterpriseReportTypes = new Set<EnterpriseReportType>([
 const enterpriseReportFormats = new Set<EnterpriseReportFormat>(["csv", "json"]);
 const retentionRunModes = new Set<RetentionRunMode>(["apply", "dry_run"]);
 const dataRetentionStatuses = new Set<DataRetentionStatus>(["completed", "failed"]);
-const dataSubjectRequestTypes = new Set<DataSubjectRequestType>([
-  "access",
-  "correction",
-  "deletion",
-  "export"
-]);
 const dataSubjectRequestStatuses = new Set<DataSubjectRequestStatus>([
   "fulfilled",
   "in_review",
@@ -1990,6 +1987,14 @@ function requiredEnumValue<T extends string>(
   }
 
   throw new Error(`${authorityName}_authority_invalid`);
+}
+
+function requiredDataSubjectRequestType(value: unknown): DataSubjectRequestType {
+  if (isDataSubjectRequestType(value)) {
+    return value;
+  }
+
+  throw new Error("snapshot_data_subject_request_type_authority_invalid");
 }
 
 function requiredRoleArray(value: unknown, authorityName: string): EnterpriseRole[] {
@@ -6229,11 +6234,7 @@ function snapshotDataSubjectRequestFromRow(input: {
     createdAt,
     id,
     reason: optionalSettingString(input.payload.reason, "snapshot_data_subject_request_reason"),
-    requestType: requiredEnumValue(
-      input.payload.requestType,
-      dataSubjectRequestTypes,
-      "snapshot_data_subject_request_type"
-    ),
+    requestType: requiredDataSubjectRequestType(input.payload.requestType),
     requesterName: requiredString(
       input.payload.requesterName,
       "snapshot_data_subject_request_requester_name"

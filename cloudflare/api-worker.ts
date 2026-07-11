@@ -314,6 +314,7 @@ import {
   dataSubjectRequestStatuses,
   dataSubjectRequestStatusInputFromRequest
 } from "./api-worker/dataSubjectRequestPrimitives";
+import { dataSubjectRequestCreateInputFromRequest } from "./api-worker/dataSubjectRequestCreatePrimitives";
 import { dataGovernanceHardeningInputFromRequest } from "./api-worker/dataGovernanceHardeningPrimitives";
 import { dataRetentionRunInputFromRequest } from "./api-worker/dataRetentionPrimitives";
 import { retryIdpDirectoryEventInputFromEventIdParam } from "./api-worker/idpDirectoryEventPrimitives";
@@ -846,7 +847,6 @@ type WorkerPlanLimitMetric =
   | "organization_teacher_seats"
   | "organization_students";
 type WorkerPlanLimitEventStatus = "warning" | "blocked" | "resolved";
-type DataSubjectRequestType = "access" | "export" | "correction" | "deletion";
 type DataExportScope = "tenant" | "resources" | "students" | "audit";
 type DataExportFormat = "json" | "csv";
 type EnterpriseReportType =
@@ -2751,13 +2751,6 @@ type WorkerImplementationChecklistItem = {
   updatedAt?: string;
 };
 
-type WorkerDataSubjectRequestCreateInput = {
-  reason?: string;
-  requestType: DataSubjectRequestType;
-  requesterName: string;
-  studentId: string;
-};
-
 type WorkerDataExportCreateInput = {
   format: DataExportFormat;
   organizationUnitId?: string;
@@ -3239,12 +3232,6 @@ const policyActions = new Set<PolicyAction>([
   "template.publish",
   "student.access",
   "source.import"
-]);
-const dataSubjectRequestTypes = new Set<DataSubjectRequestType>([
-  "access",
-  "export",
-  "correction",
-  "deletion"
 ]);
 const dataExportScopes = new Set<DataExportScope>([
   "tenant",
@@ -5001,91 +4988,6 @@ async function rosterSyncJobInputFromRequest(
   assertRosterSyncPayloadAllowed(input);
 
   return input;
-}
-
-function dataSubjectRequestCreateInputText(value: unknown, maxLength: number): string {
-  const candidate = nonEmptyString(value);
-
-  if (
-    !candidate ||
-    candidate.length > maxLength ||
-    /[\u0000-\u001F\u007F]/.test(candidate)
-  ) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  return candidate;
-}
-
-function optionalDataSubjectRequestCreateInputText(
-  value: unknown,
-  maxLength: number
-): string | undefined {
-  if (value === undefined || value === null || value === "") {
-    return undefined;
-  }
-
-  return dataSubjectRequestCreateInputText(value, maxLength);
-}
-
-async function dataSubjectRequestCreateInputFromRequest(
-  request: Request
-): Promise<WorkerDataSubjectRequestCreateInput> {
-  const contentLength = request.headers.get("Content-Length");
-
-  if (contentLength && Number(contentLength) > 4096) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
-
-  if (contentType && !contentType.includes("application/json")) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const rawBody = await request.text();
-
-  if (rawBody.length > 4096) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  let parsed: unknown;
-
-  try {
-    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
-  } catch {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (
-    !isRecord(parsed) ||
-    Object.keys(parsed).some((key) =>
-      key !== "reason" &&
-      key !== "requesterName" &&
-      key !== "requestType" &&
-      key !== "studentId"
-    )
-  ) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  assertNoOutboxSecretFields(
-    parsed,
-    () => new WorkerAuthorizationError(400, "invalid_request_body")
-  );
-
-  if (!dataSubjectRequestTypes.has(parsed.requestType as DataSubjectRequestType)) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  return {
-    ...(optionalDataSubjectRequestCreateInputText(parsed.reason, 500)
-      ? { reason: optionalDataSubjectRequestCreateInputText(parsed.reason, 500) }
-      : {}),
-    requestType: parsed.requestType as DataSubjectRequestType,
-    requesterName: dataSubjectRequestCreateInputText(parsed.requesterName, 120),
-    studentId: workerStudentIdentifier(parsed.studentId)
-  };
 }
 
 async function dataExportCreateInputFromRequest(

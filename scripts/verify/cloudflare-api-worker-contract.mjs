@@ -17,7 +17,7 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
 // Revalidated at Slice S44bg (2026-07-11): verifier count 25,993 lines.
-const apiWorkerMaxLines = 26000;
+const apiWorkerMaxLines = 25900;
 const enterpriseApiContractPath = path.join(
   rootDir,
   "src",
@@ -386,6 +386,18 @@ const apiWorkerDataSubjectRequestPrimitivesTestPath = path.join(
   "api-worker",
   "dataSubjectRequestPrimitives.test.ts"
 );
+const apiWorkerDataSubjectRequestCreatePrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "dataSubjectRequestCreatePrimitives.ts"
+);
+const apiWorkerDataSubjectRequestCreatePrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "dataSubjectRequestCreatePrimitives.test.ts"
+);
 const apiWorkerDataGovernanceHardeningPrimitivesPath = path.join(
   rootDir,
   "cloudflare",
@@ -493,6 +505,12 @@ const apiWorkerDataGovernanceWriteModelPath = path.join(
   "cloudflare",
   "api-worker",
   "dataGovernanceWriteModel.ts"
+);
+const apiWorkerDataGovernanceWriteModelTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "dataGovernanceWriteModel.test.ts"
 );
 const apiWorkerTenantSettingsWriteModelPath = path.join(
   rootDir,
@@ -1892,6 +1910,12 @@ const apiWorkerSnapshotReadModelPath = path.join(
   "api-worker",
   "snapshotReadModel.ts"
 );
+const apiWorkerSnapshotReadModelTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "snapshotReadModel.test.ts"
+);
 const apiWorkerOperationalSummaryReadModelPath = path.join(
   rootDir,
   "cloudflare",
@@ -2125,6 +2149,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "dataRetentionRunWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "dataRetentionPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "dataSubjectRequestCreateWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "dataSubjectRequestCreatePrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "dataSubjectRequestStatusWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "dataSubjectRequestPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "demoSessionWriteRoutes.test.ts"),
@@ -2215,6 +2240,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "workspaceModeWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "workspaceModePrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "snapshotRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "snapshotReadModel.test.ts"),
   path.join("cloudflare", "api-worker", "postgresTransaction.test.ts"),
   path.join("cloudflare", "api-worker", "requestPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "emptyJsonObjectPrimitives.test.ts"),
@@ -7536,6 +7562,1617 @@ function checkApiWorkerDataSubjectRequestPrimitivesBoundary(
     module: path.relative(rootDir, apiWorkerDataSubjectRequestPrimitivesPath),
     tests: path.relative(rootDir, apiWorkerDataSubjectRequestPrimitivesTestPath)
   });
+}
+
+function checkApiWorkerDataSubjectRequestCreatePrimitivesBoundary(
+  apiWorkerSource,
+  dataGovernanceWriteModelSource,
+  dataGovernanceWriteModelTestSource,
+  snapshotReadModelSource,
+  snapshotReadModelTestSource,
+  dataSubjectRequestCreatePrimitivesSource,
+  dataSubjectRequestCreatePrimitivesTestSource,
+  apiWorkerTestSource,
+  behaviorReport
+) {
+  const parserName = "dataSubjectRequestCreateInputFromRequest";
+  const parserModulePath = "./api-worker/dataSubjectRequestCreatePrimitives";
+  const requiredWorkerFragments = [
+    parserModulePath,
+    "inputFromRequest: dataSubjectRequestCreateInputFromRequest"
+  ];
+  const forbiddenWorkerFragments = [
+    "type DataSubjectRequestType =",
+    "type WorkerDataSubjectRequestCreateInput =",
+    "const dataSubjectRequestTypes =",
+    "function dataSubjectRequestCreateInputText(",
+    "function optionalDataSubjectRequestCreateInputText(",
+    "async function dataSubjectRequestCreateInputFromRequest("
+  ];
+  const forbiddenWriteModelFragments = [
+    "export type DataSubjectRequestType =",
+    "export type WorkerDataSubjectRequestCreateInput =",
+    "const dataSubjectRequestTypes ="
+  ];
+  const requiredPrimitivesFragments = [
+    "./aiOutboxEventPrimitives",
+    "./requestPrimitives",
+    "./studentIdentityPrimitives",
+    "./workerErrors",
+    "export type DataSubjectRequestType =",
+    "export type WorkerDataSubjectRequestCreateInput =",
+    "const dataSubjectRequestTypes =",
+    "export function isDataSubjectRequestType(",
+    "function dataSubjectRequestCreateInputText(",
+    "function optionalDataSubjectRequestCreateInputText(",
+    "export async function dataSubjectRequestCreateInputFromRequest(",
+    "Number(contentLength) > 4096",
+    "contentType.includes(\"application/json\")",
+    "rawBody.length > 4096",
+    "assertNoOutboxSecretFields(",
+    "dataSubjectRequestTypes.has(parsed.requestType as DataSubjectRequestType)",
+    "studentId: workerStudentIdentifier(parsed.studentId)",
+    "new WorkerAuthorizationError(400, \"invalid_request_body\")"
+  ];
+  const testSuiteTitle = "Worker data subject request create primitives";
+  const requiredTestTitles = [
+    "owns the complete data subject request type vocabulary",
+    "normalizes every request type and optional reason",
+    "omits absent null and blank optional reasons",
+    "accepts exact field and body envelope boundaries",
+    "rejects missing unsupported and malformed request types",
+    "rejects invalid requester names reasons and student identifiers",
+    "rejects malformed roots unknown fields and identity or secret injection",
+    "enforces JSON content type and declared and actual body bounds"
+  ];
+  const testFilePath = path.join(
+    "cloudflare",
+    "api-worker",
+    "dataSubjectRequestCreatePrimitives.test.ts"
+  );
+  const testDeclarationEvidence = executableVitestTestDeclarationEvidence({
+    expectedSemanticDigest:
+      "36cf49d92bb992616191ac19f7da58832b12a92a2b16992d62ba71ec73ae3b7d",
+    parserModulePath: "./dataSubjectRequestCreatePrimitives",
+    parserName,
+    suiteTitle: testSuiteTitle,
+    testFilePath,
+    testSource: dataSubjectRequestCreatePrimitivesTestSource,
+    testTitles: requiredTestTitles
+  });
+  const testExecutionEvidence = executedVitestTestCaseEvidence(behaviorReport, {
+    suiteTitle: testSuiteTitle,
+    testFilePath,
+    testTitles: requiredTestTitles
+  });
+  const writeModelConsumerTestTitle =
+    "rolls back when the persisted DSR request type is unsupported";
+  const writeModelConsumerTestFilePath = path.join(
+    "cloudflare",
+    "api-worker",
+    "dataGovernanceWriteModel.test.ts"
+  );
+  const writeModelConsumerTestDigestEvidence = exactVitestCallDigestEvidence({
+    expectedDigests: {
+      [writeModelConsumerTestTitle]:
+        "92bffbc7390d45eab64b30336f60edde4ff37d2f0e9b61b0c0e376fbe1bee1b7"
+    },
+    suiteTitle: "updateDataSubjectRequestStatusInPostgres",
+    testFilePath: writeModelConsumerTestFilePath,
+    testSource: dataGovernanceWriteModelTestSource
+  });
+  const writeModelConsumerTestExecutionEvidence = executedVitestTestCaseEvidence(
+    behaviorReport,
+    {
+      suiteTitle: "updateDataSubjectRequestStatusInPostgres",
+      testFilePath: writeModelConsumerTestFilePath,
+      testTitles: [writeModelConsumerTestTitle]
+    }
+  );
+  const snapshotConsumerTestTitles = [
+    "hydrates every canonical persisted request type",
+    "fails closed for unsupported persisted request types"
+  ];
+  const snapshotConsumerTestFilePath = path.join(
+    "cloudflare",
+    "api-worker",
+    "snapshotReadModel.test.ts"
+  );
+  const snapshotConsumerTestDigestEvidence = exactVitestCallDigestEvidence({
+    expectedDigests: {
+      "hydrates every canonical persisted request type":
+        "51a9b4885fa58427bb485a90758fc8a16ebd5c8cb7ebc1e8696835830b199c9a",
+      "fails closed for unsupported persisted request types":
+        "3e4755154bc399bc492baccf9173cd6ef06a6b72b47232f2e28e3e53b8c08f3c"
+    },
+    suiteTitle: "snapshot data subject request type authority",
+    testFilePath: snapshotConsumerTestFilePath,
+    testSource: snapshotReadModelTestSource
+  });
+  const snapshotConsumerTestSemanticDigest = semanticTypescriptSourceDigest(
+    snapshotReadModelTestSource,
+    snapshotConsumerTestFilePath
+  );
+  const snapshotConsumerTestExecutionEvidence = executedVitestTestCaseEvidence(
+    behaviorReport,
+    {
+      suiteTitle: "snapshot data subject request type authority",
+      testFilePath: snapshotConsumerTestFilePath,
+      testTitles: snapshotConsumerTestTitles
+    }
+  );
+  const integrationTestTitles = [
+    "rejects invalid Worker data subject request creation bodies before opening PostgreSQL",
+    "creates Worker data subject requests through Hyperdrive with sealed audit"
+  ];
+  const integrationTestExecutionEvidence = executedVitestTestCaseEvidence(
+    behaviorReport,
+    {
+      suiteTitle: "Cloudflare API Worker",
+      testFilePath: path.join("cloudflare", "api-worker.test.ts"),
+      testTitles: integrationTestTitles
+    }
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWriteModelFragments = forbiddenWriteModelFragments.filter((fragment) =>
+    dataGovernanceWriteModelSource.includes(fragment)
+  );
+  const missingPrimitivesFragments = requiredPrimitivesFragments.filter(
+    (fragment) => !dataSubjectRequestCreatePrimitivesSource.includes(fragment)
+  );
+  const workerAst = ts.createSourceFile(
+    "cloudflare/api-worker.ts",
+    apiWorkerSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const writeModelAst = ts.createSourceFile(
+    "cloudflare/api-worker/dataGovernanceWriteModel.ts",
+    dataGovernanceWriteModelSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const writeModelTestAst = ts.createSourceFile(
+    "cloudflare/api-worker/dataGovernanceWriteModel.test.ts",
+    dataGovernanceWriteModelTestSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const snapshotReadModelAst = ts.createSourceFile(
+    "cloudflare/api-worker/snapshotReadModel.ts",
+    snapshotReadModelSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const primitivesAst = ts.createSourceFile(
+    "cloudflare/api-worker/dataSubjectRequestCreatePrimitives.ts",
+    dataSubjectRequestCreatePrimitivesSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const workerTestAst = ts.createSourceFile(
+    "cloudflare/api-worker.test.ts",
+    apiWorkerTestSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const moduleSemanticDigest = semanticTypescriptSourceDigest(
+    dataSubjectRequestCreatePrimitivesSource,
+    "cloudflare/api-worker/dataSubjectRequestCreatePrimitives.ts"
+  );
+  const parserBindingWriteReferences = bindingWriteReferences(primitivesAst, parserName);
+  const vocabularyBindingWriteReferences = bindingWriteReferences(
+    primitivesAst,
+    "dataSubjectRequestTypes"
+  );
+  const predicateBindingWriteReferences = bindingWriteReferences(
+    primitivesAst,
+    "isDataSubjectRequestType"
+  );
+  const workerParserBindingWriteReferences = bindingWriteReferences(workerAst, parserName);
+  const writeModelPredicateBindingWriteReferences = bindingWriteReferences(
+    writeModelAst,
+    "isDataSubjectRequestType"
+  );
+  const snapshotPredicateBindingWriteReferences = bindingWriteReferences(
+    snapshotReadModelAst,
+    "isDataSubjectRequestType"
+  );
+  const importedBindingWriteReferences = Object.fromEntries(
+    [
+      "assertNoOutboxSecretFields",
+      "isRecord",
+      "nonEmptyString",
+      "workerStudentIdentifier",
+      "WorkerAuthorizationError"
+    ].map((binding) => [binding, bindingWriteReferences(primitivesAst, binding)])
+  );
+  const dataSubjectRequestTypeUseSites = [
+    "TypeAliasDeclaration:WorkerDataSubjectRequest/TypeLiteral/PropertySignature:requestType",
+    "FunctionDeclaration:createDataGovernanceWriteModel#implementation/Block/FunctionDeclaration:dataSubjectRequestType#implementation"
+  ];
+  const wrappedDataSubjectRequestTypeUseSites = [
+    "FunctionDeclaration:createDataGovernanceWriteModel#implementation/Block/FunctionDeclaration:dataSubjectRequestType#implementation"
+  ];
+  const createInputTypeUseSites = [
+    "FunctionDeclaration:createDataGovernanceWriteModel#implementation/TypeLiteral/MethodSignature:createDataSubjectRequestInPostgres#signature/Parameter:input/TypeLiteral/PropertySignature:requestBody",
+    "FunctionDeclaration:createDataGovernanceWriteModel#implementation/Block/FunctionDeclaration:buildWorkerDataSubjectRequest#implementation/Parameter:input/TypeLiteral/PropertySignature:requestBody",
+    "FunctionDeclaration:createDataGovernanceWriteModel#implementation/Block/FunctionDeclaration:createDataSubjectRequestInPostgres#implementation/Parameter:input/TypeLiteral/PropertySignature:requestBody"
+  ];
+  const snapshotDataSubjectRequestTypeUseSites = [
+    "FunctionDeclaration:requiredDataSubjectRequestType#implementation"
+  ];
+  const dataSubjectRequestTypeOwnershipEvidence =
+    canonicalCloudflareTypeOwnershipEvidence({
+      canonicalModulePath: path.join(
+        "cloudflare",
+        "api-worker",
+        "dataSubjectRequestCreatePrimitives.ts"
+      ),
+      consumerTypeUseSites: {
+        [path.join(
+          "cloudflare",
+          "api-worker",
+          "dataGovernanceWriteModel.ts"
+        )]: dataSubjectRequestTypeUseSites,
+        [path.join(
+          "cloudflare",
+          "api-worker",
+          "snapshotReadModel.ts"
+        )]: snapshotDataSubjectRequestTypeUseSites
+      },
+      typeName: "DataSubjectRequestType",
+      wrappedConsumerTypeUseSites: {
+        [path.join(
+          "cloudflare",
+          "api-worker",
+          "dataGovernanceWriteModel.ts"
+        )]: wrappedDataSubjectRequestTypeUseSites,
+        [path.join(
+          "cloudflare",
+          "api-worker",
+          "snapshotReadModel.ts"
+        )]: snapshotDataSubjectRequestTypeUseSites
+      }
+    });
+  const createInputTypeOwnershipEvidence = canonicalCloudflareTypeOwnershipEvidence({
+    canonicalModulePath: path.join(
+      "cloudflare",
+      "api-worker",
+      "dataSubjectRequestCreatePrimitives.ts"
+    ),
+    consumerTypeUseSites: {
+      [path.join(
+        "cloudflare",
+        "api-worker",
+        "dataGovernanceWriteModel.ts"
+      )]: createInputTypeUseSites
+    },
+    typeName: "WorkerDataSubjectRequestCreateInput",
+    wrappedConsumerTypeUseSites: {}
+  });
+  const helperCallCounts = {
+    assertNoOutboxSecretFields: 0,
+    dataSubjectRequestCreateInputText: 0,
+    nonEmptyString: 0,
+    optionalDataSubjectRequestCreateInputText: 0,
+    workerStudentIdentifier: 0
+  };
+  const vocabularyHasCallSites = [];
+  const vocabularyMutationCallSites = [];
+
+  function collectHelperCallEvidence(node) {
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      Object.prototype.hasOwnProperty.call(helperCallCounts, node.expression.text)
+    ) {
+      helperCallCounts[node.expression.text] += 1;
+    }
+    ts.forEachChild(node, collectHelperCallEvidence);
+  }
+  function collectVocabularyAndPredicateCallSites(node) {
+    if (
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      ts.isIdentifier(node.expression.expression) &&
+      node.expression.expression.text === "dataSubjectRequestTypes"
+    ) {
+      if (node.expression.name.text === "has") {
+        vocabularyHasCallSites.push(node.getSourceFile().fileName);
+      }
+      if (["add", "delete", "clear"].includes(node.expression.name.text)) {
+        vocabularyMutationCallSites.push({
+          file: node.getSourceFile().fileName,
+          method: node.expression.name.text
+        });
+      }
+    }
+    ts.forEachChild(node, collectVocabularyAndPredicateCallSites);
+  }
+  collectHelperCallEvidence(primitivesAst);
+  collectVocabularyAndPredicateCallSites(primitivesAst);
+  collectVocabularyAndPredicateCallSites(writeModelAst);
+  collectVocabularyAndPredicateCallSites(snapshotReadModelAst);
+  vocabularyHasCallSites.sort();
+
+  function hasNamedImportOrExport(ast, modulePath, binding, typeOnly, isExport) {
+    return ast.statements.some((statement) => {
+      if (isExport) {
+        return ts.isExportDeclaration(statement) &&
+          statement.moduleSpecifier &&
+          ts.isStringLiteral(statement.moduleSpecifier) &&
+          statement.moduleSpecifier.text === modulePath &&
+          statement.exportClause &&
+          ts.isNamedExports(statement.exportClause) &&
+          statement.exportClause.elements.some(
+            (element) =>
+              (statement.isTypeOnly || element.isTypeOnly) === typeOnly &&
+              !element.propertyName &&
+              element.name.text === binding
+          );
+      }
+      return ts.isImportDeclaration(statement) &&
+        ts.isStringLiteral(statement.moduleSpecifier) &&
+        statement.moduleSpecifier.text === modulePath &&
+        statement.importClause?.namedBindings &&
+        ts.isNamedImports(statement.importClause.namedBindings) &&
+        statement.importClause.namedBindings.elements.some(
+          (element) =>
+            (statement.importClause.isTypeOnly || element.isTypeOnly) === typeOnly &&
+            !element.propertyName &&
+            element.name.text === binding
+        );
+    });
+  }
+
+  function symbolBoundCallEvidence(input) {
+    const fileName = path.resolve(rootDir, input.fileName);
+    const compilerOptions = {
+      module: ts.ModuleKind.ESNext,
+      noLib: true,
+      noResolve: true,
+      target: ts.ScriptTarget.Latest
+    };
+    const compilerHost = ts.createCompilerHost(compilerOptions, true);
+    compilerHost.fileExists = (candidate) => path.resolve(candidate) === fileName;
+    compilerHost.readFile = (candidate) =>
+      path.resolve(candidate) === fileName ? input.source : undefined;
+    compilerHost.getSourceFile = (candidate, languageVersion) =>
+      path.resolve(candidate) === fileName
+        ? ts.createSourceFile(candidate, input.source, languageVersion, true, ts.ScriptKind.TS)
+        : undefined;
+    compilerHost.writeFile = () => {};
+    const program = ts.createProgram([fileName], compilerOptions, compilerHost);
+    const sourceFile = program.getSourceFile(fileName);
+    const checker = program.getTypeChecker();
+    if (!sourceFile) return { reason: "source_file_missing", valid: false };
+
+    const targetDeclarations = [];
+    if (input.modulePath) {
+      for (const statement of sourceFile.statements) {
+        if (
+          !ts.isImportDeclaration(statement) ||
+          !ts.isStringLiteral(statement.moduleSpecifier) ||
+          statement.moduleSpecifier.text !== input.modulePath ||
+          !statement.importClause ||
+          statement.importClause.isTypeOnly ||
+          !statement.importClause.namedBindings ||
+          !ts.isNamedImports(statement.importClause.namedBindings)
+        ) continue;
+        for (const specifier of statement.importClause.namedBindings.elements) {
+          if (
+            !specifier.isTypeOnly &&
+            !specifier.propertyName &&
+            specifier.name.text === input.binding
+          ) targetDeclarations.push(specifier.name);
+        }
+      }
+    } else {
+      function collectLocalDeclarations(node) {
+        if (
+          ts.isFunctionDeclaration(node) &&
+          node.name?.text === input.binding
+        ) targetDeclarations.push(node.name);
+        ts.forEachChild(node, collectLocalDeclarations);
+      }
+      collectLocalDeclarations(sourceFile);
+    }
+    const targetSymbol = targetDeclarations.length === 1
+      ? checker.getSymbolAtLocation(targetDeclarations[0])
+      : undefined;
+    const boundCalls = [];
+    const shadowedCalls = [];
+
+    function enclosingTestTitle(node) {
+      let current = node.parent;
+      while (current) {
+        if (
+          ts.isCallExpression(current) &&
+          ts.isIdentifier(current.expression) &&
+          current.expression.text === "it" &&
+          current.arguments[0] &&
+          ts.isStringLiteral(current.arguments[0])
+        ) return current.arguments[0].text;
+        current = current.parent;
+      }
+      return undefined;
+    }
+
+    function callIdentity(node) {
+      const testTitle = enclosingTestTitle(node);
+      if (testTitle) return `test:${testTitle}`;
+      let owner;
+      let current = node.parent;
+      while (current && !ts.isSourceFile(current)) {
+        if (
+          !owner &&
+          ts.isPropertyAssignment(current) &&
+          (ts.isIdentifier(current.name) || ts.isStringLiteral(current.name))
+        ) owner = `PropertyAssignment:${current.name.text}`;
+        if (ts.isFunctionDeclaration(current) && current.name) {
+          return `${current.name.text}:${owner ?? "CallExpression"}`;
+        }
+        current = current.parent;
+      }
+      return `top_level:${owner ?? "CallExpression"}`;
+    }
+
+    function visit(node) {
+      if (
+        ts.isCallExpression(node) &&
+        ts.isIdentifier(node.expression) &&
+        node.expression.text === input.binding
+      ) {
+        const testTitle = enclosingTestTitle(node);
+        if (!input.testTitles || input.testTitles.includes(testTitle)) {
+          const reference = callIdentity(node);
+          if (targetSymbol && checker.getSymbolAtLocation(node.expression) === targetSymbol) {
+            boundCalls.push(reference);
+          } else {
+            shadowedCalls.push(reference);
+          }
+        }
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(sourceFile);
+    boundCalls.sort();
+    shadowedCalls.sort();
+    return {
+      boundCalls,
+      parseDiagnostics: program.getSyntacticDiagnostics(sourceFile).length,
+      shadowedCalls,
+      targetDeclarationCount: targetDeclarations.length,
+      valid:
+        program.getSyntacticDiagnostics(sourceFile).length === 0 &&
+        targetDeclarations.length === 1 &&
+        Boolean(targetSymbol) &&
+        shadowedCalls.length === 0
+    };
+  }
+
+  const printer = ts.createPrinter({
+    newLine: ts.NewLineKind.LineFeed,
+    removeComments: true
+  });
+
+  function declarationFor(name) {
+    return primitivesAst.statements.find((statement) => {
+      if (
+        (ts.isFunctionDeclaration(statement) || ts.isTypeAliasDeclaration(statement)) &&
+        statement.name?.text === name
+      ) return true;
+      if (!ts.isVariableStatement(statement)) return false;
+      return statement.declarationList.declarations.some(
+        (declaration) => ts.isIdentifier(declaration.name) && declaration.name.text === name
+      );
+    });
+  }
+
+  function declarationDigest(name) {
+    const declaration = declarationFor(name);
+    if (!declaration) return undefined;
+    const printed = printer
+      .printNode(ts.EmitHint.Unspecified, declaration, primitivesAst)
+      .replace(/^export /, "");
+    return createHash("sha256").update(printed).digest("hex");
+  }
+
+  const expectedDeclarationDigests = {
+    DataSubjectRequestType:
+      "70f4fae18d865a632fc78d42bf57c273addc399b1ba9525637a68c72a29a788f",
+    WorkerDataSubjectRequestCreateInput:
+      "226d2580eb9f90abda2931c4c37e3e164549ff2dbeb60357ef9694657033666f",
+    dataSubjectRequestTypes:
+      "a59f65554d672e5f6e223cc9d18469cd138da546cda2b6cf62324b7d1bce9aa5",
+    isDataSubjectRequestType:
+      "512def4da53bdd061a80999b2c80f4590e3f8e3d62dd64f214de7f2490d6d056",
+    dataSubjectRequestCreateInputText:
+      "0c802b21ee3ac80f3db67a43b44899d3374fadecde8cb7c77671f6b928ea315f",
+    optionalDataSubjectRequestCreateInputText:
+      "fefd0e36c93b7cb5a11f0c20eb452838c41ce9f696b0c6644cbcb5da49093f48",
+    dataSubjectRequestCreateInputFromRequest:
+      "25d30785620820446babc6e46cb127fe3f27be5fdcbfc858e0068d9c9b865980"
+  };
+  const expectedIntegrationTestSemanticDigests = {
+    "rejects invalid Worker data subject request creation bodies before opening PostgreSQL":
+      "8de197135b5cb8bc0a029a557f04a896bac32276fe41f63ea2aa7e7e569afb01",
+    "creates Worker data subject requests through Hyperdrive with sealed audit":
+      "800b21471555cc642ed15dbfbcd766856d9decd14cc6c57f30bb3d45712b6634"
+  };
+  const integrationTestDigestEvidence = exactVitestCallDigestEvidence({
+    expectedDigests: expectedIntegrationTestSemanticDigests,
+    suiteTitle: "Cloudflare API Worker",
+    testFilePath: path.join("cloudflare", "api-worker.test.ts"),
+    testSource: apiWorkerTestSource
+  });
+  const integrationTestSemanticDigests =
+    integrationTestDigestEvidence.actualDigests ?? {};
+  const expectedIntegrationHarnessDeclarationDigests = {
+    context:
+      "d2616aecd6e5c0d1c041ef797c5c270e3e6cefb7733c7252316afa5c8081bcbf",
+    createWorkerSessionProof:
+      "f7fe8e496c2f2d33fb99db67b8613b83b7595a0d2b95753e70c71d4539de8012",
+    dataSubjectRequestCreatePreviewEnv:
+      "17f90ad3bee23feddf6b88e5c37a31cdc9a48c660693d03e0f362cae966eaf5e",
+    fakePostgresClient:
+      "431d4ac4c0348e6e56347132af3c1677ab8ea82a751781d95f0f74bf951b55f7",
+    operationalRecordPayloadDigest:
+      "a4aad6874d7c60e0ea3acb405f61ec01151e0bdf6642c4f94e85f0dadd096d37",
+    sessionAuthorityRow:
+      "f85f55f762f887829fe919f6cbb0bf193d86266f225f22f6db19fbc9b0ccc965"
+  };
+
+  function workerTestDeclarationFor(name) {
+    return workerTestAst.statements.find((statement) => {
+      if (ts.isFunctionDeclaration(statement) && statement.name?.text === name) {
+        return true;
+      }
+      if (!ts.isVariableStatement(statement)) return false;
+      return statement.declarationList.declarations.some(
+        (declaration) => ts.isIdentifier(declaration.name) && declaration.name.text === name
+      );
+    });
+  }
+
+  const integrationHarnessDeclarationDigests = Object.fromEntries(
+    Object.keys(expectedIntegrationHarnessDeclarationDigests).map((name) => {
+      const declaration = workerTestDeclarationFor(name);
+      return [
+        name,
+        declaration
+          ? createHash("sha256")
+              .update(
+                printer.printNode(
+                  ts.EmitHint.Unspecified,
+                  declaration,
+                  workerTestAst
+                )
+              )
+              .digest("hex")
+          : undefined
+      ];
+    })
+  );
+  const expectedIntegrationImportDigests = {
+    "../server/db/legacyIds":
+      "825b4c7889a226fda42e55c96ab961699372ce746cbabfb0f8386ecfab7f8833",
+    "./api-worker":
+      "faf4af9aec0da48d04159a27c4713a58df10581b43e0d1eaeedaf66d78ff1ae1",
+    vitest:
+      "fb1b0b3d774a160a4f5110437bbd428315c99885c8246b2f8b863c8438c2c8b2"
+  };
+  const integrationImportDigests = Object.fromEntries(
+    Object.keys(expectedIntegrationImportDigests).map((modulePath) => {
+      const imports = workerTestAst.statements.filter(
+        (statement) =>
+          ts.isImportDeclaration(statement) &&
+          ts.isStringLiteral(statement.moduleSpecifier) &&
+          statement.moduleSpecifier.text === modulePath
+      );
+      return [
+        modulePath,
+        imports.length === 1
+          ? createHash("sha256")
+              .update(
+                printer.printNode(
+                  ts.EmitHint.Unspecified,
+                  imports[0],
+                  workerTestAst
+                )
+              )
+              .digest("hex")
+          : undefined
+      ];
+    })
+  );
+  const writeModelPredicateCallEvidence = symbolBoundCallEvidence({
+    binding: "isDataSubjectRequestType",
+    fileName: path.join("cloudflare", "api-worker", "dataGovernanceWriteModel.ts"),
+    modulePath: "./dataSubjectRequestCreatePrimitives",
+    source: dataGovernanceWriteModelSource
+  });
+  const snapshotPredicateCallEvidence = symbolBoundCallEvidence({
+    binding: "isDataSubjectRequestType",
+    fileName: path.join("cloudflare", "api-worker", "snapshotReadModel.ts"),
+    modulePath: "./dataSubjectRequestCreatePrimitives",
+    source: snapshotReadModelSource
+  });
+  const writeModelProjectionCallEvidence = symbolBoundCallEvidence({
+    binding: "dataSubjectRequestType",
+    fileName: path.join("cloudflare", "api-worker", "dataGovernanceWriteModel.ts"),
+    source: dataGovernanceWriteModelSource
+  });
+  const snapshotProjectionCallEvidence = symbolBoundCallEvidence({
+    binding: "requiredDataSubjectRequestType",
+    fileName: path.join("cloudflare", "api-worker", "snapshotReadModel.ts"),
+    source: snapshotReadModelSource
+  });
+  const integrationProductionAppCallEvidence = symbolBoundCallEvidence({
+    binding: "createApiWorkerApp",
+    fileName: path.join("cloudflare", "api-worker.test.ts"),
+    modulePath: "./api-worker",
+    source: apiWorkerTestSource,
+    testTitles: integrationTestTitles
+  });
+  const writeModelConsumerProductionFactoryCallEvidence = symbolBoundCallEvidence({
+    binding: "createDataGovernanceWriteModel",
+    fileName: path.join("cloudflare", "api-worker", "dataGovernanceWriteModel.test.ts"),
+    modulePath: "./dataGovernanceWriteModel",
+    source: dataGovernanceWriteModelTestSource,
+    testTitles: [writeModelConsumerTestTitle]
+  });
+  const expectedValidationHelperDeclarationDigests = {
+    dataSubjectRequestType:
+      "2164ce59d5cc1aec177c736740ad697a07170afce2ea0b196b2076ea7f88df1e",
+    requiredDataSubjectRequestType:
+      "9041dea2272695731a1e7c53c10068859228b3133007828c1b8a341c21754174"
+  };
+
+  function nestedFunctionDeclarationDigest(ast, name) {
+    const declarations = [];
+    function visit(node) {
+      if (ts.isFunctionDeclaration(node) && node.name?.text === name) {
+        declarations.push(node);
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(ast);
+    return declarations.length === 1
+      ? createHash("sha256")
+          .update(
+            printer.printNode(
+              ts.EmitHint.Unspecified,
+              declarations[0],
+              ast
+            )
+          )
+          .digest("hex")
+      : undefined;
+  }
+
+  const validationHelperDeclarationDigests = {
+    dataSubjectRequestType: nestedFunctionDeclarationDigest(
+      writeModelAst,
+      "dataSubjectRequestType"
+    ),
+    requiredDataSubjectRequestType: nestedFunctionDeclarationDigest(
+      snapshotReadModelAst,
+      "requiredDataSubjectRequestType"
+    )
+  };
+  const expectedWriteModelConsumerHarnessDeclarationDigests = {
+    baseInput: "535179253c16f9b96a4e3a5ce2eef4c99e4fa74b7d1c1d8ab688917218b3bd09",
+    createFakeClient: "93c720cca0684342de00c8fccc8760927399ed8c7bbec113cdd436d44d92b44b",
+    createHarness: "0d86527f1592928ef5646353ad7e7a925ebeb8aa3ca3fe21a77bda7d1b53455a",
+    dsrPayload: "f6d3dc6432d9c5b48b81c159db206610cf70666200e78588372ab7ab507bf2d9",
+    dsrRow: "2d7410ed7db837477b5d703fdddcb7592ce1b332089f9cbee41ecee612f1fde5",
+    subjectRequestStatusInput:
+      "6cc4e82f4befbcbad181df30f9c9c7fb1608474a6e959b2a3fefee891c60ee44"
+  };
+  const writeModelConsumerHarnessDeclarationDigests = Object.fromEntries(
+    Object.keys(expectedWriteModelConsumerHarnessDeclarationDigests).map((name) => [
+      name,
+      nestedFunctionDeclarationDigest(writeModelTestAst, name)
+    ])
+  );
+  function forbiddenVitestRuntimeMutationCalls(input) {
+    const fileName = path.resolve(rootDir, input.fileName);
+    const compilerOptions = {
+      module: ts.ModuleKind.ESNext,
+      noLib: true,
+      noResolve: true,
+      target: ts.ScriptTarget.Latest
+    };
+    const compilerHost = ts.createCompilerHost(compilerOptions, true);
+    compilerHost.fileExists = (candidate) => path.resolve(candidate) === fileName;
+    compilerHost.readFile = (candidate) =>
+      path.resolve(candidate) === fileName ? input.source : undefined;
+    compilerHost.getSourceFile = (candidate, languageVersion) =>
+      path.resolve(candidate) === fileName
+        ? ts.createSourceFile(candidate, input.source, languageVersion, true, ts.ScriptKind.TS)
+        : undefined;
+    compilerHost.writeFile = () => {};
+    const program = ts.createProgram([fileName], compilerOptions, compilerHost);
+    const sourceFile = program.getSourceFile(fileName);
+    if (!sourceFile) {
+      return [{ line: 0, method: "source_file_missing" }];
+    }
+    const checker = program.getTypeChecker();
+    const forbiddenMethods = new Set(input.forbiddenMethods);
+    const vitestModuleSymbols = new Set();
+    const vitestViSymbols = new Set();
+    const vitestMethodSymbols = new Map();
+    const variableDeclarations = [];
+
+    function symbolFor(node) {
+      return checker.getSymbolAtLocation(node);
+    }
+
+    for (const statement of sourceFile.statements) {
+      if (
+        !ts.isImportDeclaration(statement) ||
+        !ts.isStringLiteral(statement.moduleSpecifier) ||
+        statement.moduleSpecifier.text !== "vitest" ||
+        !statement.importClause ||
+        statement.importClause.isTypeOnly ||
+        !statement.importClause.namedBindings
+      ) continue;
+      if (ts.isNamespaceImport(statement.importClause.namedBindings)) {
+        const symbol = symbolFor(statement.importClause.namedBindings.name);
+        if (symbol) vitestModuleSymbols.add(symbol);
+        continue;
+      }
+      for (const specifier of statement.importClause.namedBindings.elements) {
+        const importedName = specifier.propertyName?.text ?? specifier.name.text;
+        if (!specifier.isTypeOnly && importedName === "vi") {
+          const symbol = symbolFor(specifier.name);
+          if (symbol) vitestViSymbols.add(symbol);
+        }
+      }
+    }
+
+    function unwrappedExpression(expression) {
+      let current = expression;
+      while (
+        ts.isParenthesizedExpression(current) ||
+        ts.isAsExpression(current) ||
+        ts.isTypeAssertionExpression(current) ||
+        ts.isNonNullExpression(current)
+      ) current = current.expression;
+      return current;
+    }
+
+    function isVitestViExpression(expression) {
+      const current = unwrappedExpression(expression);
+      if (ts.isIdentifier(current)) {
+        return vitestViSymbols.has(symbolFor(current));
+      }
+      if (
+        ts.isPropertyAccessExpression(current) &&
+        current.name.text === "vi" &&
+        ts.isIdentifier(unwrappedExpression(current.expression))
+      ) {
+        return vitestModuleSymbols.has(
+          symbolFor(unwrappedExpression(current.expression))
+        );
+      }
+      return Boolean(
+        ts.isElementAccessExpression(current) &&
+        current.argumentExpression &&
+        (ts.isStringLiteral(current.argumentExpression) ||
+          ts.isNoSubstitutionTemplateLiteral(current.argumentExpression)) &&
+        current.argumentExpression.text === "vi" &&
+        ts.isIdentifier(unwrappedExpression(current.expression)) &&
+        vitestModuleSymbols.has(symbolFor(unwrappedExpression(current.expression)))
+      );
+    }
+
+    function vitestMethodFromExpression(expression) {
+      const current = unwrappedExpression(expression);
+      if (
+        ts.isPropertyAccessExpression(current) &&
+        isVitestViExpression(current.expression)
+      ) return current.name.text;
+      if (
+        ts.isElementAccessExpression(current) &&
+        isVitestViExpression(current.expression) &&
+        current.argumentExpression &&
+        (ts.isStringLiteral(current.argumentExpression) ||
+          ts.isNoSubstitutionTemplateLiteral(current.argumentExpression))
+      ) return current.argumentExpression.text;
+      return undefined;
+    }
+
+    function collectVariableDeclarations(node) {
+      if (ts.isVariableDeclaration(node)) variableDeclarations.push(node);
+      ts.forEachChild(node, collectVariableDeclarations);
+    }
+    collectVariableDeclarations(sourceFile);
+
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const declaration of variableDeclarations) {
+        if (!declaration.initializer) continue;
+        if (ts.isIdentifier(declaration.name)) {
+          const symbol = symbolFor(declaration.name);
+          if (!symbol) continue;
+          if (isVitestViExpression(declaration.initializer) && !vitestViSymbols.has(symbol)) {
+            vitestViSymbols.add(symbol);
+            changed = true;
+          }
+          const method = vitestMethodFromExpression(declaration.initializer);
+          if (
+            method &&
+            forbiddenMethods.has(method) &&
+            vitestMethodSymbols.get(symbol) !== method
+          ) {
+            vitestMethodSymbols.set(symbol, method);
+            changed = true;
+          }
+          const initializer = unwrappedExpression(declaration.initializer);
+          const aliasedMethod = ts.isIdentifier(initializer)
+            ? vitestMethodSymbols.get(symbolFor(initializer))
+            : undefined;
+          if (
+            aliasedMethod &&
+            vitestMethodSymbols.get(symbol) !== aliasedMethod
+          ) {
+            vitestMethodSymbols.set(symbol, aliasedMethod);
+            changed = true;
+          }
+          continue;
+        }
+        if (
+          !ts.isObjectBindingPattern(declaration.name) ||
+          !isVitestViExpression(declaration.initializer)
+        ) continue;
+        for (const element of declaration.name.elements) {
+          if (!ts.isIdentifier(element.name)) continue;
+          const method = element.propertyName &&
+            (ts.isIdentifier(element.propertyName) ||
+              ts.isStringLiteral(element.propertyName))
+            ? element.propertyName.text
+            : element.name.text;
+          const symbol = symbolFor(element.name);
+          if (
+            symbol &&
+            forbiddenMethods.has(method) &&
+            vitestMethodSymbols.get(symbol) !== method
+          ) {
+            vitestMethodSymbols.set(symbol, method);
+            changed = true;
+          }
+        }
+      }
+    }
+
+    const calls = [];
+    function visit(node) {
+      if (ts.isCallExpression(node)) {
+        const expression = unwrappedExpression(node.expression);
+        let method = vitestMethodFromExpression(expression);
+        if (ts.isIdentifier(expression)) {
+          method = vitestMethodSymbols.get(symbolFor(expression)) ?? method;
+        }
+        if (method && forbiddenMethods.has(method)) {
+          calls.push({
+            line:
+              sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1,
+            method
+          });
+        }
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(sourceFile);
+    return calls;
+  }
+  const moduleReplacementMethods = [
+    "doMock",
+    "doUnmock",
+    "hoisted",
+    "mock",
+    "resetModules",
+    "unmock"
+  ];
+  const protectedEvidenceTestFiles = {
+    integration: {
+      fileName: path.join("cloudflare", "api-worker.test.ts"),
+      source: apiWorkerTestSource
+    },
+    primitives: {
+      fileName: testFilePath,
+      source: dataSubjectRequestCreatePrimitivesTestSource
+    },
+    snapshotConsumer: {
+      fileName: snapshotConsumerTestFilePath,
+      source: snapshotReadModelTestSource
+    },
+    writeModelConsumer: {
+      fileName: writeModelConsumerTestFilePath,
+      source: dataGovernanceWriteModelTestSource
+    }
+  };
+  const protectedEvidenceForbiddenVitestModuleReplacementCalls = Object.fromEntries(
+    Object.entries(protectedEvidenceTestFiles).map(([name, input]) => [
+      name,
+      forbiddenVitestRuntimeMutationCalls({
+        ...input,
+        forbiddenMethods: moduleReplacementMethods
+      })
+    ])
+  );
+  const protectedEvidenceForbiddenVitestModuleReplacementCallCount =
+    Object.values(protectedEvidenceForbiddenVitestModuleReplacementCalls)
+      .reduce((total, calls) => total + calls.length, 0);
+  const writeModelConsumerForbiddenVitestMutationCalls =
+    forbiddenVitestRuntimeMutationCalls({
+      fileName: writeModelConsumerTestFilePath,
+      forbiddenMethods: [
+        ...moduleReplacementMethods,
+        "mocked",
+        "spyOn",
+        "stubEnv",
+        "stubGlobal"
+      ],
+      source: dataGovernanceWriteModelTestSource
+    });
+  const workerFactoryDeclarationDigest = nestedFunctionDeclarationDigest(
+    workerAst,
+    "createApiWorkerApp"
+  );
+  function workerFactoryRuntimeImportManifestEvidence(ast = workerAst) {
+    const entries = [];
+    const invalidImports = [];
+    for (const statement of ast.statements) {
+      if (
+        !ts.isImportDeclaration(statement) ||
+        !ts.isStringLiteral(statement.moduleSpecifier) ||
+        !statement.importClause?.namedBindings ||
+        !ts.isNamedImports(statement.importClause.namedBindings)
+      ) continue;
+      for (const specifier of statement.importClause.namedBindings.elements) {
+        const binding = specifier.name.text;
+        if (
+          !/^registerWorker[A-Z][A-Za-z0-9]*Routes$/.test(binding) &&
+          !["Hono", "cors", "secureHeaders"].includes(binding)
+        ) continue;
+        if (
+          statement.importClause.isTypeOnly ||
+          specifier.isTypeOnly ||
+          specifier.propertyName
+        ) {
+          invalidImports.push(`${binding}@${statement.moduleSpecifier.text}`);
+          continue;
+        }
+        entries.push(`${binding}@${statement.moduleSpecifier.text}`);
+      }
+    }
+    entries.sort();
+    invalidImports.sort();
+    const digest = createHash("sha256")
+      .update(JSON.stringify(entries))
+      .digest("hex");
+    return {
+      digest,
+      entryCount: entries.length,
+      invalidImports,
+      valid:
+        entries.length === 116 &&
+        invalidImports.length === 0 &&
+        digest === "fd42abd9d78456b9b0555859c4172e803a1254a1c476a697d4571dd58fd813ef"
+    };
+  }
+  const workerFactoryRuntimeImportManifest =
+    workerFactoryRuntimeImportManifestEvidence();
+  function workerFactoryIntegrityEvidenceSelfTest() {
+    const factoryMarker = "  registerWorkerHealthRoutes(app, {";
+    const mutatedFactorySource = apiWorkerSource.replace(
+      factoryMarker,
+      `  (() => { throw new Error("blocked"); })();\n${factoryMarker}`
+    );
+    const mutatedFactoryAst = ts.createSourceFile(
+      "cloudflare/api-worker-factory-mutation.ts",
+      mutatedFactorySource,
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.TS
+    );
+    const mutatedImportAst = ts.createSourceFile(
+      "cloudflare/api-worker-import-mutation.ts",
+      `import { registerWorkerAbortRoutes } from "./api-worker/abortRoutes";\n${apiWorkerSource}`,
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.TS
+    );
+    const mutatedFactoryDigest = nestedFunctionDeclarationDigest(
+      mutatedFactoryAst,
+      "createApiWorkerApp"
+    );
+    const mutatedImportManifest = workerFactoryRuntimeImportManifestEvidence(
+      mutatedImportAst
+    );
+    return mutatedFactorySource !== apiWorkerSource &&
+      mutatedFactoryDigest !== workerFactoryDeclarationDigest &&
+      !mutatedImportManifest.valid &&
+      mutatedImportManifest.digest !== workerFactoryRuntimeImportManifest.digest;
+  }
+  function dataSubjectRequestConsumerEvidenceSelfTest() {
+    const suiteMarker =
+      `describe("updateDataSubjectRequestStatusInPostgres", () => {`;
+    const shadowedItSource = dataGovernanceWriteModelTestSource.replace(
+      suiteMarker,
+      `${suiteMarker}\n  const it = (_title: string, _callback: () => unknown) => undefined;`
+    );
+    const shadowedItEvidence = exactVitestCallDigestEvidence({
+      expectedDigests: {
+        [writeModelConsumerTestTitle]:
+          "92bffbc7390d45eab64b30336f60edde4ff37d2f0e9b61b0c0e376fbe1bee1b7"
+      },
+      suiteTitle: "updateDataSubjectRequestStatusInPostgres",
+      testFilePath: writeModelConsumerTestFilePath,
+      testSource: shadowedItSource
+    });
+    const shadowedFactorySource = dataGovernanceWriteModelTestSource.replace(
+      suiteMarker,
+      `${suiteMarker}\n  const createDataGovernanceWriteModel = () => ({}) as never;`
+    );
+    const shadowedFactoryEvidence = symbolBoundCallEvidence({
+      binding: "createDataGovernanceWriteModel",
+      fileName: path.join("cloudflare", "api-worker", "dataGovernanceWriteModel.test.ts"),
+      modulePath: "./dataGovernanceWriteModel",
+      source: shadowedFactorySource,
+      testTitles: [writeModelConsumerTestTitle]
+    });
+    const shortCircuitClientSource = dataGovernanceWriteModelTestSource.replace(
+      "      queries.push({ text, values });",
+      `      throw new Error("short circuit");`
+    );
+    const shortCircuitClientAst = ts.createSourceFile(
+      "cloudflare/api-worker/dataGovernanceWriteModel-short-circuit.test.ts",
+      shortCircuitClientSource,
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.TS
+    );
+    const shortCircuitClientDigest = nestedFunctionDeclarationDigest(
+      shortCircuitClientAst,
+      "createFakeClient"
+    );
+    const integrationNoopWrapperSource = apiWorkerTestSource.replace(
+      `import { afterEach, describe, expect, it, vi } from "vitest";`,
+      `import { afterEach, describe, expect, it as realIt, vi } from "vitest";\nconst it = (title: string, _callback: () => unknown) => realIt(title, () => {});`
+    );
+    const integrationNoopWrapperEvidence = exactVitestCallDigestEvidence({
+      expectedDigests: expectedIntegrationTestSemanticDigests,
+      suiteTitle: "Cloudflare API Worker",
+      testFilePath: path.join("cloudflare", "api-worker.test.ts"),
+      testSource: integrationNoopWrapperSource
+    });
+    const mockedProductionSource =
+      `${dataGovernanceWriteModelTestSource}\nvi.mock("./dataGovernanceWriteModel", () => ({}));`;
+    const mockedProductionCalls = forbiddenVitestRuntimeMutationCalls({
+      fileName: path.join(
+        "cloudflare",
+        "api-worker",
+        "dataGovernanceWriteModel-mocked.test.ts"
+      ),
+      forbiddenMethods: moduleReplacementMethods,
+      source: mockedProductionSource
+    });
+    const aliasedViCalls = forbiddenVitestRuntimeMutationCalls({
+      fileName: path.join("cloudflare", "api-worker", "aliased-vi.test.ts"),
+      forbiddenMethods: moduleReplacementMethods,
+      source:
+        `import { vi as runtimeVi } from "vitest";\n` +
+        `runtimeVi.mock("./dataGovernanceWriteModel", () => ({}));`
+    });
+    const destructuredViCalls = forbiddenVitestRuntimeMutationCalls({
+      fileName: path.join("cloudflare", "api-worker", "destructured-vi.test.ts"),
+      forbiddenMethods: moduleReplacementMethods,
+      source:
+        `import { vi } from "vitest";\n` +
+        `const { mock: replaceModule } = vi;\n` +
+        `replaceModule("./dataGovernanceWriteModel", () => ({}));`
+    });
+    const chainedMethodAliasCalls = forbiddenVitestRuntimeMutationCalls({
+      fileName: path.join(
+        "cloudflare",
+        "api-worker",
+        "chained-method-alias.test.ts"
+      ),
+      forbiddenMethods: moduleReplacementMethods,
+      source:
+        `import { vi } from "vitest";\n` +
+        `const replaceModule = vi.mock;\n` +
+        `const invokeReplacement = replaceModule;\n` +
+        `invokeReplacement("./dataGovernanceWriteModel", () => ({}));`
+    });
+    const expectedIntegrationBindingMismatches = integrationTestTitles.map(
+      (title) => `it:test:${title}`
+    );
+    return shadowedItSource !== dataGovernanceWriteModelTestSource &&
+      !shadowedItEvidence.valid &&
+      shadowedFactorySource !== dataGovernanceWriteModelTestSource &&
+      !shadowedFactoryEvidence.valid &&
+      shortCircuitClientSource !== dataGovernanceWriteModelTestSource &&
+      shortCircuitClientDigest !==
+        expectedWriteModelConsumerHarnessDeclarationDigests.createFakeClient &&
+      integrationNoopWrapperSource !== apiWorkerTestSource &&
+      !integrationNoopWrapperEvidence.valid &&
+      integrationNoopWrapperEvidence.parseDiagnostics === 0 &&
+      integrationNoopWrapperEvidence.duplicateOrMissingTitles.length === 0 &&
+      JSON.stringify(integrationNoopWrapperEvidence.actualDigests) ===
+        JSON.stringify(expectedIntegrationTestSemanticDigests) &&
+      JSON.stringify(integrationNoopWrapperEvidence.vitestBindingMismatches) ===
+        JSON.stringify(expectedIntegrationBindingMismatches) &&
+      integrationNoopWrapperEvidence.vitestImportDeclarationCounts.it === 0 &&
+      mockedProductionCalls.length === 1 &&
+      mockedProductionCalls[0].method === "mock" &&
+      aliasedViCalls.length === 1 &&
+      aliasedViCalls[0].method === "mock" &&
+      destructuredViCalls.length === 1 &&
+      destructuredViCalls[0].method === "mock" &&
+      chainedMethodAliasCalls.length === 1 &&
+      chainedMethodAliasCalls[0].method === "mock";
+  }
+  const workerFactoryIntegrityEvidenceSelfTestValidated =
+    workerFactoryIntegrityEvidenceSelfTest();
+  const dataSubjectRequestConsumerEvidenceSelfTestValidated =
+    dataSubjectRequestConsumerEvidenceSelfTest();
+  const astFailures = [];
+
+  if (workerAst.parseDiagnostics.length) astFailures.push("worker_parse_diagnostics");
+  if (writeModelAst.parseDiagnostics.length) astFailures.push("write_model_parse_diagnostics");
+  if (writeModelTestAst.parseDiagnostics.length) {
+    astFailures.push("write_model_test_parse_diagnostics");
+  }
+  if (snapshotReadModelAst.parseDiagnostics.length) {
+    astFailures.push("snapshot_read_model_parse_diagnostics");
+  }
+  if (primitivesAst.parseDiagnostics.length) astFailures.push("primitives_parse_diagnostics");
+  if (workerTestAst.parseDiagnostics.length) astFailures.push("worker_test_parse_diagnostics");
+  if (
+    workerFactoryDeclarationDigest !==
+    "a8a127802354cbe98d8f7e137778a9c9b3089a3547079fcd8e05afe1b4abdf60"
+  ) astFailures.push("worker_factory_declaration_digest_invalid");
+  if (!workerFactoryRuntimeImportManifest.valid) {
+    astFailures.push("worker_factory_runtime_import_manifest_invalid");
+  }
+  if (!workerFactoryIntegrityEvidenceSelfTestValidated) {
+    astFailures.push("worker_factory_integrity_evidence_self_test_failed");
+  }
+  if (!dataSubjectRequestConsumerEvidenceSelfTestValidated) {
+    astFailures.push("data_subject_request_consumer_evidence_self_test_failed");
+  }
+  if (!integrationTestDigestEvidence.valid) {
+    astFailures.push("integration_test_vitest_symbol_binding_invalid");
+  }
+  if (protectedEvidenceForbiddenVitestModuleReplacementCallCount) {
+    astFailures.push("protected_evidence_vitest_module_replacement_detected");
+  }
+  if (writeModelConsumerForbiddenVitestMutationCalls.length) {
+    astFailures.push("write_model_consumer_vitest_runtime_mutation_detected");
+  }
+  if (
+    moduleSemanticDigest !==
+    "96b17a67b649a2e236d83ed982e3b0df600f241cf725b1584759a35387f11781"
+  ) astFailures.push("primitive_module_semantic_digest_mismatch");
+  for (const [name, expectedDigest] of Object.entries(expectedDeclarationDigests)) {
+    if (declarationDigest(name) !== expectedDigest) {
+      astFailures.push(`declaration_digest_mismatch:${name}`);
+    }
+  }
+  if (parserBindingWriteReferences.length) {
+    astFailures.push("parser_binding_write_detected");
+  }
+  if (vocabularyBindingWriteReferences.length) {
+    astFailures.push("vocabulary_binding_write_detected");
+  }
+  if (predicateBindingWriteReferences.length) {
+    astFailures.push("predicate_binding_write_detected");
+  }
+  if (workerParserBindingWriteReferences.length) {
+    astFailures.push("worker_parser_binding_write_detected");
+  }
+  if (writeModelPredicateBindingWriteReferences.length) {
+    astFailures.push("write_model_predicate_binding_write_detected");
+  }
+  if (snapshotPredicateBindingWriteReferences.length) {
+    astFailures.push("snapshot_predicate_binding_write_detected");
+  }
+  for (const [binding, references] of Object.entries(importedBindingWriteReferences)) {
+    if (references.length) astFailures.push(`imported_binding_write_detected:${binding}`);
+  }
+  if (!bindingWriteReferencesSelfTest()) {
+    astFailures.push("binding_write_reference_self_test_failed");
+  }
+  if (!vitestTestCaseEvidenceSelfTest()) {
+    astFailures.push("vitest_test_case_evidence_self_test_failed");
+  }
+  if (!dataSubjectRequestTypeOwnershipEvidence.valid) {
+    astFailures.push("canonical_data_subject_request_type_ownership_invalid");
+  }
+  if (!createInputTypeOwnershipEvidence.valid) {
+    astFailures.push("canonical_create_input_type_ownership_invalid");
+  }
+  const expectedHelperCallCounts = {
+    assertNoOutboxSecretFields: 1,
+    dataSubjectRequestCreateInputText: 2,
+    nonEmptyString: 1,
+    optionalDataSubjectRequestCreateInputText: 2,
+    workerStudentIdentifier: 1
+  };
+  if (JSON.stringify(helperCallCounts) !== JSON.stringify(expectedHelperCallCounts)) {
+    astFailures.push("helper_call_counts_invalid");
+  }
+  if (
+    JSON.stringify(vocabularyHasCallSites) !==
+    JSON.stringify([
+      "cloudflare/api-worker/dataSubjectRequestCreatePrimitives.ts",
+      "cloudflare/api-worker/dataSubjectRequestCreatePrimitives.ts"
+    ])
+  ) astFailures.push("vocabulary_has_call_sites_invalid");
+  if (vocabularyMutationCallSites.length) {
+    astFailures.push("vocabulary_mutation_call_sites_detected");
+  }
+  if (
+    !writeModelPredicateCallEvidence.valid ||
+    JSON.stringify(writeModelPredicateCallEvidence.boundCalls) !==
+      JSON.stringify(["dataSubjectRequestType:CallExpression"])
+  ) astFailures.push("write_model_predicate_symbol_calls_invalid");
+  if (
+    !snapshotPredicateCallEvidence.valid ||
+    JSON.stringify(snapshotPredicateCallEvidence.boundCalls) !==
+      JSON.stringify(["requiredDataSubjectRequestType:CallExpression"])
+  ) astFailures.push("snapshot_predicate_symbol_calls_invalid");
+  if (
+    !writeModelProjectionCallEvidence.valid ||
+    JSON.stringify(writeModelProjectionCallEvidence.boundCalls) !==
+      JSON.stringify([
+        "dataSubjectRequestFromOperationalRow:PropertyAssignment:requestType"
+      ])
+  ) astFailures.push("write_model_projection_symbol_calls_invalid");
+  if (
+    !snapshotProjectionCallEvidence.valid ||
+    JSON.stringify(snapshotProjectionCallEvidence.boundCalls) !==
+      JSON.stringify([
+        "snapshotDataSubjectRequestFromRow:PropertyAssignment:requestType"
+      ])
+  ) astFailures.push("snapshot_projection_symbol_calls_invalid");
+  if (
+    snapshotReadModelSource.includes("SnapshotDataSubjectRequestType") ||
+    snapshotReadModelSource.includes("const dataSubjectRequestTypes =")
+  ) astFailures.push("snapshot_duplicate_vocabulary_ownership_detected");
+  if (
+    JSON.stringify(integrationTestSemanticDigests) !==
+    JSON.stringify(expectedIntegrationTestSemanticDigests)
+  ) astFailures.push("integration_test_semantic_digests_invalid");
+  if (
+    JSON.stringify(integrationHarnessDeclarationDigests) !==
+    JSON.stringify(expectedIntegrationHarnessDeclarationDigests)
+  ) astFailures.push("integration_harness_declaration_digests_invalid");
+  if (
+    JSON.stringify(integrationImportDigests) !==
+    JSON.stringify(expectedIntegrationImportDigests)
+  ) astFailures.push("integration_import_digests_invalid");
+  if (
+    !integrationProductionAppCallEvidence.valid ||
+    JSON.stringify(integrationProductionAppCallEvidence.boundCalls) !==
+      JSON.stringify([
+        "test:creates Worker data subject requests through Hyperdrive with sealed audit",
+        "test:rejects invalid Worker data subject request creation bodies before opening PostgreSQL"
+      ])
+  ) astFailures.push("integration_production_app_symbol_calls_invalid");
+  if (
+    JSON.stringify(validationHelperDeclarationDigests) !==
+    JSON.stringify(expectedValidationHelperDeclarationDigests)
+  ) astFailures.push("validation_helper_declaration_digests_invalid");
+  if (
+    JSON.stringify(writeModelConsumerHarnessDeclarationDigests) !==
+    JSON.stringify(expectedWriteModelConsumerHarnessDeclarationDigests)
+  ) astFailures.push("write_model_consumer_harness_declaration_digests_invalid");
+  if (
+    !writeModelConsumerProductionFactoryCallEvidence.valid ||
+    JSON.stringify(writeModelConsumerProductionFactoryCallEvidence.boundCalls) !==
+      JSON.stringify([`test:${writeModelConsumerTestTitle}`])
+  ) astFailures.push("write_model_consumer_production_factory_symbol_call_invalid");
+  if (!writeModelConsumerTestDigestEvidence.valid) {
+    astFailures.push("write_model_consumer_test_digest_invalid");
+  }
+  if (!snapshotConsumerTestDigestEvidence.valid) {
+    astFailures.push("snapshot_consumer_test_digests_invalid");
+  }
+  if (
+    snapshotConsumerTestSemanticDigest !==
+    "24941d8ad678e4922cb1cec2d68c86de6f0c1b9b5b07cddf2bee3d9f32813e3f"
+  ) astFailures.push("snapshot_consumer_test_semantic_digest_invalid");
+  if (!hasNamedImportOrExport(
+    workerAst,
+    parserModulePath,
+    parserName,
+    false,
+    false
+  )) astFailures.push("worker_parser_import_missing");
+  for (const [binding, typeOnly] of [
+    ["isDataSubjectRequestType", false],
+    ["DataSubjectRequestType", true],
+    ["WorkerDataSubjectRequestCreateInput", true]
+  ]) {
+    if (!hasNamedImportOrExport(
+      writeModelAst,
+      "./dataSubjectRequestCreatePrimitives",
+      binding,
+      typeOnly,
+      false
+    )) astFailures.push(`write_model_import_missing:${binding}`);
+  }
+  for (const [binding, typeOnly] of [
+    ["isDataSubjectRequestType", false],
+    ["DataSubjectRequestType", true]
+  ]) {
+    if (!hasNamedImportOrExport(
+      snapshotReadModelAst,
+      "./dataSubjectRequestCreatePrimitives",
+      binding,
+      typeOnly,
+      false
+    )) astFailures.push(`snapshot_import_missing:${binding}`);
+  }
+  for (const binding of [
+    "DataSubjectRequestType",
+    "WorkerDataSubjectRequestCreateInput"
+  ]) {
+    if (!hasNamedImportOrExport(
+      writeModelAst,
+      "./dataSubjectRequestCreatePrimitives",
+      binding,
+      true,
+      true
+    )) astFailures.push(`write_model_type_reexport_missing:${binding}`);
+  }
+  for (const privateHelper of [
+    "dataSubjectRequestCreateInputText",
+    "optionalDataSubjectRequestCreateInputText"
+  ]) {
+    const declaration = declarationFor(privateHelper);
+    if (
+      !declaration ||
+      declaration.modifiers?.some(
+        (modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword
+      )
+    ) astFailures.push(`helper_must_remain_module_private:${privateHelper}`);
+  }
+  const vocabularyDeclaration = declarationFor("dataSubjectRequestTypes");
+  if (
+    !vocabularyDeclaration ||
+    vocabularyDeclaration.modifiers?.some(
+      (modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword
+    )
+  ) astFailures.push("vocabulary_must_remain_module_private");
+
+  const routeWiringInput = {
+    optionName: "inputFromRequest",
+    parserImportBindings: [parserName],
+    parserModulePath,
+    parserName,
+    registrarModulePath: "./api-worker/dataSubjectRequestCreateWriteRoutes",
+    registrarName: "registerWorkerDataSubjectRequestCreateWriteRoutes"
+  };
+  if (!hasExactWorkerRouteParserWiring(apiWorkerSource, routeWiringInput)) {
+    astFailures.push("route_wiring_missing");
+  }
+  const fixtureImports = `import { registerWorkerDataSubjectRequestCreateWriteRoutes } from "./api-worker/dataSubjectRequestCreateWriteRoutes";
+import { dataSubjectRequestCreateInputFromRequest } from "./api-worker/dataSubjectRequestCreatePrimitives";`;
+  const validProperty =
+    "inputFromRequest: dataSubjectRequestCreateInputFromRequest";
+  const invalidRouteFixtures = [
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerDataSubjectRequestCreateWriteRoutes(app, { inputFromRequest: wrongParser }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerDataSubjectRequestCreateWriteRoutes(app, { inputFromRequest: condition ? dataSubjectRequestCreateInputFromRequest : wrongParser }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerDataSubjectRequestCreateWriteRoutes(app, { ${validProperty} }); registerWorkerDataSubjectRequestCreateWriteRoutes(app, { ${validProperty} }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerDataSubjectRequestCreateWriteRoutes(app, { ${validProperty}, ...{ inputFromRequest: wrongParser } }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerDataSubjectRequestCreateWriteRoutes(app, { ${validProperty}, ["inputFrom" + "Request"]: wrongParser }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerDataSubjectRequestCreateWriteRoutes(app, { ${validProperty}, "inputFromRequest": wrongParser }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; const inputFromRequest = dataSubjectRequestCreateInputFromRequest; registerWorkerDataSubjectRequestCreateWriteRoutes(app, { inputFromRequest }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerDataSubjectRequestCreateWriteRoutes(app, { inputFromRequest(request) { return dataSubjectRequestCreateInputFromRequest(request); } }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; if (false) { registerWorkerDataSubjectRequestCreateWriteRoutes(app, { ${validProperty} }); } return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; return app; registerWorkerDataSubjectRequestCreateWriteRoutes(app, { ${validProperty} }); }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; dataSubjectRequestCreateInputFromRequest(new Request("https://example.test")); registerWorkerDataSubjectRequestCreateWriteRoutes(app, { ${validProperty} }); return app; }`,
+    `import * as routes from "./api-worker/dataSubjectRequestCreateWriteRoutes";\nimport * as parsers from "./api-worker/dataSubjectRequestCreatePrimitives";\nfunction createApiWorkerApp() { const app = {}; routes.registerWorkerDataSubjectRequestCreateWriteRoutes(app, { inputFromRequest: parsers.dataSubjectRequestCreateInputFromRequest }); return app; }`,
+    `async function createApiWorkerApp() { const app = {}; const routes = await import("./api-worker/dataSubjectRequestCreateWriteRoutes"); const parsers = await import("./api-worker/dataSubjectRequestCreatePrimitives"); routes.registerWorkerDataSubjectRequestCreateWriteRoutes(app, { inputFromRequest: parsers.dataSubjectRequestCreateInputFromRequest }); return app; }`,
+    `import { registerWorkerDataSubjectRequestCreateWriteRoutes as register } from "./api-worker/dataSubjectRequestCreateWriteRoutes";\nimport { dataSubjectRequestCreateInputFromRequest as parser } from "./api-worker/dataSubjectRequestCreatePrimitives";\nfunction createApiWorkerApp() { const app = {}; register(app, { inputFromRequest: parser }); return app; }`,
+    `import { registerWorkerDataSubjectRequestCreateWriteRoutes } from "./api-worker/../api-worker/dataSubjectRequestCreateWriteRoutes";\nimport { dataSubjectRequestCreateInputFromRequest } from "./api-worker/../api-worker/dataSubjectRequestCreatePrimitives";\nfunction createApiWorkerApp() { const app = {}; registerWorkerDataSubjectRequestCreateWriteRoutes(app, { ${validProperty} }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; (() => { throw new Error("blocked"); })(); registerWorkerDataSubjectRequestCreateWriteRoutes(app, { ${validProperty} }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerDataSubjectRequestCreateWriteRoutes(app, { ${validProperty} }); (() => { throw new Error("blocked"); })(); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; condition && (() => { throw new Error("blocked"); })(); registerWorkerDataSubjectRequestCreateWriteRoutes(app, { ${validProperty} }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; (function () { throw new Error("blocked"); }).call(undefined); registerWorkerDataSubjectRequestCreateWriteRoutes(app, { ${validProperty} }); return app; }`,
+    `${fixtureImports}\nfunction abortStartup() { throw new Error("blocked"); }\nfunction createApiWorkerApp() { const app = {}; abortStartup(); registerWorkerDataSubjectRequestCreateWriteRoutes(app, { ${validProperty} }); return app; }`,
+    `${fixtureImports}\nfunction abortStartup() { throw new Error("blocked"); }\nfunction createApiWorkerApp() { const app = {}; condition && abortStartup(); registerWorkerDataSubjectRequestCreateWriteRoutes(app, { ${validProperty} }); return app; }`,
+    `${fixtureImports}\nfunction abortStartup() { throw new Error("blocked"); }\nfunction createApiWorkerApp() { const app = {}; abortStartup.bind(undefined)(); registerWorkerDataSubjectRequestCreateWriteRoutes(app, { ${validProperty} }); return app; }`,
+    `${fixtureImports}\nfunction abortStartup() { throw new Error("blocked"); }\nfunction createApiWorkerApp() { const app = {}; (0, abortStartup)(); registerWorkerDataSubjectRequestCreateWriteRoutes(app, { ${validProperty} }); return app; }`,
+    `${fixtureImports}\nfunction abortStartup() { throw new Error("blocked"); }\nfunction createApiWorkerApp() { const app = {}; app.use("*", abortStartup()); registerWorkerDataSubjectRequestCreateWriteRoutes(app, { ${validProperty} }); return app; }`,
+    `${fixtureImports}\nfunction abortStartup() { throw new Error("blocked"); }\nfunction createApiWorkerApp() { const app = {}; app.use("*", condition ? middleware : abortStartup()); registerWorkerDataSubjectRequestCreateWriteRoutes(app, { ${validProperty} }); return app; }`,
+    `${fixtureImports}\nfunction abortStartup() { throw new Error("blocked"); }\nfunction createApiWorkerApp() { const app = {}; app.use("*", abortStartup.bind(undefined)()); registerWorkerDataSubjectRequestCreateWriteRoutes(app, { ${validProperty} }); return app; }`,
+    `${fixtureImports}\nfunction abortStartup() { throw new Error("blocked"); }\nfunction createApiWorkerApp() { const app = {}; app.use("*", (0, abortStartup)()); registerWorkerDataSubjectRequestCreateWriteRoutes(app, { ${validProperty} }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; app.use("*", (() => { throw new Error("blocked"); })()); registerWorkerDataSubjectRequestCreateWriteRoutes(app, { ${validProperty} }); return app; }`,
+    `${fixtureImports}\nfunction abortStartup() { throw new Error("blocked"); }\nfunction createApiWorkerApp() { const app = {}; registerWorkerDataSubjectRequestCreateWriteRoutes(app, { ${validProperty}, onDeferred: abortStartup() }); return app; }`,
+    `${fixtureImports}\nfunction abortStartup() { throw new Error("blocked"); }\nfunction createApiWorkerApp() { const app = {}; registerWorkerDataSubjectRequestCreateWriteRoutes(app, { ${validProperty}, onDeferred: condition ? () => undefined : abortStartup() }); return app; }`,
+    `import { abortStartup } from "./api-worker/abortStartup";\n${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; abortStartup(); registerWorkerDataSubjectRequestCreateWriteRoutes(app, { ${validProperty} }); return app; }`,
+    `${fixtureImports}\nfunction abortStartup() { throw new Error("blocked"); }\nfunction createApiWorkerApp(dependencies = abortStartup()) { const app = {}; registerWorkerDataSubjectRequestCreateWriteRoutes(app, { ${validProperty} }); return app; }`,
+    `${fixtureImports}\nfunction abortStartup() { throw new Error("blocked"); }\nfunction createApiWorkerApp({ dependency = abortStartup() } = {}) { const app = {}; registerWorkerDataSubjectRequestCreateWriteRoutes(app, { ${validProperty} }); return app; }`,
+    `${fixtureImports}\nfunction abortStartup() { throw new Error("blocked"); }\nfunction createApiWorkerApp() { const app = abortStartup(); registerWorkerDataSubjectRequestCreateWriteRoutes(app, { ${validProperty} }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = new (class { constructor() { throw new Error("blocked"); } })(); registerWorkerDataSubjectRequestCreateWriteRoutes(app, { ${validProperty} }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; app.use("*", ({ get middleware() { throw new Error("blocked"); } }).middleware); registerWorkerDataSubjectRequestCreateWriteRoutes(app, { ${validProperty} }); return app; }`,
+    `import { secureHeaders } from "hono/secure-headers";\n${fixtureImports}\nfunction abortStartup() { throw new Error("blocked"); }\nfunction createApiWorkerApp() { const app = {}; app.use("*", secureHeaders({ frameAncestors: abortStartup() })); registerWorkerDataSubjectRequestCreateWriteRoutes(app, { ${validProperty} }); return app; }`,
+    `import { secureHeaders } from "hono/secure-headers";\n${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; app.use("*", secureHeaders({ frameAncestors: ({ get value() { throw new Error("blocked"); } }).value })); registerWorkerDataSubjectRequestCreateWriteRoutes(app, { ${validProperty} }); return app; }`,
+    `import { registerWorkerAbortRoutes } from "./api-worker/abortRoutes";\n${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerAbortRoutes(app, {}); registerWorkerDataSubjectRequestCreateWriteRoutes(app, { ${validProperty} }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; throw new Error("blocked"); registerWorkerDataSubjectRequestCreateWriteRoutes(app, { ${validProperty} }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerDataSubjectRequestCreateWriteRoutes(app, { ${validProperty} }); throw new Error("blocked"); return app; }`
+  ];
+  for (const source of invalidRouteFixtures) {
+    if (hasExactWorkerRouteParserWiring(source, routeWiringInput)) {
+      astFailures.push("route_wiring_negative_fixture_false_positive");
+    }
+  }
+  const deferredCallbackFixture = `${fixtureImports}
+function createApiWorkerApp() { const app = {}; registerWorkerDataSubjectRequestCreateWriteRoutes(app, { ${validProperty}, onDeferred() { (() => { throw new Error("deferred"); })(); } }); return app; }`;
+  if (!hasExactWorkerRouteParserWiring(deferredCallbackFixture, routeWiringInput)) {
+    astFailures.push("route_wiring_deferred_callback_false_negative");
+  }
+  const deferredCallbackPropertyFixture = `${fixtureImports}
+function abortStartup() { throw new Error("deferred"); }
+function createApiWorkerApp() { const app = {}; app.use("*", () => abortStartup()); registerWorkerDataSubjectRequestCreateWriteRoutes(app, { ${validProperty}, onDeferred: () => abortStartup() }); return app; }`;
+  if (!hasExactWorkerRouteParserWiring(deferredCallbackPropertyFixture, routeWiringInput)) {
+    astFailures.push("route_wiring_deferred_callback_property_false_negative");
+  }
+  const registrarCallGraph = routeRegistrarCallGraphEvidence({
+    registrarExportName: "registerWorkerDataSubjectRequestCreateWriteRoutes",
+    registrarModuleFileName: "dataSubjectRequestCreateWriteRoutes.ts"
+  });
+  if (!registrarCallGraph.valid) {
+    astFailures.push(
+      `registrar_call_graph_invalid:${registrarCallGraph.callSites.length}:${registrarCallGraph.valueReferences.length}:${registrarCallGraph.moduleReferences.length}:${registrarCallGraph.unexpectedModuleReferences.length}:${registrarCallGraph.dynamicModuleAccesses.length}:${registrarCallGraph.forbiddenRequireReferences.length}`
+    );
+  }
+
+  if (
+    astFailures.length ||
+    missingPrimitivesFragments.length ||
+    missingWorkerFragments.length ||
+    !testDeclarationEvidence.valid ||
+    !testExecutionEvidence.valid ||
+    !writeModelConsumerTestExecutionEvidence.valid ||
+    !snapshotConsumerTestExecutionEvidence.valid ||
+    !integrationTestExecutionEvidence.valid ||
+    unsafeWorkerFragments.length ||
+    unsafeWriteModelFragments.length
+  ) {
+    return failed(
+      "cloudflare-api-worker-data-subject-request-create-primitives-boundary",
+      {
+        astFailures,
+        createInputTypeOwnershipEvidence,
+        dataSubjectRequestTypeOwnershipEvidence,
+        dataSubjectRequestConsumerEvidenceSelfTestValidated,
+        helperCallCounts,
+        importedBindingWriteReferences,
+        integrationHarnessDeclarationDigests,
+        integrationImportDigests,
+        integrationProductionAppCallEvidence,
+        integrationTestDigestEvidence,
+        integrationTestExecutionEvidence,
+        integrationTestSemanticDigests,
+        missingPrimitivesFragments,
+        missingWorkerFragments,
+        moduleSemanticDigest,
+        parserBindingWriteReferences,
+        predicateBindingWriteReferences,
+        protectedEvidenceForbiddenVitestModuleReplacementCalls,
+        registrarCallGraph,
+        snapshotPredicateCallEvidence,
+        snapshotPredicateBindingWriteReferences,
+        snapshotProjectionCallEvidence,
+        snapshotConsumerTestDigestEvidence,
+        snapshotConsumerTestExecutionEvidence,
+        snapshotConsumerTestSemanticDigest,
+        testDeclarationEvidence,
+        testExecutionEvidence,
+        unsafeWorkerFragments,
+        unsafeWriteModelFragments,
+        vocabularyBindingWriteReferences,
+        vocabularyHasCallSites,
+        vocabularyMutationCallSites,
+        validationHelperDeclarationDigests,
+        workerFactoryDeclarationDigest,
+        workerFactoryIntegrityEvidenceSelfTestValidated,
+        workerFactoryRuntimeImportManifest,
+        workerParserBindingWriteReferences,
+        writeModelPredicateBindingWriteReferences,
+        writeModelPredicateCallEvidence,
+        writeModelProjectionCallEvidence,
+        writeModelConsumerTestDigestEvidence,
+        writeModelConsumerTestExecutionEvidence,
+        writeModelConsumerHarnessDeclarationDigests,
+        writeModelConsumerForbiddenVitestMutationCalls,
+        writeModelConsumerProductionFactoryCallEvidence
+      }
+    );
+  }
+
+  return passed(
+    "cloudflare-api-worker-data-subject-request-create-primitives-boundary",
+    {
+      astValidated: true,
+      bindingWriteSelfTestValidated: bindingWriteReferencesSelfTest(),
+      createInputTypeReferencesValidated:
+        createInputTypeOwnershipEvidence.canonicalReferenceCount,
+      dataSubjectRequestTypeReferencesValidated:
+        dataSubjectRequestTypeOwnershipEvidence.canonicalReferenceCount,
+      dataSubjectRequestConsumerTestsValidated:
+        writeModelConsumerTestExecutionEvidence.executedTestCount +
+        snapshotConsumerTestExecutionEvidence.executedTestCount,
+      dataSubjectRequestConsumerHarnessDeclarationsValidated:
+        Object.keys(expectedWriteModelConsumerHarnessDeclarationDigests).length,
+      dataSubjectRequestConsumerProductionFactoryCallsValidated:
+        writeModelConsumerProductionFactoryCallEvidence.boundCalls.length,
+      dataSubjectRequestConsumerEvidenceSelfTestValidated,
+      dataSubjectRequestConsumerVitestMutationPolicyValidated:
+        writeModelConsumerForbiddenVitestMutationCalls.length === 0 &&
+        protectedEvidenceForbiddenVitestModuleReplacementCallCount === 0,
+      declarationDigests: Object.keys(expectedDeclarationDigests).length,
+      dynamicModuleClassifierValidated: registrarCallGraph.dynamicModuleClassifierValidated,
+      esmOnlyRequirePolicyValidated: registrarCallGraph.esmOnlyRequirePolicyValidated,
+      helperCallSitesValidated:
+        Object.values(helperCallCounts).reduce((total, count) => total + count, 0) +
+        vocabularyHasCallSites.length +
+        writeModelPredicateCallEvidence.boundCalls.length +
+        snapshotPredicateCallEvidence.boundCalls.length +
+        writeModelProjectionCallEvidence.boundCalls.length +
+        snapshotProjectionCallEvidence.boundCalls.length,
+      integrationHarnessDeclarationsValidated:
+        Object.keys(expectedIntegrationHarnessDeclarationDigests).length,
+      integrationImportsValidated: Object.keys(expectedIntegrationImportDigests).length,
+      integrationProductionAppCallsValidated:
+        integrationProductionAppCallEvidence.boundCalls.length,
+      integrationTestVitestBindingsValidated:
+        integrationTestDigestEvidence.vitestBindingMismatches.length === 0,
+      integrationTestsValidated: integrationTestExecutionEvidence.executedTestCount,
+      moduleSemanticDigest,
+      registrarCallSites: registrarCallGraph.callSites.length,
+      registrarModuleReferences: registrarCallGraph.moduleReferences.length,
+      registrarValueReferences: registrarCallGraph.valueReferences.length,
+      routeWiringNegativeFixtures: invalidRouteFixtures.length,
+      testCasesValidated: testExecutionEvidence.executedTestCount,
+      testEvidenceSelfTestValidated: vitestTestCaseEvidenceSelfTest(),
+      validationHelperDeclarationsValidated:
+        Object.keys(expectedValidationHelperDeclarationDigests).length,
+      workerFactoryRuntimeImportsValidated:
+        workerFactoryRuntimeImportManifest.entryCount,
+      workerFactoryIntegrityEvidenceSelfTestValidated,
+      wrappedTypeUseSiteEvidenceSelfTestValidated:
+        dataSubjectRequestTypeOwnershipEvidence.wrappedTypeUseSiteEvidenceSelfTestValidated &&
+        createInputTypeOwnershipEvidence.wrappedTypeUseSiteEvidenceSelfTestValidated,
+      module: path.relative(rootDir, apiWorkerDataSubjectRequestCreatePrimitivesPath),
+      tests: path.relative(
+        rootDir,
+        apiWorkerDataSubjectRequestCreatePrimitivesTestPath
+      )
+    }
+  );
 }
 
 function checkApiWorkerDataGovernanceHardeningPrimitivesBoundary(
@@ -14799,6 +16436,165 @@ function createApiWorkerApp() {
   });
 }
 
+function exactUnaliasedRuntimeImportIdentity(checker, identifier) {
+  if (!ts.isIdentifier(identifier)) return undefined;
+  const symbol = checker.getSymbolAtLocation(identifier);
+  const declaration = symbol?.declarations?.length === 1
+    ? symbol.declarations[0]
+    : undefined;
+  if (
+    !declaration ||
+    !ts.isImportSpecifier(declaration) ||
+    declaration.propertyName ||
+    declaration.isTypeOnly
+  ) return undefined;
+  const importDeclaration = declaration.parent?.parent?.parent;
+  if (
+    !importDeclaration ||
+    !ts.isImportDeclaration(importDeclaration) ||
+    !ts.isStringLiteral(importDeclaration.moduleSpecifier) ||
+    !importDeclaration.importClause ||
+    importDeclaration.importClause.isTypeOnly
+  ) return undefined;
+  return {
+    binding: declaration.name.text,
+    modulePath: importDeclaration.moduleSpecifier.text
+  };
+}
+
+function isExactWorkerRegistrarImport(checker, identifier) {
+  const identity = exactUnaliasedRuntimeImportIdentity(checker, identifier);
+  if (!identity || !/^registerWorker[A-Z][A-Za-z0-9]*Routes$/.test(identity.binding)) {
+    return false;
+  }
+  const routeModuleName = identity.binding.slice("registerWorker".length);
+  const normalizedRouteModuleName =
+    `${routeModuleName[0].toLowerCase()}${routeModuleName.slice(1)}`;
+  const expectedModulePath = `./api-worker/${normalizedRouteModuleName}`;
+  const expectedTestPath = path.join(
+    "cloudflare",
+    "api-worker",
+    `${normalizedRouteModuleName}.test.ts`
+  );
+  return identity.modulePath === expectedModulePath &&
+    apiWorkerBehaviorTestCommandPaths.includes(expectedTestPath);
+}
+
+function isExactWorkerMiddlewareFactoryImport(checker, identifier) {
+  const identity = exactUnaliasedRuntimeImportIdentity(checker, identifier);
+  if (!identity) return false;
+  return (
+    (identity.binding === "cors" && identity.modulePath === "hono/cors") ||
+    (identity.binding === "secureHeaders" && identity.modulePath === "hono/secure-headers")
+  );
+}
+
+function isSafeImmediateWorkerFactoryExpression(
+  checker,
+  node,
+  { allowMiddlewareFactoryCalls = false } = {}
+) {
+  if (
+    ts.isArrowFunction(node) ||
+    ts.isFunctionExpression(node)
+  ) return true;
+  if (
+    ts.isMethodDeclaration(node)
+  ) {
+    return !node.name ||
+      !ts.isComputedPropertyName(node.name) ||
+      isSafeImmediateWorkerFactoryExpression(checker, node.name.expression);
+  }
+  if (ts.isGetAccessorDeclaration(node) || ts.isSetAccessorDeclaration(node)) {
+    return false;
+  }
+  if (ts.isCallExpression(node)) {
+    if (
+      node.questionDotToken ||
+      !allowMiddlewareFactoryCalls ||
+      !ts.isIdentifier(node.expression) ||
+      !isExactWorkerMiddlewareFactoryImport(checker, node.expression)
+    ) return false;
+    return node.arguments.every((argument) =>
+      isSafeImmediateWorkerFactoryExpression(checker, argument)
+    );
+  }
+  if (
+    ts.isNewExpression(node) ||
+    ts.isTaggedTemplateExpression(node) ||
+    ts.isAwaitExpression(node) ||
+    ts.isYieldExpression(node) ||
+    ts.isDeleteExpression(node) ||
+    ts.isPostfixUnaryExpression(node) ||
+    ts.isClassExpression(node) ||
+    ts.isSpreadElement(node) ||
+    ts.isSpreadAssignment(node)
+  ) return false;
+  if (
+    ts.isPrefixUnaryExpression(node) &&
+    (node.operator === ts.SyntaxKind.PlusPlusToken ||
+      node.operator === ts.SyntaxKind.MinusMinusToken)
+  ) return false;
+  if (ts.isBinaryExpression(node) && ts.isAssignmentOperator(node.operatorToken.kind)) {
+    return false;
+  }
+
+  let safe = true;
+  ts.forEachChild(node, (child) => {
+    if (safe && !isSafeImmediateWorkerFactoryExpression(
+      checker,
+      child,
+      { allowMiddlewareFactoryCalls }
+    )) safe = false;
+  });
+  return safe;
+}
+
+function isSafeWorkerFactoryAppInitializer(checker, initializer) {
+  if (ts.isObjectLiteralExpression(initializer)) {
+    return initializer.properties.length === 0;
+  }
+  if (
+    !ts.isNewExpression(initializer) ||
+    initializer.questionDotToken ||
+    !ts.isIdentifier(initializer.expression) ||
+    (initializer.arguments?.length ?? 0) !== 0
+  ) return false;
+  const identity = exactUnaliasedRuntimeImportIdentity(checker, initializer.expression);
+  return identity?.binding === "Hono" && identity.modulePath === "hono";
+}
+
+function isAllowedWorkerFactoryExpressionStatement(checker, statement, appSymbol) {
+  if (!ts.isExpressionStatement(statement) || !ts.isCallExpression(statement.expression)) {
+    return false;
+  }
+  const call = statement.expression;
+  if (call.questionDotToken) return false;
+  const callee = call.expression;
+  if (
+    ts.isPropertyAccessExpression(callee) &&
+    ts.isIdentifier(callee.expression) &&
+    checker.getSymbolAtLocation(callee.expression) === appSymbol
+  ) {
+    if (!["use", "notFound", "onError"].includes(callee.name.text)) return false;
+    return call.arguments.every((argument) =>
+      isSafeImmediateWorkerFactoryExpression(checker, argument, {
+        allowMiddlewareFactoryCalls: callee.name.text === "use"
+      })
+    );
+  }
+  if (
+    !ts.isIdentifier(callee) ||
+    !isExactWorkerRegistrarImport(checker, callee) ||
+    call.arguments.length < 1 ||
+    !ts.isIdentifier(call.arguments[0]) ||
+    checker.getSymbolAtLocation(call.arguments[0]) !== appSymbol
+  ) return false;
+  return call.arguments.every((argument) =>
+    isSafeImmediateWorkerFactoryExpression(checker, argument)
+  );
+}
+
 function hasExactWorkerRouteParserWiring(source, input) {
   const fileName = path.resolve(rootDir, "cloudflare", "api-worker.ts");
   const compilerOptions = {
@@ -14892,13 +16688,32 @@ function hasExactWorkerRouteParserWiring(source, input) {
     !ts.isIdentifier(firstStatement.declarationList.declarations[0].name) ||
     firstStatement.declarationList.declarations[0].name.text !== "app" ||
     !firstStatement.declarationList.declarations[0].initializer ||
-    factory.body.statements
-      .slice(1, -1)
-      .some((statement) => !ts.isExpressionStatement(statement)) ||
+    !isSafeWorkerFactoryAppInitializer(
+      checker,
+      firstStatement.declarationList.declarations[0].initializer
+    ) ||
+    factory.parameters.some(
+      (parameter) =>
+        !ts.isIdentifier(parameter.name) ||
+        (parameter.initializer &&
+          !isSafeImmediateWorkerFactoryExpression(checker, parameter.initializer))
+    ) ||
     !ts.isReturnStatement(lastStatement) ||
     !lastStatement.expression ||
     !ts.isIdentifier(lastStatement.expression) ||
     lastStatement.expression.text !== "app"
+  ) return false;
+  const appDeclaration = firstStatement.declarationList.declarations[0].name;
+  const appSymbol = checker.getSymbolAtLocation(appDeclaration);
+  if (
+    !appSymbol ||
+    checker.getSymbolAtLocation(lastStatement.expression) !== appSymbol ||
+    factory.body.statements
+      .slice(1, -1)
+      .some(
+        (statement) =>
+          !isAllowedWorkerFactoryExpressionStatement(checker, statement, appSymbol)
+      )
   ) return false;
 
   const routeStatements = factory.body.statements.filter(
@@ -15113,9 +16928,16 @@ function hasExactWorkerSharedRouteParserWiring(source, input) {
     !ts.isIdentifier(firstStatement.declarationList.declarations[0].name) ||
     firstStatement.declarationList.declarations[0].name.text !== "app" ||
     !firstStatement.declarationList.declarations[0].initializer ||
-    factory.body.statements
-      .slice(1, -1)
-      .some((statement) => !ts.isExpressionStatement(statement)) ||
+    !isSafeWorkerFactoryAppInitializer(
+      checker,
+      firstStatement.declarationList.declarations[0].initializer
+    ) ||
+    factory.parameters.some(
+      (parameter) =>
+        !ts.isIdentifier(parameter.name) ||
+        (parameter.initializer &&
+          !isSafeImmediateWorkerFactoryExpression(checker, parameter.initializer))
+    ) ||
     !ts.isReturnStatement(lastStatement) ||
     !lastStatement.expression ||
     !ts.isIdentifier(lastStatement.expression) ||
@@ -15124,7 +16946,16 @@ function hasExactWorkerSharedRouteParserWiring(source, input) {
 
   const appDeclaration = firstStatement.declarationList.declarations[0].name;
   const appSymbol = checker.getSymbolAtLocation(appDeclaration);
-  if (!appSymbol || checker.getSymbolAtLocation(lastStatement.expression) !== appSymbol) {
+  if (
+    !appSymbol ||
+    checker.getSymbolAtLocation(lastStatement.expression) !== appSymbol ||
+    factory.body.statements
+      .slice(1, -1)
+      .some(
+        (statement) =>
+          !isAllowedWorkerFactoryExpressionStatement(checker, statement, appSymbol)
+      )
+  ) {
     return false;
   }
 
@@ -15905,6 +17736,162 @@ function executableVitestTestDeclarationEvidence(input) {
       duplicateTestTitles.length === 0 &&
       missingObservableTestTitles.length === 0 &&
       semanticDigestMatches
+  };
+}
+
+function exactVitestCallDigestEvidence(input) {
+  const fileName = path.resolve(rootDir, input.testFilePath);
+  const compilerOptions = {
+    module: ts.ModuleKind.ESNext,
+    noLib: true,
+    noResolve: true,
+    target: ts.ScriptTarget.Latest
+  };
+  const compilerHost = ts.createCompilerHost(compilerOptions, true);
+  compilerHost.fileExists = (candidate) => path.resolve(candidate) === fileName;
+  compilerHost.readFile = (candidate) =>
+    path.resolve(candidate) === fileName ? input.testSource : undefined;
+  compilerHost.getSourceFile = (candidate, languageVersion) =>
+    path.resolve(candidate) === fileName
+      ? ts.createSourceFile(candidate, input.testSource, languageVersion, true, ts.ScriptKind.TS)
+      : undefined;
+  compilerHost.writeFile = () => {};
+  const program = ts.createProgram([fileName], compilerOptions, compilerHost);
+  const ast = program.getSourceFile(fileName);
+  if (!ast) return { reason: "source_file_missing", valid: false };
+  const checker = program.getTypeChecker();
+  const printer = ts.createPrinter({
+    newLine: ts.NewLineKind.LineFeed,
+    removeComments: true
+  });
+  const matchingCalls = new Map(
+    Object.keys(input.expectedDigests).map((title) => [title, []])
+  );
+  const requiredVitestBindings = input.requiredVitestBindings ?? ["describe", "expect", "it"];
+  const observedVitestCallBindings = input.observedVitestCallBindings ?? ["expect"];
+  const vitestImportNames = new Map(
+    requiredVitestBindings.map((binding) => [binding, []])
+  );
+  for (const statement of ast.statements) {
+    if (
+      !ts.isImportDeclaration(statement) ||
+      !ts.isStringLiteral(statement.moduleSpecifier) ||
+      statement.moduleSpecifier.text !== "vitest" ||
+      !statement.importClause ||
+      statement.importClause.isTypeOnly ||
+      !statement.importClause.namedBindings ||
+      !ts.isNamedImports(statement.importClause.namedBindings)
+    ) continue;
+    for (const specifier of statement.importClause.namedBindings.elements) {
+      if (
+        !specifier.isTypeOnly &&
+        !specifier.propertyName &&
+        vitestImportNames.has(specifier.name.text)
+      ) vitestImportNames.get(specifier.name.text).push(specifier.name);
+    }
+  }
+  const vitestSymbols = new Map(
+    [...vitestImportNames.entries()].map(([binding, declarations]) => [
+      binding,
+      declarations.length === 1
+        ? checker.getSymbolAtLocation(declarations[0])
+        : undefined
+    ])
+  );
+  const vitestBindingMismatches = [];
+
+  function literalTitle(node) {
+    return ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)
+      ? node.text
+      : undefined;
+  }
+
+  function callbackBody(call) {
+    const callback = call.arguments[1];
+    return callback &&
+      (ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)) &&
+      ts.isBlock(callback.body)
+      ? callback.body
+      : undefined;
+  }
+
+  function validateVitestBinding(identifier, location) {
+    if (checker.getSymbolAtLocation(identifier) !== vitestSymbols.get(identifier.text)) {
+      vitestBindingMismatches.push(`${identifier.text}:${location}`);
+    }
+  }
+
+  function visit(node, ancestorTitles = [], activeTestTitle) {
+    if (
+      activeTestTitle &&
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      observedVitestCallBindings.includes(node.expression.text)
+    ) validateVitestBinding(node.expression, `test:${activeTestTitle}`);
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === "describe"
+    ) {
+      const title = node.arguments[0] ? literalTitle(node.arguments[0]) : undefined;
+      const body = callbackBody(node);
+      if (title !== undefined && body) {
+        if (title === input.suiteTitle) {
+          validateVitestBinding(node.expression, `suite:${title}`);
+        }
+        visit(body, [...ancestorTitles, title], activeTestTitle);
+        return;
+      }
+    }
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      (node.expression.text === "it" || node.expression.text === "test") &&
+      ancestorTitles.includes(input.suiteTitle)
+    ) {
+      const title = node.arguments[0] ? literalTitle(node.arguments[0]) : undefined;
+      if (title !== undefined && matchingCalls.has(title)) {
+        validateVitestBinding(node.expression, `test:${title}`);
+        matchingCalls.get(title).push(node);
+        const body = callbackBody(node);
+        if (body) visit(body, ancestorTitles, title);
+        return;
+      }
+    }
+    ts.forEachChild(node, (child) => visit(child, ancestorTitles, activeTestTitle));
+  }
+  visit(ast);
+
+  const actualDigests = Object.fromEntries(
+    [...matchingCalls.entries()].map(([title, calls]) => [
+      title,
+      calls.length === 1
+        ? createHash("sha256")
+            .update(printer.printNode(ts.EmitHint.Unspecified, calls[0], ast))
+            .digest("hex")
+        : undefined
+    ])
+  );
+  const duplicateOrMissingTitles = [...matchingCalls.entries()]
+    .filter(([, calls]) => calls.length !== 1)
+    .map(([title]) => title);
+  return {
+    actualDigests,
+    duplicateOrMissingTitles,
+    parseDiagnostics: program.getSyntacticDiagnostics(ast).length,
+    vitestBindingMismatches,
+    vitestImportDeclarationCounts: Object.fromEntries(
+      [...vitestImportNames.entries()].map(([binding, declarations]) => [
+        binding,
+        declarations.length
+      ])
+    ),
+    valid:
+      program.getSyntacticDiagnostics(ast).length === 0 &&
+      duplicateOrMissingTitles.length === 0 &&
+      [...vitestSymbols.values()].every(Boolean) &&
+      vitestBindingMismatches.length === 0 &&
+      JSON.stringify(actualDigests) === JSON.stringify(input.expectedDigests)
   };
 }
 
@@ -19777,6 +21764,7 @@ function checkApiWorkerStudentIdentityPrimitivesBoundary(
   rosterIdentityWriteModelSource,
   studentIdentityPrimitivesSource,
   studentIdentityPrimitivesTestSource,
+  dataSubjectRequestCreatePrimitivesSource,
   behaviorReport
 ) {
   const forbiddenWorkerFragments = [
@@ -19878,6 +21866,13 @@ function checkApiWorkerStudentIdentityPrimitivesBoundary(
     true,
     ts.ScriptKind.TS
   );
+  const dataSubjectRequestCreatePrimitivesAst = ts.createSourceFile(
+    "cloudflare/api-worker/dataSubjectRequestCreatePrimitives.ts",
+    dataSubjectRequestCreatePrimitivesSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
   const moduleSemanticDigest = semanticTypescriptSourceDigest(
     studentIdentityPrimitivesSource,
     "cloudflare/api-worker/studentIdentityPrimitives.ts"
@@ -19896,6 +21891,11 @@ function checkApiWorkerStudentIdentityPrimitivesBoundary(
       bindingWriteReferences(workerAst, binding)
     ])
   );
+  const dataSubjectRequestIdentifierBindingWriteReferences =
+    bindingWriteReferences(
+      dataSubjectRequestCreatePrimitivesAst,
+      "workerStudentIdentifier"
+    );
   const importedBindingWriteReferences = Object.fromEntries(
     ["isRecord", "nonEmptyString", "workerPathParamPattern", "WorkerAuthorizationError"].map(
       (binding) => [binding, bindingWriteReferences(primitivesAst, binding)]
@@ -19998,19 +21998,28 @@ function checkApiWorkerStudentIdentityPrimitivesBoundary(
     primitivesAst,
     "workerStudentIdentifier"
   );
+  const dataSubjectRequestIdentifierCallSites = identifierCallSites(
+    dataSubjectRequestCreatePrimitivesAst,
+    "workerStudentIdentifier"
+  );
   const expectedWorkerIdentifierCallSites = [
     "dataExportCreateInputFromRequest:VariableDeclaration:organizationUnitId",
-    "dataExportCreateInputFromRequest:VariableDeclaration:studentId",
-    "dataSubjectRequestCreateInputFromRequest:PropertyAssignment:studentId"
+    "dataExportCreateInputFromRequest:VariableDeclaration:studentId"
   ].sort();
   const expectedPrimitivesIdentifierCallSites = [
     "createStudentInputFromRequest:PropertyAssignment:classroomId",
     "createStudentInputFromRequest:VariableDeclaration:organizationUnitId"
   ].sort();
+  const expectedDataSubjectRequestIdentifierCallSites = [
+    "dataSubjectRequestCreateInputFromRequest:PropertyAssignment:studentId"
+  ];
 
   if (workerAst.parseDiagnostics.length) astFailures.push("worker_parse_diagnostics");
   if (primitivesAst.parseDiagnostics.length) astFailures.push("primitives_parse_diagnostics");
   if (writeModelAst.parseDiagnostics.length) astFailures.push("write_model_parse_diagnostics");
+  if (dataSubjectRequestCreatePrimitivesAst.parseDiagnostics.length) {
+    astFailures.push("data_subject_request_create_primitives_parse_diagnostics");
+  }
   if (
     moduleSemanticDigest !==
     "308bbcab270437d735d5cb9a2f8c660497060ef6e9231ce9b4980057e73d5dae"
@@ -20024,6 +22033,9 @@ function checkApiWorkerStudentIdentityPrimitivesBoundary(
   }
   for (const [binding, references] of Object.entries(workerImportedBindingWriteReferences)) {
     if (references.length) astFailures.push(`worker_imported_binding_write_detected:${binding}`);
+  }
+  if (dataSubjectRequestIdentifierBindingWriteReferences.length) {
+    astFailures.push("data_subject_request_identifier_binding_write_detected");
   }
   if (!bindingWriteReferencesSelfTest()) {
     astFailures.push("binding_write_reference_self_test_failed");
@@ -20042,6 +22054,10 @@ function checkApiWorkerStudentIdentityPrimitivesBoundary(
     JSON.stringify(primitivesIdentifierCallSites) !==
     JSON.stringify(expectedPrimitivesIdentifierCallSites)
   ) astFailures.push("primitives_identifier_call_sites_invalid");
+  if (
+    JSON.stringify(dataSubjectRequestIdentifierCallSites) !==
+    JSON.stringify(expectedDataSubjectRequestIdentifierCallSites)
+  ) astFailures.push("data_subject_request_identifier_call_sites_invalid");
   if (!hasNamedTypeImportOrExport(
     writeModelAst,
     "./studentIdentityPrimitives",
@@ -20153,6 +22169,8 @@ import { createStudentInputFromRequest, workerStudentIdentifier } from "./api-wo
   ) {
     return failed("cloudflare-api-worker-student-identity-primitives-boundary", {
       astFailures,
+      dataSubjectRequestIdentifierBindingWriteReferences,
+      dataSubjectRequestIdentifierCallSites,
       identifierBindingWriteReferences,
       importedBindingWriteReferences,
       missingPrimitivesFragments,
@@ -20178,7 +22196,9 @@ import { createStudentInputFromRequest, workerStudentIdentifier } from "./api-wo
     dynamicModuleClassifierValidated: registrarCallGraph.dynamicModuleClassifierValidated,
     esmOnlyRequirePolicyValidated: registrarCallGraph.esmOnlyRequirePolicyValidated,
     identifierCallSitesValidated:
-      workerIdentifierCallSites.length + primitivesIdentifierCallSites.length,
+      workerIdentifierCallSites.length +
+      primitivesIdentifierCallSites.length +
+      dataSubjectRequestIdentifierCallSites.length,
     moduleSemanticDigest,
     registrarCallSites: registrarCallGraph.callSites.length,
     registrarModuleReferences: registrarCallGraph.moduleReferences.length,
@@ -30356,6 +32376,8 @@ async function main() {
     apiWorkerAdminNotificationPrimitivesTestSource,
     apiWorkerDataSubjectRequestPrimitivesSource,
     apiWorkerDataSubjectRequestPrimitivesTestSource,
+    apiWorkerDataSubjectRequestCreatePrimitivesSource,
+    apiWorkerDataSubjectRequestCreatePrimitivesTestSource,
     apiWorkerDataGovernanceHardeningPrimitivesSource,
     apiWorkerDataGovernanceHardeningPrimitivesTestSource,
     apiWorkerDataRetentionPrimitivesSource,
@@ -30374,6 +32396,7 @@ async function main() {
     apiWorkerTenantLaunchSignOffPrimitivesTestSource,
     apiWorkerIdpDirectoryWriteModelSource,
     apiWorkerDataGovernanceWriteModelSource,
+    apiWorkerDataGovernanceWriteModelTestSource,
     apiWorkerTenantSettingsWriteModelSource,
     apiWorkerLaunchWorkOrderWriteModelSource,
     apiWorkerCustomerComplianceWriteModelSource,
@@ -30610,6 +32633,7 @@ async function main() {
     apiWorkerGeneratedResourceHistoryQueryPrimitivesSource,
     apiWorkerGeneratedResourceHistoryQueryPrimitivesTestSource,
     apiWorkerSnapshotReadModelSource,
+    apiWorkerSnapshotReadModelTestSource,
     apiWorkerOperationalSummaryReadModelSource,
     apiWorkerOperationalSummaryReadModelTestSource,
     apiWorkerAuditReadModelSource,
@@ -30700,6 +32724,8 @@ async function main() {
       fs.readFile(apiWorkerAdminNotificationPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerDataSubjectRequestPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerDataSubjectRequestPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerDataSubjectRequestCreatePrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerDataSubjectRequestCreatePrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerDataGovernanceHardeningPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerDataGovernanceHardeningPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerDataRetentionPrimitivesPath, "utf8"),
@@ -30718,6 +32744,7 @@ async function main() {
       fs.readFile(apiWorkerTenantLaunchSignOffPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerIdpDirectoryWriteModelPath, "utf8"),
       fs.readFile(apiWorkerDataGovernanceWriteModelPath, "utf8"),
+      fs.readFile(apiWorkerDataGovernanceWriteModelTestPath, "utf8"),
       fs.readFile(apiWorkerTenantSettingsWriteModelPath, "utf8"),
       fs.readFile(apiWorkerLaunchWorkOrderWriteModelPath, "utf8"),
       fs.readFile(apiWorkerCustomerComplianceWriteModelPath, "utf8"),
@@ -30954,6 +32981,7 @@ async function main() {
       fs.readFile(apiWorkerGeneratedResourceHistoryQueryPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerGeneratedResourceHistoryQueryPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerSnapshotReadModelPath, "utf8"),
+      fs.readFile(apiWorkerSnapshotReadModelTestPath, "utf8"),
       fs.readFile(apiWorkerOperationalSummaryReadModelPath, "utf8"),
       fs.readFile(apiWorkerOperationalSummaryReadModelTestPath, "utf8"),
       fs.readFile(apiWorkerAuditReadModelPath, "utf8"),
@@ -31060,6 +33088,7 @@ async function main() {
     apiWorkerImplementationChecklistPrimitivesSource,
     apiWorkerAdminNotificationPrimitivesSource,
     apiWorkerDataSubjectRequestPrimitivesSource,
+    apiWorkerDataSubjectRequestCreatePrimitivesSource,
     apiWorkerDataGovernanceHardeningPrimitivesSource,
     apiWorkerDataRetentionPrimitivesSource,
     apiWorkerIdpDirectoryEventPrimitivesSource,
@@ -31491,6 +33520,7 @@ async function main() {
       apiWorkerRosterIdentityWriteModelSource,
       apiWorkerStudentIdentityPrimitivesSource,
       apiWorkerStudentIdentityPrimitivesTestSource,
+      apiWorkerDataSubjectRequestCreatePrimitivesSource,
       behaviorReport
     ),
     checkApiWorkerClassroomIdentityPrimitivesBoundary(
@@ -31758,6 +33788,17 @@ async function main() {
       apiWorkerDataGovernanceWriteModelSource,
       apiWorkerDataSubjectRequestPrimitivesSource,
       apiWorkerDataSubjectRequestPrimitivesTestSource
+    ),
+    checkApiWorkerDataSubjectRequestCreatePrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerDataGovernanceWriteModelSource,
+      apiWorkerDataGovernanceWriteModelTestSource,
+      apiWorkerSnapshotReadModelSource,
+      apiWorkerSnapshotReadModelTestSource,
+      apiWorkerDataSubjectRequestCreatePrimitivesSource,
+      apiWorkerDataSubjectRequestCreatePrimitivesTestSource,
+      apiWorkerTestSource,
+      behaviorReport
     ),
     checkApiWorkerDataGovernanceHardeningPrimitivesBoundary(
       apiWorkerSource,

@@ -7,6 +7,11 @@ import {
   type DataSubjectRequestStatus,
   type WorkerDataSubjectRequestStatusInput
 } from "./dataSubjectRequestPrimitives";
+import {
+  isDataSubjectRequestType,
+  type DataSubjectRequestType,
+  type WorkerDataSubjectRequestCreateInput
+} from "./dataSubjectRequestCreatePrimitives";
 import type { WorkerDataGovernanceHardeningInput } from "./dataGovernanceHardeningPrimitives";
 import type {
   DataRetentionMode,
@@ -17,6 +22,10 @@ export type {
   DataSubjectRequestStatus,
   WorkerDataSubjectRequestStatusInput
 } from "./dataSubjectRequestPrimitives";
+export type {
+  DataSubjectRequestType,
+  WorkerDataSubjectRequestCreateInput
+} from "./dataSubjectRequestCreatePrimitives";
 export type { WorkerDataGovernanceHardeningInput } from "./dataGovernanceHardeningPrimitives";
 export type {
   DataRetentionMode,
@@ -37,7 +46,6 @@ export type {
  * helpers are exclusive to this write boundary and move with the module.
  */
 
-export type DataSubjectRequestType = "access" | "export" | "correction" | "deletion";
 export type DataExportScope = "tenant" | "resources" | "students" | "audit";
 export type DataExportFormat = "json" | "csv";
 export type DataExportStatus = "queued" | "completed" | "failed";
@@ -115,13 +123,6 @@ export type WorkerDataSubjectRequest = {
   studentName: string;
   tenantId: string;
   updatedAt?: string;
-};
-
-export type WorkerDataSubjectRequestCreateInput = {
-  reason?: string;
-  requestType: DataSubjectRequestType;
-  requesterName: string;
-  studentId: string;
 };
 
 export type WorkerDataSubjectRequestStudent = {
@@ -1003,11 +1004,11 @@ export function createDataGovernanceWriteModel<
   function dataSubjectRequestType(value: unknown): DataSubjectRequestType {
     const candidate = nonEmptyString(value);
 
-    if (!candidate || !dataSubjectRequestTypes.has(candidate as DataSubjectRequestType)) {
+    if (!candidate || !isDataSubjectRequestType(candidate)) {
       throw dataSubjectRequestInvalidPayload();
     }
 
-    return candidate as DataSubjectRequestType;
+    return candidate;
   }
 
   function requiredDataSubjectRequestText(value: unknown, maxLength = 240): string {
@@ -1807,10 +1808,3 @@ export function createDataGovernanceWriteModel<
     updateDataSubjectRequestStatusInPostgres
   };
 }
-
-const dataSubjectRequestTypes = new Set<DataSubjectRequestType>([
-  "access",
-  "export",
-  "correction",
-  "deletion"
-]);

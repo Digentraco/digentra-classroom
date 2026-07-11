@@ -843,6 +843,30 @@ describe("updateDataSubjectRequestStatusInPostgres", () => {
     expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
     expect(harness.upsertOperationalRecord).not.toHaveBeenCalled();
   });
+
+  it("rolls back when the persisted DSR request type is unsupported", async () => {
+    const client = createFakeClient({
+      subjectRequestRow: dsrRow({
+        payload: dsrPayload({ requestType: "download" })
+      })
+    });
+    const harness = createHarness();
+    const model = createDataGovernanceWriteModel(harness);
+
+    await expect(
+      model.updateDataSubjectRequestStatusInPostgres(
+        baseInput({
+          createPostgresClient: () => client,
+          requestBody: subjectRequestStatusInput(),
+          subjectRequestId: "dsr_existing_001"
+        })
+      )
+    ).rejects.toThrowError("invalid_data_subject_request_operational_payload");
+
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+    expect(harness.upsertOperationalRecord).not.toHaveBeenCalled();
+    expect(harness.appendAuditLogEntry).not.toHaveBeenCalled();
+  });
 });
 
 describe("hardenDataGovernanceReadinessInPostgres", () => {
