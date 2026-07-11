@@ -53,7 +53,6 @@ const edgeConfig = {
 const apiWorkerSource = `
 import { loadConfig, type ApiWorkerConfig } from "./api-worker/workerConfig";
 import { hasForbiddenRuntimeBinding } from "./api-worker/runtimeGuards";
-declare const app: { use: (...input: unknown[]) => void };
 declare function retryQueueBatch(...input: unknown[]): void;
 declare function finalizedEarlyResponse(...input: unknown[]): Response;
 declare function safeJson(...input: unknown[]): Response;
@@ -74,19 +73,23 @@ async function handleAiOutboxDispatchQueueBatch(input) {
     return;
   }
 }
-app.use("*", async (c, next) => {
-  const config = loadConfig(c.env);
-  if (hasForbiddenRuntimeBinding(c.env)) {
-    return finalizedEarlyResponse(
-      safeJson(
-        { error: "forbidden_worker_secret_binding", success: false },
-        503
-      ),
-      { config }
-    );
-  }
-  await next();
-});
+function createApiWorkerApp() {
+  const app = { use(...input: unknown[]) { void input; } };
+  app.use("*", async (c, next) => {
+    const config = loadConfig(c.env);
+    if (hasForbiddenRuntimeBinding(c.env)) {
+      return finalizedEarlyResponse(
+        safeJson(
+          { error: "forbidden_worker_secret_binding", success: false },
+          503
+        ),
+        { config }
+      );
+    }
+    await next();
+  });
+  return app;
+}
 `;
 
 const runtimeGuardsSource = `
@@ -339,8 +342,8 @@ export function loadConfig() {
         "import type { hasForbiddenRuntimeBinding }"
       )
       .replace(
-        "declare const app",
-        "function loadConfig() { return {}; }\nfunction hasForbiddenRuntimeBinding() { return false; }\ndeclare const app"
+        "declare function retryQueueBatch",
+        "function loadConfig() { return {}; }\nfunction hasForbiddenRuntimeBinding() { return false; }\ndeclare function retryQueueBatch"
       );
     expect(fakeWorkerSource).toContain("import type { loadConfig, ApiWorkerConfig }");
     expect(fakeWorkerSource).toContain("function loadConfig() { return {}; }");
