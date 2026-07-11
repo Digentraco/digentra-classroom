@@ -321,7 +321,21 @@ export function testDigestEvidence({
   const replacements = [];
   const replacementNames = new Set(["mock", "doMock", "unmock", "doUnmock"]);
   function same(identifier) { return checker.getSymbolAtLocation(identifier) === symbols.get(identifier.text); }
-  function derivesFromVi(node, seen = new Set()) {
+  function unwrapExpression(node) {
+    while (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) ||
+      ts.isTypeAssertionExpression(node) || ts.isSatisfiesExpression(node) ||
+      ts.isNonNullExpression(node)) node = node.expression;
+    return node;
+  }
+  function derivesFromVi(input, seen = new Set()) {
+    const node = unwrapExpression(input);
+    if (ts.isObjectLiteralExpression(node)) {
+      return node.properties.some((property) =>
+        ts.isSpreadAssignment(property) && derivesFromVi(property.expression, seen));
+    }
+    if (ts.isConditionalExpression(node)) {
+      return derivesFromVi(node.whenTrue, seen) || derivesFromVi(node.whenFalse, seen);
+    }
     if (!ts.isIdentifier(node)) return false;
     const symbol = checker.getSymbolAtLocation(node);
     if (symbol === symbols.get("vi")) return true;
@@ -329,19 +343,189 @@ export function testDigestEvidence({
     const next = new Set([...seen, symbol]);
     return (symbol.declarations ?? []).some((declaration) => ts.isVariableDeclaration(declaration) && declaration.initializer && derivesFromVi(declaration.initializer, next));
   }
-  function replacement(node, seen = new Set()) {
+  function derivesFromReflect(input, seen = new Set()) {
+    const node = unwrapExpression(input);
+    if (!ts.isIdentifier(node)) return false;
+    if (node.text === "Reflect") return true;
+    const symbol = checker.getSymbolAtLocation(node);
+    if (!symbol || seen.has(symbol)) return false;
+    const next = new Set([...seen, symbol]);
+    return (symbol.declarations ?? []).some((declaration) =>
+      ts.isVariableDeclaration(declaration) && declaration.initializer &&
+      derivesFromReflect(declaration.initializer, next));
+  }
+  function staticPropertyKey(input, seen = new Set()) {
+    const node = unwrapExpression(input);
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) ||
+        ts.isNumericLiteral(node)) return node.text;
+    if (!ts.isIdentifier(node)) return undefined;
+    const symbol = checker.getSymbolAtLocation(node);
+    if (!symbol || seen.has(symbol)) return undefined;
+    const next = new Set([...seen, symbol]);
+    for (const declaration of symbol.declarations ?? []) {
+      if (ts.isVariableDeclaration(declaration) && declaration.initializer) {
+        const key = staticPropertyKey(declaration.initializer, next);
+        if (key !== undefined) return key;
+      }
+    }
+    return undefined;
+  }
+  function selectedReplacementValues(input, key, seen = new Set()) {
+    const node = unwrapExpression(input);
+    if (seen.has(node)) return [];
+    const next = new Set([...seen, node]);
+    if (ts.isArrayLiteralExpression(node) && /^\d+$/u.test(key)) {
+      const element = node.elements[Number(key)];
+      if (!element || ts.isOmittedExpression(element)) return [];
+      return [ts.isSpreadElement(element) ? element.expression : element];
+    }
+    if (ts.isObjectLiteralExpression(node)) {
+      return node.properties.flatMap((property) => {
+        if (ts.isSpreadAssignment(property)) {
+          return selectedReplacementValues(property.expression, key, next);
+        }
+        const name = ts.isComputedPropertyName(property.name)
+          ? staticPropertyKey(property.name.expression)
+          : ts.isIdentifier(property.name) || ts.isStringLiteral(property.name) ||
+              ts.isNoSubstitutionTemplateLiteral(property.name) || ts.isNumericLiteral(property.name)
+            ? property.name.text
+            : undefined;
+        if (name !== key) return [];
+        if (ts.isPropertyAssignment(property)) return [property.initializer];
+        if (ts.isShorthandPropertyAssignment(property)) return [property.name];
+        return [];
+      });
+    }
+    if (ts.isIdentifier(node)) {
+      const symbol = checker.getSymbolAtLocation(node);
+      if (!symbol || seen.has(symbol)) return [];
+      const symbolSeen = new Set([...next, symbol]);
+      return (symbol.declarations ?? []).flatMap((declaration) =>
+        ts.isVariableDeclaration(declaration) && declaration.initializer
+          ? selectedReplacementValues(declaration.initializer, key, symbolSeen)
+          : []);
+    }
+    if (ts.isCallExpression(node) &&
+        (ts.isPropertyAccessExpression(node.expression) ||
+          ts.isElementAccessExpression(node.expression))) {
+      const method = ts.isPropertyAccessExpression(node.expression) ? node.expression.name.text
+        : node.expression.argumentExpression ? staticPropertyKey(node.expression.argumentExpression) : undefined;
+      if (method === "assign" && ts.isIdentifier(unwrapExpression(node.expression.expression)) &&
+          unwrapExpression(node.expression.expression).text === "Object") {
+        return node.arguments.flatMap((argument) =>
+          selectedReplacementValues(argument, key, next));
+      }
+    }
+    if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+      const nestedKey = ts.isPropertyAccessExpression(node) ? node.name.text
+        : node.argumentExpression ? staticPropertyKey(node.argumentExpression) : undefined;
+      return nestedKey === undefined ? []
+        : selectedReplacementValues(node.expression, nestedKey, next)
+          .flatMap((selected) => selectedReplacementValues(selected, key, next));
+    }
+    return [];
+  }
+  function returnedReplacementExpressions(node) {
+    if (ts.isArrowFunction(node) && !ts.isBlock(node.body)) return [node.body];
+    const body = ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) ||
+      ts.isArrowFunction(node) || ts.isMethodDeclaration(node) ||
+      ts.isGetAccessorDeclaration(node) || ts.isSetAccessorDeclaration(node)
+      ? node.body : undefined;
+    if (!body) return [];
+    const result = [];
+    function visit(current) {
+      if (current !== body && (ts.isFunctionDeclaration(current) ||
+          ts.isFunctionExpression(current) || ts.isArrowFunction(current) ||
+          ts.isMethodDeclaration(current) || ts.isGetAccessorDeclaration(current) ||
+          ts.isSetAccessorDeclaration(current))) return;
+      if (ts.isReturnStatement(current) && current.expression) result.push(current.expression);
+      ts.forEachChild(current, visit);
+    }
+    visit(body);
+    return result;
+  }
+  function replacement(input, seen = new Set()) {
+    const node = unwrapExpression(input);
+    if (ts.isCallExpression(node)) {
+      if ((ts.isPropertyAccessExpression(node.expression) ||
+          ts.isElementAccessExpression(node.expression)) &&
+          derivesFromReflect(node.expression.expression) &&
+          (ts.isPropertyAccessExpression(node.expression)
+            ? node.expression.name.text === "apply"
+            : (ts.isStringLiteral(node.expression.argumentExpression) ||
+              ts.isNoSubstitutionTemplateLiteral(node.expression.argumentExpression)) &&
+              node.expression.argumentExpression.text === "apply")) {
+        return node.arguments[0] ? replacement(node.arguments[0], seen) : undefined;
+      }
+      if ((ts.isPropertyAccessExpression(node.expression) ||
+          ts.isElementAccessExpression(node.expression)) &&
+          derivesFromReflect(node.expression.expression) &&
+          (ts.isPropertyAccessExpression(node.expression)
+            ? node.expression.name.text === "get"
+            : node.expression.argumentExpression &&
+              staticPropertyKey(node.expression.argumentExpression) === "get")) {
+        const key = node.arguments[1] ? staticPropertyKey(node.arguments[1]) : undefined;
+        if (node.arguments[0] && key !== undefined) {
+          for (const value of selectedReplacementValues(node.arguments[0], key, seen)) {
+            const found = replacement(value, seen);
+            if (found) return found;
+          }
+        }
+      }
+      return replacement(node.expression, seen);
+    }
+    if (ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) ||
+        ts.isArrowFunction(node) || ts.isMethodDeclaration(node) ||
+        ts.isGetAccessorDeclaration(node) || ts.isSetAccessorDeclaration(node)) {
+      for (const expression of returnedReplacementExpressions(node)) {
+        const found = replacement(expression, seen);
+        if (found) return found;
+      }
+    }
     if (ts.isPropertyAccessExpression(node) && derivesFromVi(node.expression) && replacementNames.has(node.name.text)) return node.name.text;
-    if (ts.isElementAccessExpression(node) && derivesFromVi(node.expression) &&
-        (ts.isStringLiteral(node.argumentExpression) || ts.isNoSubstitutionTemplateLiteral(node.argumentExpression)) &&
-        replacementNames.has(node.argumentExpression.text)) return node.argumentExpression.text;
+    if (ts.isElementAccessExpression(node) && derivesFromVi(node.expression) && node.argumentExpression) {
+      const name = staticPropertyKey(node.argumentExpression);
+      if (name && replacementNames.has(name)) return name;
+    }
+    if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node))) {
+      const name = ts.isPropertyAccessExpression(node) ? node.name.text
+        : node.argumentExpression ? staticPropertyKey(node.argumentExpression) : undefined;
+      if (name && ["apply", "bind", "call"].includes(name)) {
+        return replacement(node.expression, seen);
+      }
+      if (name) {
+        for (const value of selectedReplacementValues(node.expression, name, seen)) {
+          const found = replacement(value, seen);
+          if (found) return found;
+        }
+      }
+    }
     if (ts.isIdentifier(node)) {
       const symbol = checker.getSymbolAtLocation(node);
       if (!symbol || seen.has(symbol)) return undefined;
       const next = new Set([...seen, symbol]);
       for (const declaration of symbol.declarations ?? []) {
+        if (ts.isFunctionDeclaration(declaration) || ts.isMethodDeclaration(declaration) ||
+            ts.isGetAccessorDeclaration(declaration) || ts.isSetAccessorDeclaration(declaration)) {
+          const found = replacement(declaration, next);
+          if (found) return found;
+        }
         if (ts.isVariableDeclaration(declaration) && declaration.initializer) {
           const found = replacement(declaration.initializer, next);
           if (found) return found;
+        }
+        if (ts.isBindingElement(declaration) && ts.isArrayBindingPattern(declaration.parent) &&
+            ts.isVariableDeclaration(declaration.parent.parent) &&
+            declaration.parent.parent.initializer) {
+          const index = declaration.parent.elements.indexOf(declaration);
+          for (const value of selectedReplacementValues(
+            declaration.parent.parent.initializer,
+            String(index),
+            next
+          )) {
+            const found = replacement(value, next);
+            if (found) return found;
+          }
         }
         if (ts.isBindingElement(declaration) && ts.isObjectBindingPattern(declaration.parent) &&
             ts.isVariableDeclaration(declaration.parent.parent) && declaration.parent.parent.initializer &&
@@ -358,6 +542,11 @@ export function testDigestEvidence({
       ts.isTryStatement(node) || ts.isConditionalExpression(node) ||
       ts.isForStatement(node) || ts.isForInStatement(node) ||
       ts.isWhileStatement(node) || ts.isDoStatement(node) ||
+      (ts.isBinaryExpression(node) && [
+        ts.SyntaxKind.AmpersandAmpersandToken,
+        ts.SyntaxKind.BarBarToken,
+        ts.SyntaxKind.QuestionQuestionToken
+      ].includes(node.operatorToken.kind)) ||
       (ts.isForOfStatement(node) && !provablyNonEmptyForOf(node));
   }
   function staticallyNonEmpty(node, seen = new Set()) {
@@ -420,33 +609,81 @@ export function testDigestEvidence({
     inspect(node);
     return found;
   }
-  function staticBoolean(node) {
+  function staticBoolean(node, seen = new Set()) {
+    node = unwrapExpression(node);
     if (node.kind === ts.SyntaxKind.TrueKeyword) return true;
     if (node.kind === ts.SyntaxKind.FalseKeyword) return false;
-    if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) ||
-        ts.isTypeAssertionExpression(node) || ts.isSatisfiesExpression(node) ||
-        ts.isNonNullExpression(node)) return staticBoolean(node.expression);
+    if (node.kind === ts.SyntaxKind.NullKeyword) return false;
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text.length > 0;
+    if (ts.isNumericLiteral(node)) return Number(node.text) !== 0;
     if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) {
-      const value = staticBoolean(node.operand);
+      const value = staticBoolean(node.operand, seen);
       return value === undefined ? undefined : !value;
+    }
+    if (ts.isVoidExpression(node)) return false;
+    if (ts.isIdentifier(node)) {
+      if (node.text === "undefined" || node.text === "NaN") return false;
+      const symbol = checker.getSymbolAtLocation(node);
+      if (!symbol || seen.has(symbol)) return undefined;
+      const next = new Set([...seen, symbol]);
+      for (const declaration of symbol.declarations ?? []) {
+        if (ts.isVariableDeclaration(declaration) && declaration.initializer) {
+          const value = staticBoolean(declaration.initializer, next);
+          if (value !== undefined) return value;
+        }
+      }
     }
     return undefined;
   }
-  function statementAlwaysExits(statement) {
-    if (ts.isReturnStatement(statement) || ts.isThrowStatement(statement)) return true;
-    if (ts.isBlock(statement)) {
-      return statement.statements.some((candidate) => statementAlwaysExits(candidate));
-    }
+  function statementMayReturn(statement) {
+    if (ts.isReturnStatement(statement)) return true;
+    if (ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) return false;
+    if (ts.isBlock(statement)) return statement.statements.some(statementMayReturn);
     if (ts.isIfStatement(statement)) {
       const condition = staticBoolean(statement.expression);
-      if (condition === true) return statementAlwaysExits(statement.thenStatement);
+      if (condition === true) return statementMayReturn(statement.thenStatement);
       if (condition === false) {
-        return Boolean(statement.elseStatement && statementAlwaysExits(statement.elseStatement));
+        return Boolean(statement.elseStatement && statementMayReturn(statement.elseStatement));
       }
-      return Boolean(statement.elseStatement &&
-        statementAlwaysExits(statement.thenStatement) && statementAlwaysExits(statement.elseStatement));
+      return statementMayReturn(statement.thenStatement) ||
+        Boolean(statement.elseStatement && statementMayReturn(statement.elseStatement));
     }
+    if (ts.isSwitchStatement(statement)) {
+      return statement.caseBlock.clauses.some((clause) => clause.statements.some(statementMayReturn));
+    }
+    if (ts.isTryStatement(statement)) {
+      return statementMayReturn(statement.tryBlock) ||
+        Boolean(statement.catchClause && statementMayReturn(statement.catchClause.block)) ||
+        Boolean(statement.finallyBlock && statementMayReturn(statement.finallyBlock));
+    }
+    if (ts.isDoStatement(statement) || ts.isWhileStatement(statement) ||
+        ts.isForStatement(statement) || ts.isForInStatement(statement) ||
+        ts.isForOfStatement(statement) || ts.isLabeledStatement(statement) ||
+        ts.isWithStatement(statement)) return statementMayReturn(statement.statement);
     return false;
+  }
+  function statementMayBypassFollowing(statement) {
+    if (ts.isReturnStatement(statement) || ts.isThrowStatement(statement) ||
+        ts.isBreakStatement(statement) || ts.isContinueStatement(statement)) return true;
+    if (ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) return false;
+    if (ts.isBlock(statement)) return statement.statements.some(statementMayBypassFollowing);
+    if (ts.isIfStatement(statement)) {
+      const condition = staticBoolean(statement.expression);
+      if (condition === true) return statementMayBypassFollowing(statement.thenStatement);
+      if (condition === false) {
+        return Boolean(statement.elseStatement &&
+          statementMayBypassFollowing(statement.elseStatement));
+      }
+      return statementMayBypassFollowing(statement.thenStatement) ||
+        Boolean(statement.elseStatement && statementMayBypassFollowing(statement.elseStatement));
+    }
+    if (ts.isTryStatement(statement)) {
+      return statementMayBypassFollowing(statement.tryBlock) ||
+        Boolean(statement.catchClause && statementMayBypassFollowing(statement.catchClause.block)) ||
+        Boolean(statement.finallyBlock && statementMayBypassFollowing(statement.finallyBlock));
+    }
+    if (ts.isWithStatement(statement)) return statementMayBypassFollowing(statement.statement);
+    return statementMayReturn(statement);
   }
   function iterationCallbackReachable(node) {
     const call = node.parent;
@@ -457,24 +694,25 @@ export function testDigestEvidence({
     return staticallyNonEmpty(call.expression.expression) ||
       hasPositiveLengthAssertionBefore(call, call.expression.expression);
   }
-  function storedNestedCallable(node) {
-    return ts.isFunctionDeclaration(node) || ts.isVariableDeclaration(node.parent) ||
-      ts.isPropertyAssignment(node.parent) ||
-      (ts.isBinaryExpression(node.parent) && node.parent.right === node &&
-        node.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken);
-  }
-  function recordUnreachableAssertions(block, title) {
+  function recordUnreachableAssertions(statements, title) {
     let unreachable = false;
-    for (const statement of block.statements) {
+    for (const statement of statements) {
       if (unreachable && containsBoundExpect(statement)) {
         placementFailures.push(`unreachable_expect:${title}`);
       }
-      if (statementAlwaysExits(statement)) unreachable = true;
+      if (statementMayBypassFollowing(statement)) unreachable = true;
     }
   }
   function visit(node, suites = [], activeTitle, controlDepth = 0) {
+    if (activeTitle && enforceUnconditionalAssertions && ts.isBlock(node)) {
+      recordUnreachableAssertions(node.statements, activeTitle);
+    }
+    if (activeTitle && enforceUnconditionalAssertions &&
+        (ts.isCaseClause(node) || ts.isDefaultClause(node))) {
+      recordUnreachableAssertions(node.statements, activeTitle);
+    }
     if (ts.isCallExpression(node)) {
-      const method = replacement(node.expression);
+      const method = replacement(node) ?? replacement(node.expression);
       if (method) replacements.push(method);
     }
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "describe" &&
@@ -496,9 +734,6 @@ export function testDigestEvidence({
       calls.get(node.arguments[0].text).push(node);
       const callback = node.arguments[1];
       if (callback && (ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)) && ts.isBlock(callback.body)) {
-        if (enforceUnconditionalAssertions) {
-          recordUnreachableAssertions(callback.body, node.arguments[0].text);
-        }
         visit(callback.body, suites, node.arguments[0].text, 0);
         return;
       }
@@ -511,11 +746,13 @@ export function testDigestEvidence({
       }
     }
     if (activeTitle && (ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) ||
-        ts.isArrowFunction(node)) && containsBoundExpect(node)) {
+        ts.isArrowFunction(node) || ts.isMethodDeclaration(node) ||
+        ts.isGetAccessorDeclaration(node) || ts.isSetAccessorDeclaration(node)) &&
+        containsBoundExpect(node)) {
       const callbackReachable = iterationCallbackReachable(node);
       if (callbackReachable === false) {
         placementFailures.push(`empty_callback_expect:${activeTitle}`);
-      } else if (callbackReachable === undefined && storedNestedCallable(node)) {
+      } else if (callbackReachable === undefined) {
         placementFailures.push(`nested_callable_expect:${activeTitle}`);
       }
     }

@@ -7,6 +7,7 @@ import { checkApiWorkerLmsSyncRunHydrationPrimitivesBoundary } from "./cloudflar
 import { checkApiWorkerLmsSyncRunRuntimePrimitivesBoundary } from "./cloudflare-api-worker/checks/lms-sync-run-runtime.mjs";
 import { checkApiWorkerOperationalRecordPersistenceBoundary } from "./cloudflare-api-worker/checks/operational-record-persistence.mjs";
 import { checkApiWorkerDataExportCreatePrimitivesBoundary } from "./cloudflare-api-worker/checks/data-export-create-primitives.mjs";
+import { checkApiWorkerReportExportCreatePrimitivesBoundary } from "./cloudflare-api-worker/checks/report-export-create-primitives.mjs";
 import { checkApiWorkerTemplateGovernancePrimitivesBoundary } from "./cloudflare-api-worker/checks/template-governance-primitives.mjs";
 import { checkApiWorkerTemplatePublishPrimitivesBoundary } from "./cloudflare-api-worker/checks/template-publish-primitives.mjs";
 
@@ -22,8 +23,8 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Revalidated at Slice S44br (2026-07-11): verifier count 24,920 lines.
-const apiWorkerMaxLines = 25000;
+// Revalidated at Slice S44bs (2026-07-11): verifier count 24,790 lines.
+const apiWorkerMaxLines = 24800;
 const enterpriseApiContractPath = path.join(
   rootDir,
   "src",
@@ -2018,6 +2019,18 @@ const apiWorkerDataExportCreatePrimitivesTestPath = path.join(
   "api-worker",
   "dataExportCreatePrimitives.test.ts"
 );
+const apiWorkerReportExportCreatePrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "reportExportCreatePrimitives.ts"
+);
+const apiWorkerReportExportCreatePrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "reportExportCreatePrimitives.test.ts"
+);
 const apiWorkerSnapshotReadModelPath = path.join(
   rootDir,
   "cloudflare",
@@ -2411,6 +2424,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "templatePublishPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "templateGovernancePrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "dataExportCreatePrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "reportExportCreatePrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "generateResourceWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "aiMediaLifecycleWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "aiProviderConfigWriteModel.test.ts"),
@@ -36284,6 +36298,8 @@ async function main() {
     apiWorkerTemplateGovernancePrimitivesTestSource,
     apiWorkerDataExportCreatePrimitivesSource,
     apiWorkerDataExportCreatePrimitivesTestSource,
+    apiWorkerReportExportCreatePrimitivesSource,
+    apiWorkerReportExportCreatePrimitivesTestSource,
     apiWorkerSnapshotReadModelSource,
     apiWorkerSnapshotReadModelTestSource,
     apiWorkerOperationalSummaryReadModelSource,
@@ -36650,6 +36666,8 @@ async function main() {
       fs.readFile(apiWorkerTemplateGovernancePrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerDataExportCreatePrimitivesPath, "utf8"),
       fs.readFile(apiWorkerDataExportCreatePrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerReportExportCreatePrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerReportExportCreatePrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerSnapshotReadModelPath, "utf8"),
       fs.readFile(apiWorkerSnapshotReadModelTestPath, "utf8"),
       fs.readFile(apiWorkerOperationalSummaryReadModelPath, "utf8"),
@@ -37398,6 +37416,17 @@ async function main() {
       moduleSource: apiWorkerDataExportCreatePrimitivesSource,
       rootDir,
       testSource: apiWorkerDataExportCreatePrimitivesTestSource,
+      typeOwnershipContext: cloudflareTypeOwnershipProgramContext(),
+      workerSource: apiWorkerSource,
+      writeModelSource: apiWorkerDataGovernanceWriteModelSource
+    }),
+    checkApiWorkerReportExportCreatePrimitivesBoundary({
+      behaviorReport,
+      integrationTestSource: apiWorkerTestSource,
+      launchModelSource: apiWorkerLaunchReadinessWriteModelSource,
+      moduleSource: apiWorkerReportExportCreatePrimitivesSource,
+      rootDir,
+      testSource: apiWorkerReportExportCreatePrimitivesTestSource,
       typeOwnershipContext: cloudflareTypeOwnershipProgramContext(),
       workerSource: apiWorkerSource,
       writeModelSource: apiWorkerDataGovernanceWriteModelSource

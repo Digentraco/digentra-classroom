@@ -22,6 +22,11 @@ import type {
   DataExportScope,
   WorkerDataExportCreateInput
 } from "./dataExportCreatePrimitives";
+import type {
+  EnterpriseReportFormat,
+  EnterpriseReportType,
+  WorkerReportExportCreateInput
+} from "./reportExportCreatePrimitives";
 
 export type {
   DataSubjectRequestStatus,
@@ -41,6 +46,11 @@ export type {
   DataExportScope,
   WorkerDataExportCreateInput
 } from "./dataExportCreatePrimitives";
+export type {
+  EnterpriseReportFormat,
+  EnterpriseReportType,
+  WorkerReportExportCreateInput
+} from "./reportExportCreatePrimitives";
 
 /**
  * Slice S24 (`dataGovernanceWriteModel.ts`) extracts the data-governance
@@ -57,18 +67,6 @@ export type {
  */
 
 export type DataExportStatus = "queued" | "completed" | "failed";
-export type EnterpriseReportType =
-  | "usage_summary"
-  | "audit_activity"
-  | "capacity_planning"
-  | "launch_operations"
-  | "access_review_evidence"
-  | "launch_evidence"
-  | "renewal_evidence"
-  | "trust_evidence"
-  | "procurement_readiness"
-  | "enterprise_evidence_bundle";
-export type EnterpriseReportFormat = "json" | "csv";
 export type ReportExportStatus = "queued" | "completed" | "failed";
 
 export type WorkerSessionAuthority = {
@@ -155,13 +153,6 @@ export type WorkerDataExport = {
   status: DataExportStatus;
   studentId?: string;
   tenantId: string;
-};
-
-export type WorkerReportExportCreateInput = {
-  format: EnterpriseReportFormat;
-  periodEnd?: string;
-  periodStart?: string;
-  reportType: EnterpriseReportType;
 };
 
 export type WorkerReportExportMetrics = {

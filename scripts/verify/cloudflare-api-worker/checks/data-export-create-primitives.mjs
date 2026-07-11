@@ -19,7 +19,7 @@ const moduleFilePath = "cloudflare/api-worker/dataExportCreatePrimitives.ts";
 const testFilePath = "cloudflare/api-worker/dataExportCreatePrimitives.test.ts";
 const workerFilePath = "cloudflare/api-worker.ts";
 const writeModelFilePath = "cloudflare/api-worker/dataGovernanceWriteModel.ts";
-const launchReadinessModelFilePath = "cloudflare/api-worker/launchReadinessWriteModel.ts";
+const reportExportModuleFilePath = "cloudflare/api-worker/reportExportCreatePrimitives.ts";
 const snapshotModelFilePath = "cloudflare/api-worker/snapshotReadModel.ts";
 const integrationTestFilePath = "cloudflare/api-worker.test.ts";
 const moduleSpecifier = "./api-worker/dataExportCreatePrimitives";
@@ -36,15 +36,13 @@ const ownedNames = [
 ].sort();
 const allowedFormatVocabularyOwners = new Set([
   `${moduleFilePath}:dataExportFormats`,
+  `${reportExportModuleFilePath}:enterpriseReportFormats`,
   `${snapshotModelFilePath}:dataExportFormats`,
-  `${snapshotModelFilePath}:enterpriseReportFormats`,
-  `${workerFilePath}:enterpriseReportFormats`
+  `${snapshotModelFilePath}:enterpriseReportFormats`
 ]);
 const allowedFormatTypeOwners = new Set([
-  `${launchReadinessModelFilePath}:EnterpriseReportFormat`,
   `${moduleFilePath}:DataExportFormat`,
-  `${workerFilePath}:EnterpriseReportFormat`,
-  `${writeModelFilePath}:EnterpriseReportFormat`
+  `${reportExportModuleFilePath}:EnterpriseReportFormat`
 ]);
 const expectedOwnedDeclarationManifest = {
   DataExportFormat: [`${moduleFilePath}:TypeAliasDeclaration`],
@@ -796,11 +794,9 @@ void reportExportFormats;
     const opaqueParserRelative = relative(opaqueParserPath);
     const stabilityRelative = relative(stabilityPath);
     const legitimateFormatOwnerPaths = [
-      launchReadinessModelFilePath,
       moduleFilePath,
+      reportExportModuleFilePath,
       snapshotModelFilePath,
-      workerFilePath,
-      writeModelFilePath
     ];
     const diagnosticCount = ts.getPreEmitDiagnostics(fixtureProgram).length;
     return {
@@ -850,6 +846,7 @@ function reportFreshnessEvidence(rootDir, report) {
     const newestSourceMtimeMs = Math.max(...[
       integrationTestFilePath,
       moduleFilePath,
+      reportExportModuleFilePath,
       snapshotModelFilePath,
       testFilePath,
       workerFilePath,
@@ -922,8 +919,8 @@ export function checkApiWorkerDataExportCreatePrimitivesBoundary(input) {
     fixture("cross_scope_guard_removed", "module", input.moduleSource, '  if ((studentId || organizationUnitId) && parsed.scope !== "students") {', "  if (false) {", ["module_declaration_invalid:dataExportCreateInputFromRequest"]),
     fixture("mutual_exclusion_removed", "module", input.moduleSource, "  if (studentId && organizationUnitId) {", "  if (false) {", ["module_declaration_invalid:dataExportCreateInputFromRequest"]),
     fixture("route_wiring_drift", "worker", input.workerSource, "    inputFromRequest: dataExportCreateInputFromRequest,", "    inputFromRequest: async () => ({ format: \"json\", scope: \"tenant\" }),", ["route_call_manifest_invalid"]),
-    fixture("duplicate_shell_parser", "worker", input.workerSource, "function reportExportPeriodTimestamp", "async function dataExportCreateInputFromRequest(_request: Request) { return {}; }\n\nfunction reportExportPeriodTimestamp", ["duplicate_shell_owner"]),
-    fixture("duplicate_shell_type", "worker", input.workerSource, "type EnterpriseReportType =", 'type DataExportScope = "tenant" | "resources" | "students" | "audit";\n\ntype EnterpriseReportType =', ["duplicate_shell_owner"]),
+    fixture("duplicate_shell_parser", "worker", input.workerSource, "function assignmentCreationPayloadError", "async function dataExportCreateInputFromRequest(_request: Request) { return {}; }\n\nfunction assignmentCreationPayloadError", ["duplicate_shell_owner"]),
+    fixture("duplicate_shell_type", "worker", input.workerSource, "type PolicyAction =", 'type DataExportScope = "tenant" | "resources" | "students" | "audit";\n\ntype PolicyAction =', ["duplicate_shell_owner"]),
     fixture("dynamic_import", "worker", input.workerSource, "export default workerEntrypoint;", `void import("${moduleSpecifier}");\nexport default workerEntrypoint;`, ["shell_module_access_invalid"]),
     fixture("require_loader", "worker", input.workerSource, "export default workerEntrypoint;", `require("${moduleSpecifier}");\nexport default workerEntrypoint;`, ["shell_module_access_invalid"]),
     fixture("module_require_loader", "worker", input.workerSource, "export default workerEntrypoint;", `module.require("${moduleSpecifier}");\nexport default workerEntrypoint;`, ["shell_module_access_invalid"]),

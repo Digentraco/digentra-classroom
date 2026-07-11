@@ -11,6 +11,11 @@ import type { WorkerLaunchApprovalWorkOrdersInput } from "./launchApprovalWorkOr
 import type { WorkerPolicyViolationStatusInput } from "./policyViolationStatusPrimitives";
 import type { WorkerTenantLaunchActivationInput } from "./tenantLaunchActivationPrimitives";
 import type { WorkerTenantLaunchSignOffInput } from "./tenantLaunchSignOffPrimitives";
+import type {
+  EnterpriseReportFormat,
+  EnterpriseReportType,
+  WorkerReportExportCreateInput
+} from "./reportExportCreatePrimitives";
 
 /**
  * Slice S27 extracts the launch readiness / launch approval / adoption /
@@ -44,18 +49,6 @@ type WorkerImplementationStepCategory =
   | "data_governance"
   | "lms"
   | "training";
-type EnterpriseReportType =
-  | "usage_summary"
-  | "audit_activity"
-  | "capacity_planning"
-  | "launch_operations"
-  | "access_review_evidence"
-  | "launch_evidence"
-  | "renewal_evidence"
-  | "trust_evidence"
-  | "procurement_readiness"
-  | "enterprise_evidence_bundle";
-type EnterpriseReportFormat = "csv" | "json";
 type LaunchWorkOrderCategory =
   | "unit_activation"
   | "capacity_plan"
@@ -330,13 +323,6 @@ type WorkerRenewalReadinessHardeningResult = {
   renewalEvidence: WorkerRenewalEvidencePacket;
   reportExportIds: string[];
   trustEvidence: PolicyReadinessEvidencePackets["trustEvidence"];
-};
-
-type WorkerReportExportCreateInput = {
-  format: EnterpriseReportFormat;
-  periodEnd?: string;
-  periodStart?: string;
-  reportType: EnterpriseReportType;
 };
 
 type WorkerReportExportMetrics = {

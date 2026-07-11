@@ -349,6 +349,12 @@ import { dataSubjectRequestCreateInputFromRequest } from "./api-worker/dataSubje
 import { dataGovernanceHardeningInputFromRequest } from "./api-worker/dataGovernanceHardeningPrimitives";
 import { dataRetentionRunInputFromRequest } from "./api-worker/dataRetentionPrimitives";
 import { dataExportCreateInputFromRequest } from "./api-worker/dataExportCreatePrimitives";
+import {
+  reportExportCreateInputFromRequest,
+  type EnterpriseReportFormat,
+  type EnterpriseReportType,
+  type WorkerReportExportCreateInput
+} from "./api-worker/reportExportCreatePrimitives";
 import { retryIdpDirectoryEventInputFromEventIdParam } from "./api-worker/idpDirectoryEventPrimitives";
 import {
   optionalWorkerWorkspaceModeFromValue,
@@ -887,18 +893,6 @@ type WorkerPlanLimitMetric =
   | "organization_teacher_seats"
   | "organization_students";
 type WorkerPlanLimitEventStatus = "warning" | "blocked" | "resolved";
-type EnterpriseReportType =
-  | "usage_summary"
-  | "audit_activity"
-  | "capacity_planning"
-  | "launch_operations"
-  | "access_review_evidence"
-  | "launch_evidence"
-  | "renewal_evidence"
-  | "trust_evidence"
-  | "procurement_readiness"
-  | "enterprise_evidence_bundle";
-type EnterpriseReportFormat = "json" | "csv";
 type PolicyAction =
   | "resource.generate"
   | "resource.share"
@@ -2745,13 +2739,6 @@ type WorkerImplementationChecklistItem = {
   updatedAt?: string;
 };
 
-type WorkerReportExportCreateInput = {
-  format: EnterpriseReportFormat;
-  periodEnd?: string;
-  periodStart?: string;
-  reportType: EnterpriseReportType;
-};
-
 type WorkerReportExportMetrics = {
   criticalRiskCount: number;
   recordCount: number;
@@ -3167,19 +3154,6 @@ const policyActions = new Set<PolicyAction>([
   "student.access",
   "source.import"
 ]);
-const enterpriseReportTypes = new Set<EnterpriseReportType>([
-  "usage_summary",
-  "audit_activity",
-  "capacity_planning",
-  "launch_operations",
-  "access_review_evidence",
-  "launch_evidence",
-  "renewal_evidence",
-  "trust_evidence",
-  "procurement_readiness",
-  "enterprise_evidence_bundle"
-]);
-const enterpriseReportFormats = new Set<EnterpriseReportFormat>(["json", "csv"]);
 const policyViolationStatuses = new Set<PolicyViolationStatus>([
   "open",
   "acknowledged",
@@ -4860,110 +4834,6 @@ async function rosterSyncJobInputFromRequest(
   assertRosterSyncPayloadAllowed(input);
 
   return input;
-}
-
-function reportExportPeriodTimestamp(value: unknown, nowMs: number): string | undefined {
-  if (value === undefined || value === null || value === "") {
-    return undefined;
-  }
-
-  if (typeof value !== "string") {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const timestamp = isoTimestamp(value.trim());
-
-  if (!timestamp) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const timestampValue = timestampMs(timestamp);
-
-  if (timestampValue === undefined || timestampValue > nowMs + 5 * 60 * 1000) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  return timestamp;
-}
-
-async function reportExportCreateInputFromRequest(
-  request: Request,
-  now: Date
-): Promise<WorkerReportExportCreateInput> {
-  const contentLength = request.headers.get("Content-Length");
-
-  if (contentLength && Number(contentLength) > 2048) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
-
-  if (contentType && !contentType.includes("application/json")) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const rawBody = await request.text();
-
-  if (rawBody.length > 2048) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  let parsed: unknown;
-
-  try {
-    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
-  } catch {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (
-    !isRecord(parsed) ||
-    Object.keys(parsed).some((key) =>
-      key !== "format" &&
-      key !== "periodEnd" &&
-      key !== "periodStart" &&
-      key !== "reportType"
-    )
-  ) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  assertNoOutboxSecretFields(
-    parsed,
-    () => new WorkerAuthorizationError(400, "invalid_request_body")
-  );
-
-  if (!enterpriseReportTypes.has(parsed.reportType as EnterpriseReportType)) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (!enterpriseReportFormats.has(parsed.format as EnterpriseReportFormat)) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const nowMs = now.getTime();
-  const periodStart = reportExportPeriodTimestamp(parsed.periodStart, nowMs);
-  const periodEnd = reportExportPeriodTimestamp(parsed.periodEnd, nowMs);
-
-  if (Boolean(periodStart) !== Boolean(periodEnd)) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (
-    periodStart &&
-    periodEnd &&
-    (timestampMs(periodStart) ?? Number.POSITIVE_INFINITY) >
-      (timestampMs(periodEnd) ?? Number.NEGATIVE_INFINITY)
-  ) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  return {
-    format: parsed.format as EnterpriseReportFormat,
-    ...(periodEnd ? { periodEnd } : {}),
-    ...(periodStart ? { periodStart } : {}),
-    reportType: parsed.reportType as EnterpriseReportType
-  };
 }
 
 function assignmentCreationPayloadError(

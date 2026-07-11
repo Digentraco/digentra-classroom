@@ -294,6 +294,7 @@ function isNodeModuleImportEquals(node) {
 function moduleAccesses(sourceFile, fragment) {
   const accesses = [];
   const initializers = new Map();
+  const bindingOrigins = new Map();
   const functions = new Map();
   const memberFunctions = new Map();
   const createRequireAliases = new Set();
@@ -303,6 +304,58 @@ function moduleAccesses(sourceFile, fragment) {
       ts.isTypeAssertionExpression(node) || ts.isSatisfiesExpression(node) ||
       ts.isNonNullExpression(node)) node = node.expression;
     return node;
+  }
+  function staticPropertyName(name) {
+    if (ts.isIdentifier(name) || ts.isStringLiteral(name) ||
+        ts.isNoSubstitutionTemplateLiteral(name) || ts.isNumericLiteral(name)) return name.text;
+    if (ts.isComputedPropertyName(name)) {
+      const expression = unwrap(name.expression);
+      if (ts.isStringLiteral(expression) || ts.isNoSubstitutionTemplateLiteral(expression) ||
+          ts.isNumericLiteral(expression)) return expression.text;
+      const values = staticStrings(expression);
+      if (values.length === 1) return values[0];
+    }
+    return undefined;
+  }
+  function addInitializer(name, initializer) {
+    const values = initializers.get(name) ?? [];
+    values.push(initializer);
+    initializers.set(name, values);
+  }
+  function addBindingOrigin(name, origin) {
+    const values = bindingOrigins.get(name) ?? [];
+    values.push(origin);
+    bindingOrigins.set(name, values);
+  }
+  function collectBindingOrigins(name, source) {
+    if (ts.isIdentifier(name)) {
+      addBindingOrigin(
+        name.text,
+        typeof source === "object" && source !== null && !Object.hasOwn(source, "kind")
+          ? source
+          : { source }
+      );
+      return;
+    }
+    if (ts.isArrayBindingPattern(name)) {
+      name.elements.forEach((element, index) => {
+        if (!ts.isBindingElement(element)) return;
+        collectBindingOrigins(element.name, { index, source });
+        if (element.initializer && ts.isIdentifier(element.name)) {
+          addBindingOrigin(element.name.text, { source: element.initializer });
+        }
+      });
+      return;
+    }
+    if (ts.isObjectBindingPattern(name)) {
+      for (const element of name.elements) {
+        const key = staticPropertyName(element.propertyName ?? element.name);
+        if (key !== undefined) collectBindingOrigins(element.name, { key, source });
+        if (element.initializer && ts.isIdentifier(element.name)) {
+          addBindingOrigin(element.name.text, { source: element.initializer });
+        }
+      }
+    }
   }
   for (const statement of sourceFile.statements) {
     if (ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier) &&
@@ -322,16 +375,13 @@ function moduleAccesses(sourceFile, fragment) {
     if (isNodeModuleImportEquals(statement)) nodeModuleObjectAliases.add(statement.name.text);
   }
   function collect(node) {
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
-      const values = initializers.get(node.name.text) ?? [];
-      values.push(node.initializer);
-      initializers.set(node.name.text, values);
+    if (ts.isVariableDeclaration(node) && node.initializer) {
+      if (ts.isIdentifier(node.name)) addInitializer(node.name.text, node.initializer);
+      else collectBindingOrigins(node.name, node.initializer);
     }
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
         ts.isIdentifier(node.left)) {
-      const values = initializers.get(node.left.text) ?? [];
-      values.push(node.right);
-      initializers.set(node.left.text, values);
+      addInitializer(node.left.text, node.right);
     }
     if (ts.isFunctionDeclaration(node) && node.name) functions.set(node.name.text, node);
     if (ts.isMethodDeclaration(node) || ts.isGetAccessorDeclaration(node) ||
@@ -352,7 +402,8 @@ function moduleAccesses(sourceFile, fragment) {
   collect(sourceFile);
   function staticStrings(input, seen = new Set()) {
     const node = unwrap(input);
-    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return [node.text];
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) ||
+        ts.isNumericLiteral(node)) return [node.text];
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
       return staticStrings(node.left, seen).flatMap((left) =>
         staticStrings(node.right, seen).map((right) => left + right));
@@ -372,10 +423,82 @@ function moduleAccesses(sourceFile, fragment) {
     }
     return undefined;
   }
+  function originSources(origin, seen = new Set()) {
+    if (!origin || seen.has(origin)) return [];
+    const next = new Set([...seen, origin]);
+    const sources = typeof origin.source === "object" && origin.source !== null &&
+        !Object.hasOwn(origin.source, "kind")
+      ? originSources(origin.source, next)
+      : [origin.source];
+    if (Object.hasOwn(origin, "key")) {
+      return sources.flatMap((source) => selectedExpressions(source, origin.key, next));
+    }
+    if (Object.hasOwn(origin, "index")) {
+      return sources.flatMap((source) => selectedExpressions(source, String(origin.index), next));
+    }
+    return sources;
+  }
+  function selectedExpressions(input, key, seen = new Set()) {
+    if (!input || seen.has(input)) return [];
+    const node = unwrap(input);
+    const next = new Set([...seen, input, node]);
+    if (ts.isArrayLiteralExpression(node) && /^\d+$/u.test(key)) {
+      const element = node.elements[Number(key)];
+      if (!element || ts.isOmittedExpression(element)) return [];
+      return [ts.isSpreadElement(element) ? element.expression : element];
+    }
+    if (ts.isObjectLiteralExpression(node)) {
+      return node.properties.flatMap((property) => {
+        if (ts.isSpreadAssignment(property)) return selectedExpressions(property.expression, key, next);
+        if (staticPropertyName(property.name) !== key) return [];
+        if (ts.isPropertyAssignment(property)) return [property.initializer];
+        if (ts.isShorthandPropertyAssignment(property)) return [property.name];
+        if (ts.isMethodDeclaration(property) || ts.isGetAccessorDeclaration(property) ||
+            ts.isSetAccessorDeclaration(property)) return [property];
+        return [];
+      });
+    }
+    if (ts.isIdentifier(node)) {
+      return [
+        ...(initializers.get(node.text) ?? []).flatMap((initializer) =>
+          selectedExpressions(initializer, key, next)),
+        ...(bindingOrigins.get(node.text) ?? []).flatMap((origin) =>
+          originSources(origin, next).flatMap((source) => selectedExpressions(source, key, next)))
+      ];
+    }
+    if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+      const selectedKey = propertyName(node);
+      return selectedKey === undefined ? [] : selectedExpressions(node.expression, selectedKey, next)
+        .flatMap((selected) => selectedExpressions(selected, key, next));
+    }
+    if (ts.isCallExpression(node) &&
+        (ts.isPropertyAccessExpression(node.expression) ||
+          ts.isElementAccessExpression(node.expression))) {
+      const method = propertyName(node.expression);
+      if (method === "assign" && ts.isIdentifier(unwrap(node.expression.expression)) &&
+          unwrap(node.expression.expression).text === "Object") {
+        return node.arguments.flatMap((argument) => selectedExpressions(argument, key, next));
+      }
+    }
+    if (ts.isConditionalExpression(node)) {
+      return [
+        ...selectedExpressions(node.whenTrue, key, next),
+        ...selectedExpressions(node.whenFalse, key, next)
+      ];
+    }
+    return [];
+  }
+  function isCommonJsModuleObject(input, seen = new Set()) {
+    const node = unwrap(input);
+    if (!ts.isIdentifier(node) || seen.has(node.text)) return false;
+    if (node.text === "module") return true;
+    const next = new Set([...seen, node.text]);
+    return (initializers.get(node.text) ?? []).some((initializer) =>
+      isCommonJsModuleObject(initializer, next));
+  }
   function isModuleRequire(node) {
     return (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) &&
-      propertyName(node) === "require" && ts.isIdentifier(unwrap(node.expression)) &&
-      unwrap(node.expression).text === "module";
+      propertyName(node) === "require" && isCommonJsModuleObject(node.expression);
   }
   function isGlobalRequire(node) {
     return (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) &&
@@ -399,18 +522,38 @@ function moduleAccesses(sourceFile, fragment) {
   }
   function isCreateRequireFactory(input) {
     const node = unwrap(input);
-    if (ts.isIdentifier(node)) return createRequireAliases.has(node.text);
+    if (ts.isIdentifier(node)) {
+      if (createRequireAliases.has(node.text)) return true;
+      return (bindingOrigins.get(node.text) ?? []).some((origin) =>
+        origin.key === "createRequire" && isNodeModuleObject(origin.source));
+    }
     return (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) &&
       propertyName(node) === "createRequire" && isNodeModuleObject(node.expression);
+  }
+  function isReflectObject(input, seen = new Set()) {
+    const node = unwrap(input);
+    if (!ts.isIdentifier(node) || seen.has(node.text)) return false;
+    if (node.text === "Reflect") return true;
+    const next = new Set([...seen, node.text]);
+    return (initializers.get(node.text) ?? []).some((initializer) =>
+      isReflectObject(initializer, next));
   }
   function reflectApplyTarget(node) {
     if (!ts.isCallExpression(node) ||
         !(ts.isPropertyAccessExpression(node.expression) ||
           ts.isElementAccessExpression(node.expression)) ||
         propertyName(node.expression) !== "apply" ||
-        !ts.isIdentifier(unwrap(node.expression.expression)) ||
-        unwrap(node.expression.expression).text !== "Reflect") return undefined;
+        !isReflectObject(node.expression.expression)) return undefined;
     return node.arguments[0];
+  }
+  function reflectGetTargets(node) {
+    if (!ts.isCallExpression(node) ||
+        !(ts.isPropertyAccessExpression(node.expression) ||
+          ts.isElementAccessExpression(node.expression)) ||
+        propertyName(node.expression) !== "get" ||
+        !isReflectObject(node.expression.expression) || node.arguments.length < 2) return [];
+    const keys = staticStrings(node.arguments[1]);
+    return keys.length === 1 ? selectedExpressions(node.arguments[0], keys[0]) : [];
   }
   function returnedExpressions(node) {
     if (!node) return [];
@@ -445,15 +588,25 @@ function moduleAccesses(sourceFile, fragment) {
       return (initializers.get(node.text) ?? []).some((initializer) =>
         loader(initializer, next) ||
         returnedExpressions(initializer).some((expression) => loader(expression, next))) ||
+        (bindingOrigins.get(node.text) ?? []).some((origin) => {
+          if (origin.key === "require" &&
+              (isCommonJsModuleObject(origin.source) || isGlobalObject(origin.source))) return true;
+          return originSources(origin, next).some((source) => loader(source, next));
+        }) ||
         returnedExpressions(functions.get(node.text)).some((expression) => loader(expression, next));
     }
     if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) &&
         ["apply", "bind", "call"].includes(propertyName(node) ?? "")) return loader(node.expression, next);
     if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
-      return (memberFunctions.get(propertyName(node) ?? "") ?? []).some((member) =>
-        loader(member, next));
+      const key = propertyName(node) ?? "";
+      if (key === "require" &&
+          (isCommonJsModuleObject(node.expression) || isGlobalObject(node.expression))) return true;
+      return selectedExpressions(node.expression, key).some((value) => loader(value, next)) ||
+        (memberFunctions.get(key) ?? []).some((member) => loader(member, next));
     }
-    if (ts.isCallExpression(node) && loader(node.expression, next)) return true;
+    if (ts.isCallExpression(node) &&
+        (loader(node.expression, next) ||
+          reflectGetTargets(node).some((target) => loader(target, next)))) return true;
     if (ts.isConditionalExpression(node)) return loader(node.whenTrue, next) || loader(node.whenFalse, next);
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.CommaToken) {
       return loader(node.right, next);
