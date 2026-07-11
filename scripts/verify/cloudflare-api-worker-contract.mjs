@@ -16,8 +16,8 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Revalidated at Slice S44bg (2026-07-11): verifier count 25,993 lines.
-const apiWorkerMaxLines = 25800;
+// Revalidated at Slice S44bl (2026-07-11): verifier count 25,659 lines.
+const apiWorkerMaxLines = 25700;
 const enterpriseApiContractPath = path.join(
   rootDir,
   "src",
@@ -1928,6 +1928,18 @@ const apiWorkerProcurementStorageServicePrimitivesTestPath = path.join(
   "api-worker",
   "procurementStorageServicePrimitives.test.ts"
 );
+const apiWorkerAdoptionReadinessRuntimePrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "adoptionReadinessRuntimePrimitives.ts"
+);
+const apiWorkerAdoptionReadinessRuntimePrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "adoptionReadinessRuntimePrimitives.test.ts"
+);
 const apiWorkerSnapshotReadModelPath = path.join(
   rootDir,
   "cloudflare",
@@ -2314,6 +2326,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "generateResourcePrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "generatedResourceHistoryQueryPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "procurementStorageServicePrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "adoptionReadinessRuntimePrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "generateResourceWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "aiMediaLifecycleWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "aiProviderConfigWriteModel.test.ts"),
@@ -6441,6 +6454,1526 @@ function checkApiWorkerProcurementStorageServicePrimitivesBoundary(
       wiringNegativeFixtures: workerWiringSelfTest.invalidFixtureCount
     }
   );
+}
+
+function checkApiWorkerAdoptionReadinessRuntimePrimitivesBoundary(
+  apiWorkerSource,
+  primitivesSource,
+  primitivesTestSource,
+  apiWorkerTestSource,
+  behaviorReport
+) {
+  const gateName =
+    "cloudflare-api-worker-adoption-readiness-runtime-primitives-boundary";
+  const moduleFilePath = path.join(
+    "cloudflare",
+    "api-worker",
+    "adoptionReadinessRuntimePrimitives.ts"
+  );
+  const testFilePath = path.join(
+    "cloudflare",
+    "api-worker",
+    "adoptionReadinessRuntimePrimitives.test.ts"
+  );
+  const workerFilePath = path.join("cloudflare", "api-worker.ts");
+  const moduleSpecifier = "./api-worker/adoptionReadinessRuntimePrimitives";
+  const testModuleSpecifier = "./adoptionReadinessRuntimePrimitives";
+  const exportedFunctionNames = [
+    "buildWorkerAdoptionAssignmentResource",
+    "defaultWorkerAdoptionReadinessNote",
+    "workerAdoptionAssignmentDueAt",
+    "workerAdoptionReadinessMilestoneIds",
+    "workerAdoptionResourceSubject",
+    "workerAdoptionResourceType",
+    "workerResourceTypeLabel"
+  ];
+  const shellImportNames = [
+    "buildWorkerAdoptionAssignmentResource",
+    "defaultWorkerAdoptionReadinessNote",
+    "workerAdoptionAssignmentDueAt",
+    "workerAdoptionReadinessMilestoneIds"
+  ];
+  const expectedModuleImports = [
+    ["./adoptionReadinessHardeningPrimitives", "WorkerAdoptionReadinessHardeningInput", true],
+    ["./approvalSubmissionPrimitives", "GeneratedResource", true],
+    ["./approvalSubmissionPrimitives", "approvalSubmissionResourceTypes", false],
+    ["./approvalSubmissionPrimitives", "approvalSubmissionSubjects", false],
+    ["./assignmentWriteModel", "WorkerStudentAssignment", true],
+    ["./assignmentWriteModel", "WorkerTemplateAssignmentClassroom", true],
+    ["./sessionAuthority", "WorkerSessionAuthority", true]
+  ].sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)));
+  const expectedModuleIdentifierCounts = {
+    buildWorkerAdoptionAssignmentResource: 1,
+    defaultWorkerAdoptionReadinessNote: 1,
+    workerAdoptionAssignmentDueAt: 1,
+    workerAdoptionReadinessMilestoneIds: 1,
+    workerAdoptionResourceSubject: 2,
+    workerAdoptionResourceType: 2,
+    workerResourceTypeLabel: 2
+  };
+  const expectedWorkerIdentifierCounts = Object.fromEntries(
+    shellImportNames.map((name) => [name, 2])
+  );
+  const expectedConsumerDigests = {
+    adoptionReadinessResourceForAssignmentInTransaction:
+      "cd10bda91e532804f6f69ea380ec1a212b21d029fc8ff82f4cd5301c6fe9ad78",
+    completeAdoptionReadinessMilestonesInTransaction:
+      "a36a35fd6979fdcf04a39aa14d2504a34706dbedf43dcde2cd573360048f80d2",
+    persistAdoptionAssignmentInTransaction:
+      "bffe25cd48e86ba1bfd39ae41684251c8dadf5f036c67825de1db6ebfc9d6615",
+    prepareWorkerAdoptionAssignment:
+      "c2f7ccff1df7c738aa90277c9b0a0fb2e6c8270aa82b902fff2c1017459fcb94",
+    publishAdoptionReadinessAssignmentsInTransaction:
+      "e85e1ace9f9db858ea4fbdf5859a4255c1ac22ee67ce785d796bb6b62188cc3d"
+  };
+  const directTestTitles = [
+    "uses a trimmed explicit note and preserves the established fallback",
+    "selects the canonical adoption milestones",
+    "preserves future and equal due dates and extends stale or invalid values",
+    "normalizes resource labels, types, and subjects with canonical fallbacks",
+    "builds the exact deterministic adoption resource and governance payload",
+    "builds canonical fallback resource fields when optional inputs are absent",
+    "does not mutate assignment or classroom inputs"
+  ];
+  const integrationTestTitles = [
+    "keeps Worker adoption readiness hardening disabled by default in production config",
+    "hardens Worker adoption readiness through one PostgreSQL transaction",
+    "rolls back Worker adoption readiness hardening when assignment persistence fails"
+  ];
+  const printer = ts.createPrinter({
+    newLine: ts.NewLineKind.LineFeed,
+    removeComments: true
+  });
+
+  function sourceAst(source, filePath) {
+    return ts.createSourceFile(
+      path.resolve(rootDir, filePath),
+      source,
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.TS
+    );
+  }
+
+  function identifierCounts(ast, names) {
+    const counts = Object.fromEntries(names.map((name) => [name, 0]));
+    function visit(node) {
+      if (ts.isIdentifier(node) && Object.hasOwn(counts, node.text)) {
+        counts[node.text] += 1;
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(ast);
+    return counts;
+  }
+
+  function directBindingWrites(ast, names) {
+    const writes = [];
+    const expectedNames = new Set(names);
+    function visit(node) {
+      if (
+        ts.isBinaryExpression(node) &&
+        ts.isIdentifier(node.left) &&
+        expectedNames.has(node.left.text) &&
+        node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+        node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+      ) {
+        writes.push(node.left.text);
+      }
+      if (
+        (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
+        ts.isIdentifier(node.operand) &&
+        expectedNames.has(node.operand.text)
+      ) {
+        writes.push(node.operand.text);
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(ast);
+    return writes;
+  }
+
+  function moduleAccesses(ast) {
+    const accesses = [];
+    for (const statement of ast.statements) {
+      if (
+        ts.isImportDeclaration(statement) &&
+        ts.isStringLiteral(statement.moduleSpecifier) &&
+        statement.moduleSpecifier.text.includes("adoptionReadinessRuntimePrimitives")
+      ) {
+        accesses.push({ kind: "static_import", value: statement.moduleSpecifier.text });
+      }
+      if (
+        ts.isExportDeclaration(statement) &&
+        statement.moduleSpecifier &&
+        ts.isStringLiteral(statement.moduleSpecifier) &&
+        statement.moduleSpecifier.text.includes("adoptionReadinessRuntimePrimitives")
+      ) {
+        accesses.push({ kind: "static_export", value: statement.moduleSpecifier.text });
+      }
+      if (
+        ts.isImportEqualsDeclaration(statement) &&
+        ts.isExternalModuleReference(statement.moduleReference) &&
+        statement.moduleReference.expression &&
+        ts.isStringLiteral(statement.moduleReference.expression) &&
+        statement.moduleReference.expression.text.includes(
+          "adoptionReadinessRuntimePrimitives"
+        )
+      ) {
+        accesses.push({
+          kind: "import_equals",
+          value: statement.moduleReference.expression.text
+        });
+      }
+    }
+    function visit(node) {
+      if (
+        ts.isCallExpression(node) &&
+        (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+          (ts.isIdentifier(node.expression) && node.expression.text === "require")) &&
+        node.arguments[0]
+      ) {
+        const value = staticStringExpressionValue(node.arguments[0]);
+        const targetLikeSource = node.arguments[0]
+          .getText(ast)
+          .includes("adoptionReadinessRuntimePrimitives");
+        if (
+          value?.includes("adoptionReadinessRuntimePrimitives") ||
+          (value === undefined && targetLikeSource)
+        ) {
+          accesses.push({
+            kind: value === undefined
+              ? "unresolved_dynamic_access"
+              : node.expression.kind === ts.SyntaxKind.ImportKeyword
+                ? "dynamic_import"
+                : "commonjs_require",
+            value: value ?? node.arguments[0].getText(ast)
+          });
+        }
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(ast);
+    return accesses;
+  }
+
+  function importRecords(ast) {
+    return ast.statements
+      .filter(ts.isImportDeclaration)
+      .flatMap((statement) => {
+        if (
+          !ts.isStringLiteral(statement.moduleSpecifier) ||
+          !statement.importClause?.namedBindings ||
+          !ts.isNamedImports(statement.importClause.namedBindings)
+        ) return [];
+        return statement.importClause.namedBindings.elements.map((element) => [
+          statement.moduleSpecifier.text,
+          element.propertyName?.text ?? element.name.text,
+          statement.importClause.isTypeOnly || element.isTypeOnly
+        ]);
+      })
+      .sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)));
+  }
+
+  function inspectStaticBoundary(workerSource, moduleSource) {
+    const workerAst = sourceAst(workerSource, workerFilePath);
+    const moduleAst = sourceAst(moduleSource, moduleFilePath);
+    const actualExports = moduleAst.statements
+      .filter(ts.isFunctionDeclaration)
+      .filter((statement) =>
+        statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)
+      )
+      .map((statement) => statement.name?.text)
+      .filter(Boolean)
+      .sort();
+    const localWorkerDeclarations = workerAst.statements
+      .filter(ts.isFunctionDeclaration)
+      .map((statement) => statement.name?.text)
+      .filter((name) => name && exportedFunctionNames.includes(name));
+    const runtimeImports = workerAst.statements.filter(
+      (statement) =>
+        ts.isImportDeclaration(statement) &&
+        ts.isStringLiteral(statement.moduleSpecifier) &&
+        statement.moduleSpecifier.text === moduleSpecifier
+    );
+    const runtimeImportBindings = runtimeImports.length === 1 &&
+      runtimeImports[0].importClause?.namedBindings &&
+      ts.isNamedImports(runtimeImports[0].importClause.namedBindings)
+      ? runtimeImports[0].importClause.namedBindings.elements.map((element) => ({
+          imported: element.propertyName?.text ?? element.name.text,
+          local: element.name.text,
+          typeOnly: runtimeImports[0].importClause.isTypeOnly || element.isTypeOnly
+        })).sort((left, right) => left.local.localeCompare(right.local))
+      : [];
+    const expectedRuntimeImportBindings = shellImportNames.map((name) => ({
+      imported: name,
+      local: name,
+      typeOnly: false
+    }));
+    const privateConstantCount = moduleAst.statements
+      .filter(ts.isVariableStatement)
+      .flatMap((statement) => [...statement.declarationList.declarations])
+      .filter(
+        (declaration) =>
+          ts.isIdentifier(declaration.name) &&
+          declaration.name.text === "adoptionAssignmentDueExtensionMs"
+      ).length;
+    const accesses = moduleAccesses(workerAst);
+    const moduleRecords = importRecords(moduleAst);
+    const moduleCounts = identifierCounts(moduleAst, exportedFunctionNames);
+    const workerCounts = identifierCounts(workerAst, shellImportNames);
+    const factoryCalls = [];
+    function collectFactoryCalls(node) {
+      if (
+        ts.isCallExpression(node) &&
+        ts.isIdentifier(node.expression) &&
+        node.expression.text === "createLaunchReadinessWriteModel"
+      ) {
+        factoryCalls.push(node);
+      }
+      ts.forEachChild(node, collectFactoryCalls);
+    }
+    collectFactoryCalls(workerAst);
+    const topLevelFactoryCalls = workerAst.statements
+      .filter(ts.isVariableStatement)
+      .flatMap((statement) => [...statement.declarationList.declarations])
+      .map((declaration) => declaration.initializer)
+      .filter(
+        (initializer) =>
+          initializer &&
+          ts.isCallExpression(initializer) &&
+          ts.isIdentifier(initializer.expression) &&
+          initializer.expression.text === "createLaunchReadinessWriteModel"
+      );
+    const factoryDependencies = factoryCalls.length === 1 &&
+      factoryCalls[0].arguments[0] &&
+      ts.isObjectLiteralExpression(factoryCalls[0].arguments[0])
+      ? factoryCalls[0].arguments[0]
+      : undefined;
+    function propertyName(property) {
+      if (!property.name) return undefined;
+      if (
+        ts.isIdentifier(property.name) ||
+        ts.isStringLiteral(property.name) ||
+        ts.isNumericLiteral(property.name)
+      ) return property.name.text;
+      return ts.isComputedPropertyName(property.name)
+        ? staticStringExpressionValue(property.name.expression)
+        : undefined;
+    }
+    const defaultNoteProperties = factoryDependencies
+      ? factoryDependencies.properties.filter(
+          (property) => propertyName(property) === "defaultWorkerAdoptionReadinessNote"
+        )
+      : [];
+    const defaultNoteInjectionValid =
+      factoryCalls.length === 1 &&
+      topLevelFactoryCalls.length === 1 &&
+      factoryCalls[0] === topLevelFactoryCalls[0] &&
+      Boolean(factoryDependencies) &&
+      !factoryDependencies.properties.some(ts.isSpreadAssignment) &&
+      defaultNoteProperties.length === 1 &&
+      ts.isShorthandPropertyAssignment(defaultNoteProperties[0]);
+    const directWrites = [
+      ...directBindingWrites(moduleAst, exportedFunctionNames),
+      ...directBindingWrites(workerAst, shellImportNames)
+    ];
+    const parseValid =
+      workerAst.parseDiagnostics.length === 0 &&
+      moduleAst.parseDiagnostics.length === 0;
+    const exportManifestValid =
+      JSON.stringify(actualExports) === JSON.stringify(exportedFunctionNames);
+    const moduleImportManifestValid =
+      JSON.stringify(moduleRecords) === JSON.stringify(expectedModuleImports);
+    const shellImportManifestValid =
+      JSON.stringify(runtimeImportBindings) ===
+      JSON.stringify(expectedRuntimeImportBindings);
+    const shellDeclarationValid = localWorkerDeclarations.length === 0;
+    const privateConstantValid = privateConstantCount === 1;
+    const moduleIdentifierCountsValid =
+      JSON.stringify(moduleCounts) ===
+      JSON.stringify(expectedModuleIdentifierCounts);
+    const shellIdentifierCountsValid =
+      JSON.stringify(workerCounts) ===
+      JSON.stringify(expectedWorkerIdentifierCounts);
+    const bindingWritesValid = directWrites.length === 0;
+    const failureCodes = [];
+    if (!parseValid) failureCodes.push("parse_invalid");
+    if (!exportManifestValid) failureCodes.push("export_manifest_invalid");
+    if (!moduleImportManifestValid) {
+      failureCodes.push("module_import_manifest_invalid");
+    }
+    if (!shellImportManifestValid) {
+      failureCodes.push("shell_import_manifest_invalid");
+    }
+    if (!shellDeclarationValid) failureCodes.push("shell_declaration_invalid");
+    if (!privateConstantValid) failureCodes.push("private_constant_invalid");
+    if (!moduleIdentifierCountsValid) {
+      failureCodes.push("module_identifier_counts_invalid");
+    }
+    if (!shellIdentifierCountsValid) {
+      failureCodes.push("shell_identifier_counts_invalid");
+    }
+    if (!bindingWritesValid) failureCodes.push("binding_writes_invalid");
+    if (
+      accesses.length !== 1 ||
+      accesses[0]?.kind !== "static_import" ||
+      accesses[0]?.value !== moduleSpecifier
+    ) failureCodes.push("static_module_access_invalid");
+    if (!defaultNoteInjectionValid) {
+      failureCodes.push("default_note_factory_injection_invalid");
+    }
+    const valid =
+      parseValid &&
+      exportManifestValid &&
+      moduleImportManifestValid &&
+      shellImportManifestValid &&
+      !failureCodes.includes("static_module_access_invalid") &&
+      shellDeclarationValid &&
+      privateConstantValid &&
+      moduleIdentifierCountsValid &&
+      shellIdentifierCountsValid &&
+      defaultNoteInjectionValid &&
+      bindingWritesValid;
+    return {
+      accesses,
+      actualExports,
+      defaultNoteInjectionValid,
+      directWrites,
+      factoryCallCount: factoryCalls.length,
+      failureCodes,
+      localWorkerDeclarations,
+      moduleCounts,
+      moduleRecords,
+      parseDiagnostics: {
+        module: moduleAst.parseDiagnostics.length,
+        worker: workerAst.parseDiagnostics.length
+      },
+      privateConstantCount,
+      runtimeImportBindings,
+      valid,
+      workerCounts
+    };
+  }
+
+  function declarationDigests(source) {
+    const ast = sourceAst(source, workerFilePath);
+    return Object.fromEntries(
+      Object.keys(expectedConsumerDigests).map((name) => {
+        const declarations = ast.statements.filter(
+          (statement) => ts.isFunctionDeclaration(statement) && statement.name?.text === name
+        );
+        return [
+          name,
+          declarations.length === 1
+            ? createHash("sha256")
+                .update(
+                  printer.printNode(ts.EmitHint.Unspecified, declarations[0], ast)
+                )
+                .digest("hex")
+            : undefined
+        ];
+      })
+    );
+  }
+
+  function resolvedOwnershipEvidence() {
+    try {
+      const context = cloudflareTypeOwnershipProgramContext();
+      if (context.error || !context.program || !context.checker) {
+        return { error: context.error ?? "program_context_missing", valid: false };
+      }
+      const { checker, program } = context;
+      const canonicalPath = path.resolve(rootDir, moduleFilePath);
+      const canonicalWorkerPath = path.resolve(rootDir, workerFilePath);
+      const launchReadinessWriteModelPath = path.resolve(
+        rootDir,
+        "cloudflare",
+        "api-worker",
+        "launchReadinessWriteModel.ts"
+      );
+      const canonicalSource = program.getSourceFile(canonicalPath);
+      const canonicalModuleSymbol = canonicalSource
+        ? checker.getSymbolAtLocation(canonicalSource)
+        : undefined;
+      if (!canonicalSource || !canonicalModuleSymbol) {
+        return { moduleFound: Boolean(canonicalSource), valid: false };
+      }
+      const exportsByName = new Map(
+        checker.getExportsOfModule(canonicalModuleSymbol).map((symbol) => [symbol.name, symbol])
+      );
+      const launchReadinessWriteModelSource = program.getSourceFile(
+        launchReadinessWriteModelPath
+      );
+      const launchReadinessWriteModelSymbol = launchReadinessWriteModelSource
+        ? checker.getSymbolAtLocation(launchReadinessWriteModelSource)
+        : undefined;
+      const canonicalFactorySymbol = launchReadinessWriteModelSymbol
+        ? checker.getExportsOfModule(launchReadinessWriteModelSymbol).find(
+            (symbol) => symbol.name === "createLaunchReadinessWriteModel"
+          )
+        : undefined;
+      const references = Object.fromEntries(exportedFunctionNames.map((name) => [name, []]));
+      const moduleReferences = [];
+      const dynamicModuleAccesses = [];
+      const factoryCalls = [];
+      const compilerOptions = program.getCompilerOptions();
+      function resolvesToCanonicalModule(specifier, containingFile) {
+        const resolved = ts.resolveModuleName(
+          specifier,
+          containingFile,
+          compilerOptions,
+          ts.sys
+        ).resolvedModule?.resolvedFileName;
+        return Boolean(
+          resolved &&
+          path.resolve(resolved).replace(/\.d\.ts$/, ".ts") === canonicalPath
+        );
+      }
+      for (const sourceFile of program.getSourceFiles()) {
+        const relativeFile = path.relative(rootDir, sourceFile.fileName);
+        if (!relativeFile.startsWith(`cloudflare${path.sep}`) || relativeFile.endsWith(".test.ts")) {
+          continue;
+        }
+        function visit(node) {
+          if (
+            (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
+            node.moduleSpecifier &&
+            ts.isStringLiteral(node.moduleSpecifier) &&
+            resolvesToCanonicalModule(node.moduleSpecifier.text, sourceFile.fileName)
+          ) {
+            moduleReferences.push(
+              `${relativeFile}:${ts.SyntaxKind[node.kind]}:${node.moduleSpecifier.text}`
+            );
+          }
+          if (ts.isCallExpression(node)) {
+            const isDynamicModuleAccess =
+              node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+              isRequireDerivedExpression(checker, node.expression);
+            if (isDynamicModuleAccess && node.arguments[0]) {
+              const specifiers = staticPropertyNamesForExpression(
+                checker,
+                node.arguments[0]
+              );
+              const resolvesToTarget = specifiers.some((specifier) =>
+                resolvesToCanonicalModule(specifier, sourceFile.fileName)
+              );
+              const unresolvedTargetLike =
+                specifiers.length === 0 &&
+                node.arguments[0]
+                  .getText(sourceFile)
+                  .includes("adoptionReadinessRuntimePrimitives");
+              if (resolvesToTarget || unresolvedTargetLike) {
+                dynamicModuleAccesses.push(
+                  `${relativeFile}:${node.getStart(sourceFile)}:${
+                    resolvesToTarget ? "target" : "unresolved_target_like"
+                  }`
+                );
+              }
+            }
+            const observedFactorySymbol = unaliasedCheckerSymbol(
+              checker,
+              checker.getSymbolAtLocation(node.expression)
+            );
+            if (
+              canonicalFactorySymbol &&
+              observedFactorySymbol ===
+                unaliasedCheckerSymbol(checker, canonicalFactorySymbol)
+            ) {
+              factoryCalls.push({ node, sourceFile });
+            }
+          }
+          if (ts.isIdentifier(node)) {
+            for (const name of exportedFunctionNames) {
+              const canonicalSymbol = exportsByName.get(name);
+              if (
+                canonicalSymbol &&
+                unaliasedCheckerSymbol(checker, checker.getSymbolAtLocation(node)) ===
+                  canonicalSymbol
+              ) {
+                let kind = `other:${ts.SyntaxKind[node.parent.kind]}`;
+                if (ts.isFunctionDeclaration(node.parent) && node.parent.name === node) {
+                  kind = "declaration";
+                } else if (ts.isImportSpecifier(node.parent) && node.parent.name === node) {
+                  kind = "import";
+                } else if (ts.isCallExpression(node.parent) && node.parent.expression === node) {
+                  kind = "call";
+                } else if (
+                  ts.isShorthandPropertyAssignment(node.parent) &&
+                  node.parent.name === node
+                ) {
+                  kind = "shorthand";
+                }
+                references[name].push(`${relativeFile}:${kind}`);
+              }
+            }
+          }
+          ts.forEachChild(node, visit);
+        }
+        visit(sourceFile);
+      }
+      for (const values of Object.values(references)) values.sort();
+      moduleReferences.sort();
+      dynamicModuleAccesses.sort();
+      const expectedReferences = {
+        buildWorkerAdoptionAssignmentResource: [
+          `${moduleFilePath}:declaration`,
+          `${workerFilePath}:call`,
+          `${workerFilePath}:import`
+        ].sort(),
+        defaultWorkerAdoptionReadinessNote: [
+          `${moduleFilePath}:declaration`,
+          `${workerFilePath}:import`
+        ].sort(),
+        workerAdoptionAssignmentDueAt: [
+          `${moduleFilePath}:declaration`,
+          `${workerFilePath}:call`,
+          `${workerFilePath}:import`
+        ].sort(),
+        workerAdoptionReadinessMilestoneIds: [
+          `${moduleFilePath}:declaration`,
+          `${workerFilePath}:call`,
+          `${workerFilePath}:import`
+        ].sort(),
+        workerAdoptionResourceSubject: [
+          `${moduleFilePath}:call`,
+          `${moduleFilePath}:declaration`
+        ].sort(),
+        workerAdoptionResourceType: [
+          `${moduleFilePath}:call`,
+          `${moduleFilePath}:declaration`
+        ].sort(),
+        workerResourceTypeLabel: [
+          `${moduleFilePath}:call`,
+          `${moduleFilePath}:declaration`
+        ].sort()
+      };
+      const expectedImportOwners = {
+        GeneratedResource: ["cloudflare/api-worker/approvalSubmissionPrimitives.ts", true],
+        WorkerAdoptionReadinessHardeningInput: [
+          "cloudflare/api-worker/adoptionReadinessHardeningPrimitives.ts",
+          true
+        ],
+        WorkerSessionAuthority: ["cloudflare/api-worker/sessionAuthority.ts", true],
+        WorkerStudentAssignment: ["cloudflare/api-worker/assignmentWriteModel.ts", true],
+        WorkerTemplateAssignmentClassroom: [
+          "cloudflare/api-worker/assignmentWriteModel.ts",
+          true
+        ],
+        approvalSubmissionResourceTypes: [
+          "cloudflare/api-worker/approvalSubmissionPrimitives.ts",
+          false
+        ],
+        approvalSubmissionSubjects: [
+          "cloudflare/api-worker/approvalSubmissionPrimitives.ts",
+          false
+        ]
+      };
+      const importOwners = {};
+      for (const statement of canonicalSource.statements) {
+        if (
+          !ts.isImportDeclaration(statement) ||
+          !statement.importClause?.namedBindings ||
+          !ts.isNamedImports(statement.importClause.namedBindings)
+        ) continue;
+        for (const element of statement.importClause.namedBindings.elements) {
+          if (!Object.hasOwn(expectedImportOwners, element.name.text)) continue;
+          const symbol = unaliasedCheckerSymbol(
+            checker,
+            checker.getSymbolAtLocation(element.name)
+          );
+          importOwners[element.name.text] = [
+            ...new Set(
+              (symbol?.declarations ?? []).map((declaration) =>
+                path.relative(rootDir, declaration.getSourceFile().fileName)
+              )
+            ),
+            statement.importClause.isTypeOnly || element.isTypeOnly
+          ];
+        }
+      }
+      const normalizedImportOwners = Object.fromEntries(
+        Object.entries(importOwners).sort(([left], [right]) => left.localeCompare(right))
+      );
+      const normalizedExpectedImportOwners = Object.fromEntries(
+        Object.entries(expectedImportOwners).sort(([left], [right]) =>
+          left.localeCompare(right)
+        )
+      );
+      const factoryCall = factoryCalls.length === 1
+        ? factoryCalls[0]
+        : undefined;
+      const factoryDependencies =
+        factoryCall?.node.arguments[0] &&
+        ts.isObjectLiteralExpression(factoryCall.node.arguments[0])
+          ? factoryCall.node.arguments[0]
+          : undefined;
+      const defaultNoteProperties = factoryDependencies
+        ? factoryDependencies.properties.filter((property) => {
+            if (!property.name) return false;
+            if (
+              ts.isIdentifier(property.name) ||
+              ts.isStringLiteral(property.name) ||
+              ts.isNumericLiteral(property.name)
+            ) return property.name.text === "defaultWorkerAdoptionReadinessNote";
+            return ts.isComputedPropertyName(property.name) &&
+              staticPropertyNamesForExpression(
+                checker,
+                property.name.expression
+              ).includes("defaultWorkerAdoptionReadinessNote");
+          })
+        : [];
+      const defaultNoteProperty = defaultNoteProperties.length === 1
+        ? defaultNoteProperties[0]
+        : undefined;
+      const defaultNoteValueSymbol =
+        defaultNoteProperty && ts.isShorthandPropertyAssignment(defaultNoteProperty)
+          ? checker.getShorthandAssignmentValueSymbol(defaultNoteProperty)
+          : undefined;
+      let factoryAncestor = factoryCall?.node.parent;
+      while (factoryAncestor && !ts.isVariableStatement(factoryAncestor)) {
+        factoryAncestor = factoryAncestor.parent;
+      }
+      const factoryInjectionValid = Boolean(
+        factoryCall &&
+        path.resolve(factoryCall.sourceFile.fileName) === canonicalWorkerPath &&
+        factoryAncestor &&
+        factoryAncestor.parent === factoryCall.sourceFile &&
+        factoryDependencies &&
+        !factoryDependencies.properties.some(ts.isSpreadAssignment) &&
+        defaultNoteProperty &&
+        ts.isShorthandPropertyAssignment(defaultNoteProperty) &&
+        unaliasedCheckerSymbol(checker, defaultNoteValueSymbol) ===
+          unaliasedCheckerSymbol(
+            checker,
+            exportsByName.get("defaultWorkerAdoptionReadinessNote")
+          )
+      );
+      const expectedModuleReferences = [
+        `${workerFilePath}:ImportDeclaration:${moduleSpecifier}`
+      ];
+      return {
+        dynamicModuleAccesses,
+        factoryCallCount: factoryCalls.length,
+        factoryInjectionValid,
+        importOwners: normalizedImportOwners,
+        moduleReferences,
+        references,
+        valid:
+          exportedFunctionNames.every((name) => exportsByName.has(name)) &&
+          JSON.stringify(references) === JSON.stringify(expectedReferences) &&
+          JSON.stringify(moduleReferences) ===
+            JSON.stringify(expectedModuleReferences) &&
+          dynamicModuleAccesses.length === 0 &&
+          factoryInjectionValid &&
+          JSON.stringify(normalizedImportOwners) ===
+            JSON.stringify(normalizedExpectedImportOwners)
+      };
+    } catch (error) {
+      return {
+        error: error instanceof Error ? error.message : String(error),
+        valid: false
+      };
+    }
+  }
+
+  const staticEvidence = inspectStaticBoundary(apiWorkerSource, primitivesSource);
+  const moduleSemanticDigest = semanticTypescriptSourceDigest(
+    primitivesSource,
+    moduleFilePath
+  );
+  const consumerDigests = declarationDigests(apiWorkerSource);
+  const resolvedEvidence = resolvedOwnershipEvidence();
+  const workerAst = sourceAst(apiWorkerSource, workerFilePath);
+  const moduleAst = sourceAst(primitivesSource, moduleFilePath);
+  const importedBindingWrites = Object.fromEntries([
+    ...shellImportNames.map((name) => [
+      `worker:${name}`,
+      bindingWriteReferences(workerAst, name)
+    ]),
+    ...exportedFunctionNames.map((name) => [
+      `module:${name}`,
+      bindingWriteReferences(moduleAst, name)
+    ])
+  ]);
+  const testAst = sourceAst(primitivesTestSource, testFilePath);
+  const testImports = testAst.statements.filter(
+    (statement) =>
+      ts.isImportDeclaration(statement) &&
+      ts.isStringLiteral(statement.moduleSpecifier) &&
+      statement.moduleSpecifier.text === testModuleSpecifier
+  );
+  const testImportNames = testImports.length === 1 &&
+    testImports[0].importClause?.namedBindings &&
+    ts.isNamedImports(testImports[0].importClause.namedBindings)
+    ? testImports[0].importClause.namedBindings.elements.map((element) => ({
+        imported: element.propertyName?.text ?? element.name.text,
+        local: element.name.text,
+        typeOnly: testImports[0].importClause.isTypeOnly || element.isTypeOnly
+      })).sort((left, right) => left.local.localeCompare(right.local))
+    : [];
+  const expectedTestImportNames = exportedFunctionNames.map((name) => ({
+    imported: name,
+    local: name,
+    typeOnly: false
+  }));
+  const exactTestImport =
+    JSON.stringify(testImportNames) === JSON.stringify(expectedTestImportNames);
+  const testSemanticDigest = semanticTypescriptSourceDigest(
+    primitivesTestSource,
+    testFilePath
+  );
+  const testCallDigestEvidence = exactVitestCallDigestEvidence({
+    expectedDigests: {
+      "builds canonical fallback resource fields when optional inputs are absent":
+        "ae5d66580c6ea1e8fe94724a418eb3e1719fa40cc3abadd4d242eef31bedc940",
+      "builds the exact deterministic adoption resource and governance payload":
+        "3434dec98e4cd84962e0e1ec97ccdf06699fb32a9e732641012bb17241e3550b",
+      "does not mutate assignment or classroom inputs":
+        "eebc4af24871d6e6d720f97a31f0348ee3939513412fcbbc21a70d17fc8647fc",
+      "normalizes resource labels, types, and subjects with canonical fallbacks":
+        "939c705052b0d8d12eafc7630e54b1956a76098e8891cf34effd3016baeb4b6e",
+      "preserves future and equal due dates and extends stale or invalid values":
+        "3c3038f5dec1620f6cd2362bb861dffede6ce7ac3e3ac8ebd929970edf16eb9b",
+      "selects the canonical adoption milestones":
+        "16b49350930de4147ae31854c78dc578336d31e38c452e994d844c7ac705f910",
+      "uses a trimmed explicit note and preserves the established fallback":
+        "2718aa57f666c89465813c71e096d93273152ee91f8c0c4f92f20bdc5359df12"
+    },
+    suiteTitle: "adoption readiness runtime primitives",
+    testFilePath,
+    testSource: primitivesTestSource
+  });
+  const testExecutionEvidence = executedVitestTestCaseEvidence(behaviorReport, {
+    suiteTitle: "adoption readiness runtime primitives",
+    testFilePath,
+    testTitles: directTestTitles
+  });
+  const integrationTestFilePath = path.join("cloudflare", "api-worker.test.ts");
+  const integrationTestDigestEvidence = exactVitestCallDigestEvidence({
+    expectedDigests: {
+      "hardens Worker adoption readiness through one PostgreSQL transaction":
+        "c408f206b0a0f5db0873324082f14b349efa5af4bea8aa05ccbe38d7fcd9209c",
+      "keeps Worker adoption readiness hardening disabled by default in production config":
+        "ba6a8196fd377bc24f3da17a03b58de3db3419b24255de0b7a55adbdf660efab",
+      "rolls back Worker adoption readiness hardening when assignment persistence fails":
+        "75582a0142e9f5e1c4c099a4b79d5decf1d87307c2fe3f3666a0f34c7c4b39a5"
+    },
+    suiteTitle: "Cloudflare API Worker",
+    testFilePath: integrationTestFilePath,
+    testSource: apiWorkerTestSource
+  });
+  const integrationTestExecutionEvidence = executedVitestTestCaseEvidence(
+    behaviorReport,
+    {
+      suiteTitle: "Cloudflare API Worker",
+      testFilePath: integrationTestFilePath,
+      testTitles: integrationTestTitles
+    }
+  );
+
+  function wiringFailureCodes(workerSource, moduleSource) {
+    const worker = sourceAst(workerSource, workerFilePath);
+    const module = sourceAst(moduleSource, moduleFilePath);
+    const failures = [];
+
+    function topLevelFunction(ast, name) {
+      const matches = ast.statements.filter(
+        (statement) =>
+          ts.isFunctionDeclaration(statement) && statement.name?.text === name
+      );
+      return matches.length === 1 ? matches[0] : undefined;
+    }
+
+    function callsNamed(root, name) {
+      const calls = [];
+      if (!root) return calls;
+      function visit(node) {
+        if (
+          ts.isCallExpression(node) &&
+          ts.isIdentifier(node.expression) &&
+          node.expression.text === name
+        ) calls.push(node);
+        ts.forEachChild(node, visit);
+      }
+      visit(root);
+      return calls;
+    }
+
+    function printed(node, ast) {
+      return node
+        ? printer
+            .printNode(ts.EmitHint.Unspecified, node, ast)
+            .replace(/\s+/g, " ")
+            .trim()
+        : undefined;
+    }
+
+    function objectArgumentShape(call, ast, expected) {
+      const argument = call?.arguments[0];
+      if (!argument || !ts.isObjectLiteralExpression(argument)) return false;
+      if (argument.properties.some(ts.isSpreadAssignment)) return false;
+      const actual = Object.fromEntries(
+        argument.properties.map((property) => {
+          if (ts.isShorthandPropertyAssignment(property)) {
+            return [property.name.text, property.name.text];
+          }
+          if (!ts.isPropertyAssignment(property)) return ["<invalid>", "<invalid>"];
+          const name = property.name &&
+            (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name))
+              ? property.name.text
+              : undefined;
+          return [name ?? "<invalid>", printed(property.initializer, ast)];
+        })
+      );
+      return JSON.stringify(actual) === JSON.stringify(expected);
+    }
+
+    function variableCallShape(ast, functionName, variableName, callee, expected) {
+      const owner = topLevelFunction(ast, functionName);
+      const calls = callsNamed(owner, callee);
+      if (calls.length !== 1) return false;
+      const declaration = calls[0].parent;
+      return (
+        ts.isVariableDeclaration(declaration) &&
+        ts.isIdentifier(declaration.name) &&
+        declaration.name.text === variableName &&
+        objectArgumentShape(calls[0], ast, expected)
+      );
+    }
+
+    const completeMilestones = topLevelFunction(
+      worker,
+      "completeAdoptionReadinessMilestonesInTransaction"
+    );
+    const milestoneCalls = callsNamed(
+      completeMilestones,
+      "workerAdoptionReadinessMilestoneIds"
+    );
+    const milestoneCall = milestoneCalls[0];
+    const milestoneResultUses = [];
+    if (completeMilestones) {
+      function collectMilestoneResultUses(node) {
+        if (
+          ts.isCallExpression(node) &&
+          ts.isPropertyAccessExpression(node.expression) &&
+          node.expression.name.text === "has" &&
+          printed(node.expression.expression, worker) === "targetMilestoneIds" &&
+          node.arguments.length === 1 &&
+          printed(node.arguments[0], worker) === "milestone.id"
+        ) milestoneResultUses.push(node);
+        ts.forEachChild(node, collectMilestoneResultUses);
+      }
+      collectMilestoneResultUses(completeMilestones);
+    }
+    if (
+      milestoneCalls.length !== 1 ||
+      !milestoneCall ||
+      !ts.isVariableDeclaration(milestoneCall.parent) ||
+      !ts.isIdentifier(milestoneCall.parent.name) ||
+      milestoneCall.parent.name.text !== "targetMilestoneIds" ||
+      milestoneCall.arguments.length !== 1 ||
+      printed(milestoneCall.arguments[0], worker) !== "input.requestBody"
+    ) failures.push("milestone_call_shape_invalid");
+    if (milestoneResultUses.length !== 1) {
+      failures.push("milestone_result_sink_invalid");
+    }
+
+    if (!variableCallShape(
+      worker,
+      "adoptionReadinessResourceForAssignmentInTransaction",
+      "resource",
+      "buildWorkerAdoptionAssignmentResource",
+      {
+        assignment: "input.assignment",
+        classroom: "input.classroom",
+        now: "nowIso"
+      }
+    )) failures.push("resource_builder_call_shape_invalid");
+
+    const resourceOwner = topLevelFunction(
+      worker,
+      "adoptionReadinessResourceForAssignmentInTransaction"
+    );
+    const resourceReturns = [];
+    if (resourceOwner) {
+      function collectResourceReturns(node) {
+        if (ts.isReturnStatement(node)) resourceReturns.push(node);
+        ts.forEachChild(node, collectResourceReturns);
+      }
+      collectResourceReturns(resourceOwner);
+    }
+    const persistedResourceReturn = resourceReturns.find(
+      (statement) =>
+        statement.expression &&
+        ts.isObjectLiteralExpression(statement.expression) &&
+        statement.expression.properties.some(
+          (property) =>
+            ts.isShorthandPropertyAssignment(property) &&
+            property.name.text === "resourceUuid"
+        )
+    );
+    if (
+      !persistedResourceReturn?.expression ||
+      !ts.isObjectLiteralExpression(persistedResourceReturn.expression) ||
+      JSON.stringify(
+        persistedResourceReturn.expression.properties.map((property) =>
+          ts.isShorthandPropertyAssignment(property) ? property.name.text : "<invalid>"
+        )
+      ) !== JSON.stringify(["resource", "resourceUuid"])
+    ) failures.push("resource_return_sink_invalid");
+
+    const prepareAssignment = topLevelFunction(worker, "prepareWorkerAdoptionAssignment");
+    const dueDateCalls = callsNamed(prepareAssignment, "workerAdoptionAssignmentDueAt");
+    const dueDateCall = dueDateCalls[0];
+    if (
+      dueDateCalls.length !== 1 ||
+      !dueDateCall ||
+      !ts.isPropertyAssignment(dueDateCall.parent) ||
+      !ts.isIdentifier(dueDateCall.parent.name) ||
+      dueDateCall.parent.name.text !== "dueAt" ||
+      !objectArgumentShape(dueDateCall, worker, {
+        assignment: "input.assignment",
+        now: "input.now"
+      })
+    ) failures.push("due_date_call_shape_invalid");
+    const prepareReturns = prepareAssignment?.body?.statements.filter(ts.isReturnStatement) ?? [];
+    const preparedReturnValid = prepareReturns.length === 1 &&
+      prepareReturns[0].expression &&
+      ts.isObjectLiteralExpression(prepareReturns[0].expression) &&
+      prepareReturns[0].expression.properties.some(
+        (property) =>
+          ts.isSpreadAssignment(property) &&
+          printed(property.expression, worker) === "preparedAssignment"
+      );
+    if (!preparedReturnValid) failures.push("prepared_assignment_return_sink_invalid");
+
+    const buildResource = topLevelFunction(module, "buildWorkerAdoptionAssignmentResource");
+    const helperShapes = [
+      ["resourceType", "workerAdoptionResourceType"],
+      ["subject", "workerAdoptionResourceSubject"],
+      ["resourceTypeLabel", "workerResourceTypeLabel"]
+    ];
+    const helperArguments = {
+      workerAdoptionResourceSubject: "input.classroom",
+      workerAdoptionResourceType: "input.assignment",
+      workerResourceTypeLabel: "resourceType"
+    };
+    const helperCallsValid = helperShapes.every(([variableName, callee]) => {
+      const calls = callsNamed(buildResource, callee);
+      return calls.length === 1 &&
+        ts.isVariableDeclaration(calls[0].parent) &&
+        ts.isIdentifier(calls[0].parent.name) &&
+        calls[0].parent.name.text === variableName &&
+        calls[0].arguments.length === 1 &&
+        printed(calls[0].arguments[0], module) === helperArguments[callee];
+    });
+    if (!helperCallsValid) failures.push("private_helper_call_shape_invalid");
+
+    const governanceReviewProperties = [];
+    if (buildResource) {
+      function collectGovernanceReview(node) {
+        if (
+          ts.isPropertyAssignment(node) &&
+          ts.isIdentifier(node.name) &&
+          node.name.text === "teacherReviewRequired"
+        ) governanceReviewProperties.push(node);
+        ts.forEachChild(node, collectGovernanceReview);
+      }
+      collectGovernanceReview(buildResource);
+    }
+    if (
+      governanceReviewProperties.length !== 1 ||
+      governanceReviewProperties[0].initializer.kind !== ts.SyntaxKind.FalseKeyword
+    ) failures.push("governance_review_flag_invalid");
+
+    function queryValues(ownerName, sqlName) {
+      const owner = topLevelFunction(worker, ownerName);
+      const matches = [];
+      if (!owner) return matches;
+      function visit(node) {
+        if (
+          ts.isCallExpression(node) &&
+          ts.isPropertyAccessExpression(node.expression) &&
+          node.expression.name.text === "query" &&
+          printed(node.arguments[0], worker) === sqlName &&
+          node.arguments[1] &&
+          ts.isArrayLiteralExpression(node.arguments[1])
+        ) matches.push(node.arguments[1]);
+        ts.forEachChild(node, visit);
+      }
+      visit(owner);
+      return matches;
+    }
+    const resourceInsertValues = queryValues(
+      "adoptionReadinessResourceForAssignmentInTransaction",
+      "templateAssignmentResourceInsertSql"
+    );
+    if (
+      resourceInsertValues.length !== 1 ||
+      printed(resourceInsertValues[0].elements[11], worker) !==
+        "resource.governance ?? {}"
+    ) failures.push("persistence_governance_sink_invalid");
+    const assignmentUpdateValues = queryValues(
+      "persistAdoptionAssignmentInTransaction",
+      "adoptionReadinessAssignmentUpdateSql"
+    );
+    if (
+      assignmentUpdateValues.length !== 1 ||
+      printed(assignmentUpdateValues[0].elements[5], worker) !==
+        "input.updatedAssignment.dueAt"
+    ) failures.push("persistence_due_date_sink_invalid");
+
+    return [...new Set(failures)].sort();
+  }
+
+  function sourceSetEvidence(workerSource, moduleSource) {
+    const inspected = inspectStaticBoundary(workerSource, moduleSource);
+    const failureCodes = [
+      ...inspected.failureCodes,
+      ...wiringFailureCodes(workerSource, moduleSource)
+    ];
+    if (!inspected.valid && failureCodes.length === 0) {
+      failureCodes.push("static_boundary_invalid");
+    }
+    if (
+      semanticTypescriptSourceDigest(moduleSource, moduleFilePath) !==
+      "0e8d2c6540ae8fe74e5bfb2cc2b0eb89b33838171d9ba261d8f878f54605a127"
+    ) failureCodes.push("module_semantic_digest_mismatch");
+    if (
+      JSON.stringify(declarationDigests(workerSource)) !==
+      JSON.stringify(expectedConsumerDigests)
+    ) failureCodes.push("consumer_declaration_digests_mismatch");
+    return {
+      failureCodes: [...new Set(failureCodes)].sort(),
+      valid: failureCodes.length === 0
+    };
+  }
+
+  function replacedFixture(
+    label,
+    target,
+    source,
+    from,
+    to,
+    expectedFailureCodes
+  ) {
+    const mutated = source.replace(from, to);
+    return {
+      changed: mutated !== source,
+      expectedFailureCodes,
+      label,
+      mutated,
+      target
+    };
+  }
+
+  const invalidFixtures = [
+    replacedFixture(
+      "missing_export",
+      "module",
+      primitivesSource,
+      "export function workerResourceTypeLabel",
+      "function workerResourceTypeLabel",
+      ["export_manifest_invalid"]
+    ),
+    {
+      changed: true,
+      expectedFailureCodes: ["export_manifest_invalid"],
+      label: "extra_export",
+      mutated: `${primitivesSource}\nexport function unexpectedAdoptionProjection() { return true; }\n`,
+      target: "module"
+    },
+    {
+      changed: true,
+      expectedFailureCodes: ["shell_declaration_invalid"],
+      label: "duplicate_shell_declaration",
+      mutated: `${apiWorkerSource}\nfunction workerAdoptionAssignmentDueAt() { return \"drift\"; }\n`,
+      target: "worker"
+    },
+    replacedFixture(
+      "aliased_shell_import",
+      "worker",
+      apiWorkerSource,
+      "buildWorkerAdoptionAssignmentResource,",
+      "buildWorkerAdoptionAssignmentResource as buildAdoptionResource,",
+      ["shell_import_manifest_invalid"]
+    ),
+    {
+      changed: true,
+      expectedFailureCodes: ["static_module_access_invalid"],
+      label: "namespace_module_import",
+      mutated: `${apiWorkerSource}\nimport * as adoptionRuntime from \"${moduleSpecifier}\";\n`,
+      target: "worker"
+    },
+    {
+      changed: true,
+      expectedFailureCodes: ["static_module_access_invalid"],
+      label: "dynamic_module_import",
+      mutated: `${apiWorkerSource}\nvoid import(\"${moduleSpecifier}\");\n`,
+      target: "worker"
+    },
+    {
+      changed: true,
+      expectedFailureCodes: ["static_module_access_invalid"],
+      label: "commonjs_module_access",
+      mutated: `${apiWorkerSource}\nrequire(\"${moduleSpecifier}\");\n`,
+      target: "worker"
+    },
+    {
+      changed: true,
+      expectedFailureCodes: ["static_module_access_invalid"],
+      label: "computed_dynamic_module_import",
+      mutated:
+        `${apiWorkerSource}\nvoid import(\"./api-worker/\" + \"adoptionReadinessRuntimePrimitives\");\n`,
+      target: "worker"
+    },
+    {
+      changed: true,
+      expectedFailureCodes: ["static_module_access_invalid"],
+      label: "computed_commonjs_module_access",
+      mutated:
+        `${apiWorkerSource}\nrequire(\"./api-worker/\" + \"adoptionReadinessRuntimePrimitives\");\n`,
+      target: "worker"
+    },
+    {
+      changed: true,
+      expectedFailureCodes: ["static_module_access_invalid"],
+      label: "export_star_module_access",
+      mutated: `${apiWorkerSource}\nexport * from \"${moduleSpecifier}\";\n`,
+      target: "worker"
+    },
+    {
+      changed: true,
+      expectedFailureCodes: ["static_module_access_invalid"],
+      label: "namespace_module_reexport",
+      mutated:
+        `${apiWorkerSource}\nexport * as adoptionRuntime from \"${moduleSpecifier}\";\n`,
+      target: "worker"
+    },
+    replacedFixture(
+      "alternate_module_path",
+      "worker",
+      apiWorkerSource,
+      moduleSpecifier,
+      "./api-worker/../api-worker/adoptionReadinessRuntimePrimitives",
+      ["static_module_access_invalid"]
+    ),
+    {
+      changed: true,
+      expectedFailureCodes: ["binding_writes_invalid"],
+      label: "imported_binding_write",
+      mutated: `${apiWorkerSource}\nworkerAdoptionReadinessMilestoneIds = () => new Set();\n`,
+      target: "worker"
+    },
+    replacedFixture(
+      "milestone_argument_drift",
+      "worker",
+      apiWorkerSource,
+      "workerAdoptionReadinessMilestoneIds(input.requestBody)",
+      "workerAdoptionReadinessMilestoneIds({})",
+      ["milestone_call_shape_invalid"]
+    ),
+    replacedFixture(
+      "missing_milestone_call",
+      "worker",
+      apiWorkerSource,
+      "const targetMilestoneIds = workerAdoptionReadinessMilestoneIds(input.requestBody);",
+      "const targetMilestoneIds = new Set<string>();",
+      ["milestone_call_shape_invalid"]
+    ),
+    replacedFixture(
+      "extra_milestone_call",
+      "worker",
+      apiWorkerSource,
+      "const targetMilestoneIds = workerAdoptionReadinessMilestoneIds(input.requestBody);",
+      "const targetMilestoneIds = workerAdoptionReadinessMilestoneIds(input.requestBody);\n  workerAdoptionReadinessMilestoneIds(input.requestBody);",
+      ["milestone_call_shape_invalid"]
+    ),
+    replacedFixture(
+      "milestone_result_sink_drift",
+      "worker",
+      apiWorkerSource,
+      "targetMilestoneIds.has(milestone.id)",
+      'targetMilestoneIds.has("success_launch_gate")',
+      ["milestone_result_sink_invalid"]
+    ),
+    replacedFixture(
+      "resource_builder_argument_drift",
+      "worker",
+      apiWorkerSource,
+      "now: nowIso\n  });",
+      "now: input.now.toISOString()\n  });",
+      ["resource_builder_call_shape_invalid"]
+    ),
+    replacedFixture(
+      "detached_resource_builder_result",
+      "worker",
+      apiWorkerSource,
+      "const resource = buildWorkerAdoptionAssignmentResource({",
+      "const ignoredResource = buildWorkerAdoptionAssignmentResource({",
+      ["resource_builder_call_shape_invalid"]
+    ),
+    replacedFixture(
+      "alternate_resource_return",
+      "worker",
+      apiWorkerSource,
+      "return {\n    resource,\n    resourceUuid\n  };",
+      "return { resource: input.assignment.resource ?? resource, resourceUuid };",
+      ["resource_return_sink_invalid"]
+    ),
+    replacedFixture(
+      "due_date_argument_drift",
+      "worker",
+      apiWorkerSource,
+      "assignment: input.assignment,\n      now: input.now",
+      "assignment: { dueAt: input.now.toISOString() },\n      now: input.now",
+      ["due_date_call_shape_invalid"]
+    ),
+    replacedFixture(
+      "wrong_due_date_result",
+      "worker",
+      apiWorkerSource,
+      "dueAt: workerAdoptionAssignmentDueAt({\n      assignment: input.assignment,\n      now: input.now\n    }),",
+      "dueAt: input.assignment.dueAt,",
+      ["due_date_call_shape_invalid"]
+    ),
+    replacedFixture(
+      "alternate_prepared_assignment_return",
+      "worker",
+      apiWorkerSource,
+      "return {\n    ...preparedAssignment,\n    deliveryReadiness: readiness,",
+      "return {\n    ...input.assignment,\n    deliveryReadiness: readiness,",
+      ["prepared_assignment_return_sink_invalid"]
+    ),
+    replacedFixture(
+      "resource_type_helper_substitution",
+      "module",
+      primitivesSource,
+      "workerResourceTypeLabel(resourceType)",
+      "workerResourceTypeLabel(subject)",
+      ["private_helper_call_shape_invalid"]
+    ),
+    replacedFixture(
+      "governance_review_flag_drift",
+      "module",
+      primitivesSource,
+      "teacherReviewRequired: false",
+      "teacherReviewRequired: true",
+      ["governance_review_flag_invalid"]
+    ),
+    replacedFixture(
+      "canonical_type_owner_drift",
+      "module",
+      primitivesSource,
+      'from "./assignmentWriteModel";',
+      'from "./lmsSyncWriteModel";',
+      ["module_import_manifest_invalid"]
+    ),
+    replacedFixture(
+      "type_only_import_drift",
+      "module",
+      primitivesSource,
+      'import type { WorkerSessionAuthority } from "./sessionAuthority";',
+      'import { WorkerSessionAuthority } from "./sessionAuthority";',
+      ["module_import_manifest_invalid"]
+    ),
+    replacedFixture(
+      "persistence_governance_sink_drift",
+      "worker",
+      apiWorkerSource,
+      "resource.governance ?? {},",
+      "{},",
+      ["persistence_governance_sink_invalid"]
+    ),
+    replacedFixture(
+      "persistence_due_date_sink_drift",
+      "worker",
+      apiWorkerSource,
+      "input.updatedAssignment.dueAt,",
+      "input.updatedAt,",
+      ["persistence_due_date_sink_invalid"]
+    ),
+    {
+      changed: true,
+      expectedFailureCodes: ["shell_identifier_counts_invalid"],
+      label: "extra_shell_consumer",
+      mutated: `${apiWorkerSource}\nvoid workerAdoptionAssignmentDueAt;\n`,
+      target: "worker"
+    },
+    {
+      changed: true,
+      expectedFailureCodes: ["default_note_factory_injection_invalid"],
+      label: "detached_default_note_factory_injection",
+      mutated: `${apiWorkerSource.replace(
+        "  defaultWorkerAdoptionReadinessNote,\n  defaultWorkerPolicyReadinessNote,",
+        '  "defaultWorkerAdoptionReadinessNote": () => "drift",\n  defaultWorkerPolicyReadinessNote,'
+      )}\nfunction verifierDecoy() { createLaunchReadinessWriteModel({ ...({} as any), defaultWorkerAdoptionReadinessNote }); }\n`,
+      target: "worker"
+    }
+  ];
+  const expectedInvalidFixtureLabels = [
+    "aliased_shell_import",
+    "alternate_prepared_assignment_return",
+    "alternate_module_path",
+    "alternate_resource_return",
+    "canonical_type_owner_drift",
+    "commonjs_module_access",
+    "computed_commonjs_module_access",
+    "computed_dynamic_module_import",
+    "detached_default_note_factory_injection",
+    "detached_resource_builder_result",
+    "due_date_argument_drift",
+    "duplicate_shell_declaration",
+    "dynamic_module_import",
+    "export_star_module_access",
+    "extra_export",
+    "extra_milestone_call",
+    "extra_shell_consumer",
+    "governance_review_flag_drift",
+    "imported_binding_write",
+    "milestone_argument_drift",
+    "milestone_result_sink_drift",
+    "missing_milestone_call",
+    "missing_export",
+    "namespace_module_import",
+    "namespace_module_reexport",
+    "persistence_due_date_sink_drift",
+    "persistence_governance_sink_drift",
+    "resource_builder_argument_drift",
+    "resource_type_helper_substitution",
+    "type_only_import_drift",
+    "wrong_due_date_result"
+  ].sort();
+  const invalidFixtureLabels = invalidFixtures.map((fixture) => fixture.label).sort();
+  const invalidFixtureManifestValid =
+    invalidFixtureLabels.length === expectedInvalidFixtureLabels.length &&
+    new Set(invalidFixtureLabels).size === expectedInvalidFixtureLabels.length &&
+    invalidFixtures.every(
+      (fixture) =>
+        Array.isArray(fixture.expectedFailureCodes) &&
+        fixture.expectedFailureCodes.length > 0
+    ) &&
+    JSON.stringify(invalidFixtureLabels) ===
+      JSON.stringify(expectedInvalidFixtureLabels);
+  const invalidFixtureFailures = invalidFixtures.flatMap((fixture) => {
+    if (!fixture.changed) return [`${fixture.label}:fixture_not_changed`];
+    const evidence = fixture.target === "module"
+      ? sourceSetEvidence(apiWorkerSource, fixture.mutated)
+      : sourceSetEvidence(fixture.mutated, primitivesSource);
+    if (evidence.valid) return [`${fixture.label}:fixture_accepted`];
+    const missingExpectedCodes = (fixture.expectedFailureCodes ?? []).filter(
+      (code) => !evidence.failureCodes.includes(code)
+    );
+    return missingExpectedCodes.map(
+      (code) => `${fixture.label}:expected_failure_code_missing:${code}`
+    );
+  });
+  const evidenceFixtureLabels = [
+    "comment_only_direct_test_evidence",
+    "integration_fallback_note_assertion_drift"
+  ];
+  const invalidTestFixtureEvidence = exactVitestCallDigestEvidence({
+    expectedDigests: testCallDigestEvidence.actualDigests,
+    suiteTitle: "adoption readiness runtime primitives",
+    testFilePath,
+    testSource: primitivesTestSource.replace(
+      'describe("adoption readiness runtime primitives"',
+      'describe("comment-only adoption evidence"'
+    )
+  });
+  const invalidIntegrationFixtureEvidence = exactVitestCallDigestEvidence({
+    expectedDigests: integrationTestDigestEvidence.actualDigests,
+    suiteTitle: "Cloudflare API Worker",
+    testFilePath: integrationTestFilePath,
+    testSource: apiWorkerTestSource.replace(
+      "Adoption readiness hardened by Northview Admin; launch handoff, teacher enablement, classroom delivery, and LMS readiness were reconciled.",
+      "drifted fallback note"
+    )
+  });
+
+  const failures = [];
+  if (!staticEvidence.valid) failures.push("static_boundary_invalid");
+  const canonicalWiringFailures = wiringFailureCodes(
+    apiWorkerSource,
+    primitivesSource
+  );
+  if (canonicalWiringFailures.length) {
+    failures.push("canonical_wiring_invalid");
+  }
+  if (
+    moduleSemanticDigest !==
+    "0e8d2c6540ae8fe74e5bfb2cc2b0eb89b33838171d9ba261d8f878f54605a127"
+  ) failures.push("module_semantic_digest_mismatch");
+  if (
+    JSON.stringify(consumerDigests) !== JSON.stringify(expectedConsumerDigests)
+  ) failures.push("consumer_declaration_digests_mismatch");
+  if (!resolvedEvidence.valid) failures.push("resolved_symbol_ownership_invalid");
+  if (
+    Object.values(importedBindingWrites).some((references) => references.length)
+  ) failures.push("binding_write_detected");
+  if (!bindingWriteReferencesSelfTest()) {
+    failures.push("binding_write_reference_self_test_failed");
+  }
+  if (!exactTestImport) failures.push("direct_test_import_invalid");
+  if (
+    testSemanticDigest !==
+    "a38c7d8cf543a56dac5037908f6244bc7c8b486081dddb49f2b70bd311a462bc"
+  ) failures.push("direct_test_semantic_digest_mismatch");
+  if (!testCallDigestEvidence.valid) failures.push("direct_test_digests_invalid");
+  if (!testExecutionEvidence.valid) failures.push("direct_test_execution_invalid");
+  if (!integrationTestDigestEvidence.valid) {
+    failures.push("integration_test_digests_invalid");
+  }
+  if (!integrationTestExecutionEvidence.valid) {
+    failures.push("integration_test_execution_invalid");
+  }
+  if (!invalidFixtureManifestValid) failures.push("negative_fixture_manifest_invalid");
+  if (invalidFixtureFailures.length) failures.push("negative_fixture_failed");
+  if (invalidTestFixtureEvidence.valid) failures.push("comment_only_test_fixture_passed");
+  if (invalidIntegrationFixtureEvidence.valid) {
+    failures.push("integration_evidence_fixture_passed");
+  }
+  if (!vitestTestCaseEvidenceSelfTest()) {
+    failures.push("vitest_test_case_evidence_self_test_failed");
+  }
+
+  if (failures.length) {
+    return failed(gateName, {
+      consumerDigests,
+      canonicalWiringFailures,
+      exactTestImport,
+      failures,
+      importedBindingWrites,
+      integrationTestDigestEvidence,
+      integrationTestExecutionEvidence,
+      invalidFixtureLabels,
+      invalidFixtureManifestValid,
+      invalidFixtureFailures,
+      moduleSemanticDigest,
+      resolvedEvidence,
+      staticEvidence,
+      testCallDigestEvidence,
+      testExecutionEvidence,
+      testSemanticDigest
+    });
+  }
+
+  return passed(gateName, {
+    canonicalWiringValidated: true,
+    consumerDigests,
+    directTestsValidated: testExecutionEvidence.executedTestCount,
+    integrationTestsValidated: integrationTestExecutionEvidence.executedTestCount,
+    module: moduleFilePath,
+    moduleSemanticDigest,
+    negativeFixtureLabels: [...invalidFixtureLabels, ...evidenceFixtureLabels],
+    negativeFixturesValidated:
+      expectedInvalidFixtureLabels.length + evidenceFixtureLabels.length,
+    sourceNegativeFixturesValidated: expectedInvalidFixtureLabels.length,
+    resolvedSymbolOwnershipValidated: true,
+    testSemanticDigest,
+    tests: testFilePath
+  });
 }
 
 function checkApiWorkerGenerateResourceWriteModelBoundary(
@@ -22509,9 +24042,9 @@ function checkApiWorkerAdoptionReadinessHardeningPrimitivesBoundary(
   );
   const renewalPrimitivesTypeUseSite =
     "TypeAliasDeclaration:WorkerRenewalReadinessHardeningInput/IntersectionType";
-  const shellDefaultNoteTypeUseSite =
+  const runtimeDefaultNoteTypeUseSite =
     "FunctionDeclaration:defaultWorkerAdoptionReadinessNote#implementation/Parameter:input/TypeLiteral/PropertySignature:requestBody";
-  const shellMilestoneIdsTypeUseSite =
+  const runtimeMilestoneIdsTypeUseSite =
     "FunctionDeclaration:workerAdoptionReadinessMilestoneIds#implementation/Parameter:input";
   const shellCompleteMilestonesTypeUseSite =
     "FunctionDeclaration:completeAdoptionReadinessMilestonesInTransaction#implementation/Parameter:input/TypeLiteral/PropertySignature:requestBody";
@@ -22532,10 +24065,12 @@ function checkApiWorkerAdoptionReadinessHardeningPrimitivesBoundary(
   const writeModelPostgresRequestBodyTypeUseSite =
     "FunctionDeclaration:createLaunchReadinessWriteModel#implementation/Block/FunctionDeclaration:hardenAdoptionReadinessInPostgres#implementation/Parameter:input/TypeLiteral/PropertySignature:requestBody";
   const shellTypeUseSites = [
-    shellDefaultNoteTypeUseSite,
-    shellMilestoneIdsTypeUseSite,
     shellCompleteMilestonesTypeUseSite,
     shellPublishAssignmentsTypeUseSite
+  ];
+  const runtimeTypeUseSites = [
+    runtimeDefaultNoteTypeUseSite,
+    runtimeMilestoneIdsTypeUseSite
   ];
   const writeModelTypeUseSites = [
     writeModelCompleteDependencyTypeUseSite,
@@ -22554,6 +24089,11 @@ function checkApiWorkerAdoptionReadinessHardeningPrimitivesBoundary(
     ),
     consumerTypeUseSites: {
       [path.join("cloudflare", "api-worker.ts")]: shellTypeUseSites,
+      [path.join(
+        "cloudflare",
+        "api-worker",
+        "adoptionReadinessRuntimePrimitives.ts"
+      )]: runtimeTypeUseSites,
       [path.join("cloudflare", "api-worker", "launchReadinessWriteModel.ts")]:
         writeModelTypeUseSites,
       [path.join(
@@ -34614,6 +36154,8 @@ async function main() {
     apiWorkerGeneratedResourceHistoryQueryPrimitivesTestSource,
     apiWorkerProcurementStorageServicePrimitivesSource,
     apiWorkerProcurementStorageServicePrimitivesTestSource,
+    apiWorkerAdoptionReadinessRuntimePrimitivesSource,
+    apiWorkerAdoptionReadinessRuntimePrimitivesTestSource,
     apiWorkerSnapshotReadModelSource,
     apiWorkerSnapshotReadModelTestSource,
     apiWorkerOperationalSummaryReadModelSource,
@@ -34966,6 +36508,8 @@ async function main() {
       fs.readFile(apiWorkerGeneratedResourceHistoryQueryPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerProcurementStorageServicePrimitivesPath, "utf8"),
       fs.readFile(apiWorkerProcurementStorageServicePrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerAdoptionReadinessRuntimePrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerAdoptionReadinessRuntimePrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerSnapshotReadModelPath, "utf8"),
       fs.readFile(apiWorkerSnapshotReadModelTestPath, "utf8"),
       fs.readFile(apiWorkerOperationalSummaryReadModelPath, "utf8"),
@@ -35649,6 +37193,13 @@ async function main() {
       apiWorkerSource,
       apiWorkerProcurementStorageServicePrimitivesSource,
       apiWorkerProcurementStorageServicePrimitivesTestSource,
+      apiWorkerTestSource,
+      behaviorReport
+    ),
+    checkApiWorkerAdoptionReadinessRuntimePrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerAdoptionReadinessRuntimePrimitivesSource,
+      apiWorkerAdoptionReadinessRuntimePrimitivesTestSource,
       apiWorkerTestSource,
       behaviorReport
     ),

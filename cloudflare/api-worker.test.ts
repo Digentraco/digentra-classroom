@@ -47308,7 +47308,7 @@ describe("Cloudflare API Worker", () => {
         body: JSON.stringify({
           acknowledgeCriticalRisks: true,
           acknowledgeWarnings: true,
-          note: "Finalize adoption readiness evidence.",
+          note: "   ",
           syncAssignmentsToLms: false
         }),
         headers: {
@@ -47338,9 +47338,17 @@ describe("Cloudflare API Worker", () => {
       call.text.includes("resource_id = COALESCE($3::uuid, resource_id)") &&
       call.text.includes("settings = $7::jsonb")
     );
+    const resourceInsert = writerCalls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_resources")
+    );
     const securityUpdate = writerCalls.find((call) =>
       call.text.includes("UPDATE enterprise_tenants") &&
       call.text.includes("securityPolicy")
+    );
+    const adoptionAudit = writerCalls.find(
+      (call) =>
+        call.text.includes("INSERT INTO enterprise_audit_log") &&
+        call.values?.[5] === "adoption.readiness_hardened"
     );
     const auditActions = writerCalls
       .filter((call) => call.text.includes("INSERT INTO enterprise_audit_log"))
@@ -47382,6 +47390,7 @@ describe("Cloudflare API Worker", () => {
     });
     expect(assignmentUpdate?.values?.[1]).toBe("assignment_eco_001");
     expect(assignmentUpdate?.values?.[4]).toBe("delivered");
+    expect(assignmentUpdate?.values?.[5]).toBe("2026-07-02T20:00:00.000Z");
     expect(assignmentUpdate?.values?.[6]).toMatchObject({
       legacyAssignment: {
         approvalStatus: "approved",
@@ -47391,6 +47400,57 @@ describe("Cloudflare API Worker", () => {
         studentVisible: true
       },
       studentVisible: true
+    });
+    expect(resourceInsert?.values?.slice(2, 9)).toEqual([
+      "assignment_eco_001_adoption_resource",
+      legacyIdToUuid("enterprise_user", "user_admin"),
+      "adoption_handoff_resource_template",
+      "Ecosystem Field Assignment",
+      "worksheet",
+      "science",
+      "Grade 5"
+    ]);
+    expect(resourceInsert?.values?.[9]).toEqual({
+      colorMode: "black_white",
+      detailLevel: "standard",
+      difficulty: "easy",
+      gradeLevel: "Grade 5",
+      includeAnswerKey: true,
+      questionCount: 5,
+      resourceType: "worksheet",
+      subject: "science",
+      topic: "Ecosystem Field Assignment",
+      visualStyle: "clean"
+    });
+    expect(resourceInsert?.values?.[10]).toMatchObject({
+      createdAt: now,
+      gradeLevel: "Grade 5",
+      id: "assignment_eco_001_adoption_resource",
+      resourceType: "Worksheet",
+      source: "assignment:assignment_eco_001",
+      subject: "science",
+      subtitle: "Grade 5 Worksheet",
+      title: "Ecosystem Field Assignment"
+    });
+    expect(resourceInsert?.values?.[11]).toEqual({
+      checkedAt: now,
+      copyrightNotice: "No copyrighted source text was reproduced for this adoption handoff.",
+      evaluationId: "assignment_eco_001_adoption_eval",
+      flags: [],
+      modelProvider: "digentra-worker-adoption-hardening",
+      provenance: {
+        inputFingerprint: "assignment_eco_001_adoption",
+        promptPolicyVersion: "digentra-resource-policy-2026-06",
+        source: "structured_prompt"
+      },
+      riskLevel: "low",
+      safetyNotice: "Generated classroom material should be reviewed by a teacher before use.",
+      status: "cleared",
+      teacherReviewRequired: false
+    });
+    expect(adoptionAudit?.values?.[10]).toMatchObject({
+      note:
+        "Adoption readiness hardened by Northview Admin; launch handoff, teacher enablement, classroom delivery, and LMS readiness were reconciled."
     });
     expect(auditActions).toEqual(expect.arrayContaining([
       "tenant.security.updated",
