@@ -2410,6 +2410,97 @@ dead aliases, and zero classes. No credentials, Cloudflare remote state,
 managed PostgreSQL, production deployment, or live production evidence
 changed.
 
+### S44bp pre-implementation acceptance matrix — template publish request boundary
+
+S44bp owns one complete HTTP-request-to-domain-input boundary for template
+publication. The exact publish body-key allowlist, three-value visibility
+vocabulary, canonical `TemplateVisibility` and `WorkerTemplatePublishInput`
+contracts, Worker authorization-error adapter, and
+`templatePublishInputFromRequest` move together into
+`templatePublishPrimitives.ts`. The body-key set and error factory remain
+private; the module exports only the two canonical types,
+`templateVisibilities`, and `templatePublishInputFromRequest`.
+
+`templateWriteModel.ts` must type-import and re-export the canonical publish
+contracts instead of retaining duplicate declarations. The shell must import
+those same types/vocabulary and the parser, remove its duplicate type aliases,
+inline vocabulary declaration, parser, body-key set, and the four template-
+only approval adapters (`assertApprovalSubmissionKeys`,
+`approvalSubmissionText`, `approvalSubmissionId`, and
+`approvalSubmissionOptionalId`). The existing
+`approvalSubmissionInvalidRequest` plus
+`approvalSubmissionInputFromRequest` wrapper remain in the shell because the
+approval-submission route still requires the Worker-specific 400/code error
+identity. The underlying general approval validators remain owned by
+`approvalSubmissionPrimitives.ts`.
+
+The complete consumer graph is fixed before extraction. The template publish
+route registrar must receive the one imported parser. Template governance,
+tenant-security-policy request parsing and row hydration, template-version
+snapshot projection, and template-lineage projection must resolve to the one
+imported visibility set/type with their current call arguments and fallbacks.
+`templateWriteModel.ts` must resolve both input types to the new canonical
+owner through type-only imports/re-exports. No shell wrapper, duplicate body-
+key set, duplicate publish input contract, alternate vocabulary, namespace or
+aliased access, computed/dynamic/CommonJS loader, imported-binding write, or
+second parser/response sink is permitted.
+
+Enterprise control classification for this behavior-preserving slice:
+
+- auth/session and object authorization remain in the publish route and write
+  model; `template.publish`, DB-backed session authority, approval ownership,
+  tenant-wide district visibility checks, and live object reauthorization do
+  not move;
+- tenant GUC/RLS, SQL, row locking, SERIALIZABLE transaction, policy decision,
+  template persistence, operational evidence, sealed audit, and rollback stay
+  in `templateWriteModel.ts` and its established dependencies;
+- idempotency/rate limiting and external side effects keep their current route
+  order; the parser performs no DB, provider, queue, or network side effect;
+- webhook replay and AI governance are not owned by this parser and must not be
+  introduced or bypassed;
+- privacy and observability preserve the strict five-key allowlist, 4,096-byte
+  declared/actual body ceilings, JSON content-type rule, safe-text/ID
+  validation, generic `invalid_request_body` response identity, and pre-DB
+  denial for secret/identity-shaped or unknown fields;
+- production remains fail closed for oversized, malformed, non-object,
+  missing, unknown-key, invalid-ID/text/visibility input, with no fallback
+  object or permissive default.
+
+Direct tests must cover the exact vocabulary, full valid input and trimmed
+values, omitted/blank optional organization unit, every supported visibility,
+declared and actual size ceilings, absent/accepted and invalid content types,
+malformed JSON, arrays/null/empty roots, unknown/secret/identity-shaped keys,
+missing required fields, invalid approval or organization-unit IDs, unsafe or
+over/under-bound text, invalid visibility, exact
+`WorkerAuthorizationError(400, "invalid_request_body")`, and request/input
+immutability. Retained Worker integrations must prove production-disabled and
+secret-shaped requests stop before PostgreSQL, permission/session denial stays
+fail closed, valid tenant-scoped publication preserves approval/policy/
+template/audit order, and persistence failure rolls back with redacted output.
+
+The 143rd verifier boundary must live in a dedicated check module. It must pin
+module/private-helper/type/vocabulary/parser, every retained visibility
+consumer, route-registrar and template-write-model type-re-export semantic
+digests; use the TypeScript TypeChecker across every non-test Cloudflare source
+for exact canonical symbols, reference counts, type-only ownership, and one
+static module access; prove the shell wrappers/types/set/parser are absent;
+bind direct and retained tests to real Vitest symbols, exact assertion counts,
+top-level suites, reachable assertions, executed evidence, and a report newer
+than every source/test input; and require intended structural failure codes for
+parse-clean negative fixtures covering export/import/type/vocabulary/body-key,
+size/content-type/JSON/root/field/visibility/optional-field drift, permissive
+fallbacks, error identity, route wiring, consumer/factory/type re-export,
+duplicate ownership, aliases/loaders/binding mutation, fake/commented/mocked/
+skipped/conditional/loop/unreachable tests, integration drift, and stale
+reports.
+
+The shell reduction must lower the 25,300 ratchet to the next valid hundred-
+line ceiling and may never raise it. Route/response behavior, feature flags,
+auth/session, tenant/RLS, object authorization, transaction/mutation/policy/
+audit order, idempotency, rate limiting, credentials, Cloudflare remote state,
+managed PostgreSQL, and production deployment must not change. This remains
+local/static refactor evidence, not production approval.
+
 ## 11. Line-count ratchet gate (added in Slice S1, tightened every wave)
 
 `scripts/verify/cloudflare-api-worker-contract.mjs` has a check
