@@ -17,7 +17,7 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
 // Revalidated at Slice S44bg (2026-07-11): verifier count 25,993 lines.
-const apiWorkerMaxLines = 25900;
+const apiWorkerMaxLines = 25800;
 const enterpriseApiContractPath = path.join(
   rootDir,
   "src",
@@ -331,6 +331,18 @@ const apiWorkerCurriculumWriteModelPath = path.join(
   "cloudflare",
   "api-worker",
   "curriculumWriteModel.ts"
+);
+const apiWorkerCurriculumStandardPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "curriculumStandardPrimitives.ts"
+);
+const apiWorkerCurriculumStandardPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "curriculumStandardPrimitives.test.ts"
 );
 const apiWorkerRosterOperationsWriteModelPath = path.join(
   rootDir,
@@ -2164,6 +2176,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "approvalsWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "assignmentRubricWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "curriculumStandardWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "curriculumStandardPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "districtLaunchReadRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "districtLaunchUnitActionWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "districtLaunchUnitActionWriteModel.test.ts"),
@@ -6925,6 +6938,793 @@ function checkApiWorkerCurriculumWriteModelBoundary(apiWorkerSource, curriculumW
   return passed("cloudflare-api-worker-curriculum-write-model-boundary", {
     boundary: path.relative(rootDir, apiWorkerCurriculumWriteModelPath)
   });
+}
+
+function checkApiWorkerCurriculumStandardPrimitivesBoundary(
+  apiWorkerSource,
+  curriculumWriteModelSource,
+  curriculumStandardPrimitivesSource,
+  curriculumStandardPrimitivesTestSource,
+  apiWorkerTestSource,
+  behaviorReport
+) {
+  const parserName = "curriculumStandardInputFromRequest";
+  const parserModulePath = "./api-worker/curriculumStandardPrimitives";
+  const requiredWorkerFragments = [
+    parserModulePath,
+    "inputFromRequest: curriculumStandardInputFromRequest",
+    "normalizeCurriculumStandardCode,"
+  ];
+  const forbiddenWorkerFragments = [
+    "type WorkerCurriculumStandardInput =",
+    "const curriculumStandardSubjects =",
+    "function curriculumStandardSafeText(",
+    "function normalizeCurriculumStandardCode(",
+    "async function curriculumStandardInputFromRequest("
+  ];
+  const requiredPrimitivesFragments = [
+    "./approvalSubmissionPrimitives",
+    "./requestPrimitives",
+    "./workerErrors",
+    "export type WorkerCurriculumStandardInput =",
+    "const curriculumStandardSubjects = approvalSubmissionSubjects;",
+    "function curriculumStandardSafeText(",
+    "export function normalizeCurriculumStandardCode(",
+    "export async function curriculumStandardInputFromRequest(",
+    "Number(contentLength) > 8192",
+    "rawBody.length > 8192",
+    "workerPathParamPattern.test(code)",
+    "curriculumStandardSubjects.has(subject)"
+  ];
+  const forbiddenWriteModelFragments = [
+    "export type WorkerCurriculumStandardInput = {"
+  ];
+  const requiredWriteModelFragments = [
+    "import type { WorkerCurriculumStandardInput } from \"./curriculumStandardPrimitives\";"
+  ];
+  const testSuiteTitle = "Worker curriculum standard primitives";
+  const requiredTestTitles = [
+    "owns the complete curriculum subject vocabulary",
+    "normalizes the code and trims required and optional text",
+    "omits only an absent optional strand",
+    "accepts exact field and body envelope boundaries",
+    "rejects missing malformed oversized and control-bearing required text",
+    "rejects malformed roots unknown fields and identity or secret injection",
+    "enforces JSON content type and declared and actual body bounds"
+  ];
+  const testFilePath = path.join(
+    "cloudflare",
+    "api-worker",
+    "curriculumStandardPrimitives.test.ts"
+  );
+  const testDeclarationEvidence = executableVitestTestDeclarationEvidence({
+    expectedSemanticDigest:
+      "f5c527244ca4a05bc2493816ca7ab7c0fd8b2c81cfc07b53b46d1a3b34ebb2f6",
+    parserModulePath: "./curriculumStandardPrimitives",
+    parserName,
+    suiteTitle: testSuiteTitle,
+    testFilePath,
+    testSource: curriculumStandardPrimitivesTestSource,
+    testTitles: requiredTestTitles
+  });
+  const testExecutionEvidence = executedVitestTestCaseEvidence(behaviorReport, {
+    suiteTitle: testSuiteTitle,
+    testFilePath,
+    testTitles: requiredTestTitles
+  });
+  const integrationTestDigests = {
+    "rejects invalid Worker curriculum standard creation bodies before opening PostgreSQL":
+      "795378cad4efe2b10e535cf92cf95ff5b0c8d0635d50c32a575ffbf990da2658",
+    "rejects invalid Worker curriculum standard bodies before opening PostgreSQL":
+      "d6afe404a0d7b50233cb89071e0af9e47fa4de05f27768f9db97ce4775131a63",
+    "creates Worker curriculum standards through Hyperdrive with sealed audit":
+      "1c98661ec27b13aa8f7ea3ff384c8ea932492afa26b8ca7269800d87bc9534bc",
+    "updates Worker curriculum standards through Hyperdrive with sealed audit":
+      "4f07130975dfe09732fb6ef66fa8b5c068f8804753d6f2d2e07699c6dfdcb7c8"
+  };
+  const integrationTestTitles = Object.keys(integrationTestDigests);
+  const integrationTestDigestEvidence = exactVitestCallDigestEvidence({
+    expectedDigests: integrationTestDigests,
+    suiteTitle: "Cloudflare API Worker",
+    testFilePath: path.join("cloudflare", "api-worker.test.ts"),
+    testSource: apiWorkerTestSource
+  });
+  const integrationTestExecutionEvidence = executedVitestTestCaseEvidence(
+    behaviorReport,
+    {
+      suiteTitle: "Cloudflare API Worker",
+      testFilePath: path.join("cloudflare", "api-worker.test.ts"),
+      testTitles: integrationTestTitles
+    }
+  );
+  const workerAst = ts.createSourceFile(
+    "cloudflare/api-worker.ts",
+    apiWorkerSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const writeModelAst = ts.createSourceFile(
+    "cloudflare/api-worker/curriculumWriteModel.ts",
+    curriculumWriteModelSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const primitivesAst = ts.createSourceFile(
+    "cloudflare/api-worker/curriculumStandardPrimitives.ts",
+    curriculumStandardPrimitivesSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const moduleSemanticDigest = semanticTypescriptSourceDigest(
+    curriculumStandardPrimitivesSource,
+    "cloudflare/api-worker/curriculumStandardPrimitives.ts"
+  );
+  const expectedDeclarationDigests = {
+    WorkerCurriculumStandardInput:
+      "3247b5b26f3e19037aea8d80af7f38885bd7e04947bffe2513fde6aac9b51d7a",
+    curriculumStandardSubjects:
+      "4a9a973f37ff65bb088026fba86d4229d2bd94bda7611ee6a2db016bd1da522d",
+    curriculumStandardSafeText:
+      "b0522d541db4cdf84608f80f67f24fd215129512f41e47917ca6978324d2edd0",
+    normalizeCurriculumStandardCode:
+      "1aeb25ad5b87d5ee01ede029e8b7e9df80946b6f26bd5f4087922351d124f39c",
+    curriculumStandardInputFromRequest:
+      "75e4dfeced39a2f251d53ef85e7ed3bf4d788706cc9ab52d761fa77b28a3c459"
+  };
+  const printer = ts.createPrinter({
+    newLine: ts.NewLineKind.LineFeed,
+    removeComments: true
+  });
+
+  function declarationFor(name) {
+    return primitivesAst.statements.find((statement) => {
+      if (
+        (ts.isFunctionDeclaration(statement) || ts.isTypeAliasDeclaration(statement)) &&
+        statement.name?.text === name
+      ) return true;
+      return ts.isVariableStatement(statement) &&
+        statement.declarationList.declarations.some(
+          (declaration) => ts.isIdentifier(declaration.name) && declaration.name.text === name
+        );
+    });
+  }
+
+  function declarationDigest(name) {
+    const declaration = declarationFor(name);
+    if (!declaration) return undefined;
+    return createHash("sha256")
+      .update(
+        printer
+          .printNode(ts.EmitHint.Unspecified, declaration, primitivesAst)
+          .replace(/^export /, "")
+      )
+      .digest("hex");
+  }
+
+  const localBindingWriteReferences = Object.fromEntries(
+    [
+      parserName,
+      "curriculumStandardSafeText",
+      "curriculumStandardSubjects",
+      "normalizeCurriculumStandardCode"
+    ].map((binding) => [binding, bindingWriteReferences(primitivesAst, binding)])
+  );
+  const importedBindingWriteReferences = Object.fromEntries(
+    [
+      "approvalSubmissionSubjects",
+      "isRecord",
+      "workerPathParamPattern",
+      "WorkerAuthorizationError"
+    ].map((binding) => [binding, bindingWriteReferences(primitivesAst, binding)])
+  );
+  const workerBindingWriteReferences = Object.fromEntries(
+    [parserName, "normalizeCurriculumStandardCode"].map((binding) => [
+      binding,
+      bindingWriteReferences(workerAst, binding)
+    ])
+  );
+  const helperCallCounts = {
+    curriculumStandardSafeText: 0,
+    isRecord: 0,
+    normalizeCurriculumStandardCode: 0
+  };
+  const subjectHasCalls = [];
+  const subjectMutationCalls = [];
+
+  function collectPrimitiveCallEvidence(node) {
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      Object.prototype.hasOwnProperty.call(helperCallCounts, node.expression.text)
+    ) helperCallCounts[node.expression.text] += 1;
+    if (
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      ts.isIdentifier(node.expression.expression) &&
+      node.expression.expression.text === "curriculumStandardSubjects"
+    ) {
+      if (node.expression.name.text === "has") subjectHasCalls.push("has");
+      if (["add", "delete", "clear"].includes(node.expression.name.text)) {
+        subjectMutationCalls.push(node.expression.name.text);
+      }
+    }
+    ts.forEachChild(node, collectPrimitiveCallEvidence);
+  }
+  collectPrimitiveCallEvidence(primitivesAst);
+
+  const inputTypeOwnershipEvidence = canonicalCloudflareTypeOwnershipEvidence({
+    canonicalModulePath: path.join(
+      "cloudflare",
+      "api-worker",
+      "curriculumStandardPrimitives.ts"
+    ),
+    consumerTypeUseSites: {
+      [path.join("cloudflare", "api-worker", "curriculumWriteModel.ts")]: [
+        "FunctionDeclaration:createCurriculumWriteModel#implementation/TypeLiteral/MethodSignature:createCurriculumStandardInPostgres#signature/Parameter:input/TypeLiteral/PropertySignature:requestBody",
+        "FunctionDeclaration:createCurriculumWriteModel#implementation/TypeLiteral/MethodSignature:updateCurriculumStandardInPostgres#signature/Parameter:input/TypeLiteral/PropertySignature:requestBody",
+        "FunctionDeclaration:createCurriculumWriteModel#implementation/Block/FunctionDeclaration:applyWorkerCurriculumStandardUpdate#implementation/Parameter:input/TypeLiteral/PropertySignature:request",
+        "FunctionDeclaration:createCurriculumWriteModel#implementation/Block/FunctionDeclaration:createWorkerCurriculumStandard#implementation/Parameter:input/TypeLiteral/PropertySignature:requestBody",
+        "FunctionDeclaration:createCurriculumWriteModel#implementation/Block/FunctionDeclaration:createCurriculumStandardInPostgres#implementation/Parameter:input/TypeLiteral/PropertySignature:requestBody",
+        "FunctionDeclaration:createCurriculumWriteModel#implementation/Block/FunctionDeclaration:updateCurriculumStandardInPostgres#implementation/Parameter:input/TypeLiteral/PropertySignature:requestBody"
+      ]
+    },
+    typeName: "WorkerCurriculumStandardInput",
+    wrappedConsumerTypeUseSites: {}
+  });
+
+  function exactInputTypeReExportEvidence(source) {
+    const canonicalFileName = path.resolve(
+      rootDir,
+      "cloudflare",
+      "api-worker",
+      "curriculumStandardPrimitives.ts"
+    );
+    const consumerFileName = path.resolve(
+      rootDir,
+      "cloudflare",
+      "api-worker",
+      "curriculumWriteModel.ts"
+    );
+    const compilerOptions = {
+      module: ts.ModuleKind.ESNext,
+      moduleResolution: ts.ModuleResolutionKind.Node10,
+      noLib: true,
+      target: ts.ScriptTarget.Latest
+    };
+    const sourceByFileName = new Map([
+      [canonicalFileName, curriculumStandardPrimitivesSource],
+      [consumerFileName, source]
+    ]);
+    const compilerHost = ts.createCompilerHost(compilerOptions, true);
+    compilerHost.fileExists = (candidate) => sourceByFileName.has(path.resolve(candidate));
+    compilerHost.readFile = (candidate) => sourceByFileName.get(path.resolve(candidate));
+    compilerHost.getSourceFile = (candidate, languageVersion) => {
+      const normalized = path.resolve(candidate);
+      const sourceText = sourceByFileName.get(normalized);
+      return sourceText === undefined
+        ? undefined
+        : ts.createSourceFile(normalized, sourceText, languageVersion, true, ts.ScriptKind.TS);
+    };
+    compilerHost.writeFile = () => {};
+    const program = ts.createProgram(
+      [canonicalFileName, consumerFileName],
+      compilerOptions,
+      compilerHost
+    );
+    const canonicalSourceFile = program.getSourceFile(canonicalFileName);
+    const consumerSourceFile = program.getSourceFile(consumerFileName);
+    if (!canonicalSourceFile || !consumerSourceFile) {
+      return { reason: "source_file_missing", valid: false };
+    }
+    const checker = program.getTypeChecker();
+    const canonicalDeclarations = canonicalSourceFile.statements.filter(
+      (statement) =>
+        ts.isTypeAliasDeclaration(statement) &&
+        statement.name.text === "WorkerCurriculumStandardInput"
+    );
+    const canonicalSymbol = canonicalDeclarations.length === 1
+      ? checker.getSymbolAtLocation(canonicalDeclarations[0].name)
+      : undefined;
+    const exportDeclarations = consumerSourceFile.statements.filter(
+      (statement) =>
+        ts.isExportDeclaration(statement) &&
+        statement.moduleSpecifier &&
+        ts.isStringLiteral(statement.moduleSpecifier) &&
+        statement.moduleSpecifier.text === "./curriculumStandardPrimitives" &&
+        statement.exportClause &&
+        ts.isNamedExports(statement.exportClause)
+    );
+    const matchingSpecifiers = exportDeclarations.flatMap((statement) =>
+      statement.exportClause.elements.filter(
+        (element) =>
+          (statement.isTypeOnly || element.isTypeOnly) &&
+          !element.propertyName &&
+          element.name.text === "WorkerCurriculumStandardInput"
+      )
+    );
+    const exportedSymbol = matchingSpecifiers.length === 1
+      ? checker.getSymbolAtLocation(matchingSpecifiers[0].name)
+      : undefined;
+    const resolvedExportSymbol =
+      exportedSymbol && (exportedSymbol.flags & ts.SymbolFlags.Alias) !== 0
+        ? checker.getAliasedSymbol(exportedSymbol)
+        : exportedSymbol;
+    const parseDiagnostics = [
+      ...program.getSyntacticDiagnostics(canonicalSourceFile),
+      ...program.getSyntacticDiagnostics(consumerSourceFile)
+    ];
+    return {
+      canonicalDeclarationCount: canonicalDeclarations.length,
+      exportDeclarationCount: exportDeclarations.length,
+      matchingSpecifierCount: matchingSpecifiers.length,
+      parseDiagnostics: parseDiagnostics.length,
+      resolvesToCanonicalSymbol:
+        Boolean(canonicalSymbol) && resolvedExportSymbol === canonicalSymbol,
+      valid:
+        parseDiagnostics.length === 0 &&
+        canonicalDeclarations.length === 1 &&
+        exportDeclarations.length === 1 &&
+        matchingSpecifiers.length === 1 &&
+        Boolean(canonicalSymbol) &&
+        resolvedExportSymbol === canonicalSymbol
+    };
+  }
+
+  const inputTypeReExportEvidence = exactInputTypeReExportEvidence(
+    curriculumWriteModelSource
+  );
+  const inputTypeReExportSelfTest = (() => {
+    const marker =
+      "export type { WorkerCurriculumStandardInput } from \"./curriculumStandardPrimitives\";";
+    const commentedSource = curriculumWriteModelSource.replace(marker, `// ${marker}`);
+    const aliasedSource = curriculumWriteModelSource.replace(
+      marker,
+      "export type { WorkerCurriculumStandardInput as CurriculumInput } from \"./curriculumStandardPrimitives\";"
+    );
+    return (
+      commentedSource !== curriculumWriteModelSource &&
+      aliasedSource !== curriculumWriteModelSource &&
+      !exactInputTypeReExportEvidence(commentedSource).valid &&
+      !exactInputTypeReExportEvidence(aliasedSource).valid
+    );
+  })();
+
+  function importedCallEvidence(input) {
+    const fileName = path.resolve(rootDir, input.fileName);
+    const compilerOptions = {
+      module: ts.ModuleKind.ESNext,
+      noLib: true,
+      noResolve: true,
+      target: ts.ScriptTarget.Latest
+    };
+    const compilerHost = ts.createCompilerHost(compilerOptions, true);
+    compilerHost.fileExists = (candidate) => path.resolve(candidate) === fileName;
+    compilerHost.readFile = (candidate) =>
+      path.resolve(candidate) === fileName ? input.source : undefined;
+    compilerHost.getSourceFile = (candidate, languageVersion) =>
+      path.resolve(candidate) === fileName
+        ? ts.createSourceFile(candidate, input.source, languageVersion, true, ts.ScriptKind.TS)
+        : undefined;
+    compilerHost.writeFile = () => {};
+    const program = ts.createProgram([fileName], compilerOptions, compilerHost);
+    const sourceFile = program.getSourceFile(fileName);
+    if (!sourceFile) return { reason: "source_file_missing", valid: false };
+    const checker = program.getTypeChecker();
+    const declarations = [];
+    for (const statement of sourceFile.statements) {
+      if (
+        !ts.isImportDeclaration(statement) ||
+        !ts.isStringLiteral(statement.moduleSpecifier) ||
+        statement.moduleSpecifier.text !== input.modulePath ||
+        !statement.importClause ||
+        statement.importClause.isTypeOnly ||
+        !statement.importClause.namedBindings ||
+        !ts.isNamedImports(statement.importClause.namedBindings)
+      ) continue;
+      for (const specifier of statement.importClause.namedBindings.elements) {
+        if (
+          !specifier.isTypeOnly &&
+          !specifier.propertyName &&
+          specifier.name.text === input.binding
+        ) declarations.push(specifier.name);
+      }
+    }
+    const targetSymbol = declarations.length === 1
+      ? checker.getSymbolAtLocation(declarations[0])
+      : undefined;
+    const boundCalls = [];
+    const shadowedCalls = [];
+
+    function enclosingTestTitle(node) {
+      let current = node.parent;
+      while (current) {
+        if (
+          ts.isCallExpression(current) &&
+          ts.isIdentifier(current.expression) &&
+          current.expression.text === "it" &&
+          current.arguments[0] &&
+          ts.isStringLiteral(current.arguments[0])
+        ) return current.arguments[0].text;
+        current = current.parent;
+      }
+      return undefined;
+    }
+
+    function visit(node) {
+      if (
+        ts.isCallExpression(node) &&
+        ts.isIdentifier(node.expression) &&
+        node.expression.text === input.binding
+      ) {
+        const title = enclosingTestTitle(node);
+        if (!input.testTitles || input.testTitles.includes(title)) {
+          if (targetSymbol && checker.getSymbolAtLocation(node.expression) === targetSymbol) {
+            boundCalls.push(title ?? "top_level");
+          } else {
+            shadowedCalls.push(title ?? "top_level");
+          }
+        }
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(sourceFile);
+    boundCalls.sort();
+    shadowedCalls.sort();
+    return {
+      boundCalls,
+      parseDiagnostics: program.getSyntacticDiagnostics(sourceFile).length,
+      shadowedCalls,
+      targetDeclarationCount: declarations.length,
+      valid:
+        program.getSyntacticDiagnostics(sourceFile).length === 0 &&
+        declarations.length === 1 &&
+        Boolean(targetSymbol) &&
+        shadowedCalls.length === 0
+    };
+  }
+
+  const integrationProductionAppCallEvidence = importedCallEvidence({
+    binding: "createApiWorkerApp",
+    fileName: path.join("cloudflare", "api-worker.test.ts"),
+    modulePath: "./api-worker",
+    source: apiWorkerTestSource,
+    testTitles: integrationTestTitles
+  });
+
+  function normalizeInjectionEvidence(source) {
+    const fileName = path.resolve(rootDir, "cloudflare", "api-worker.ts");
+    const compilerOptions = {
+      module: ts.ModuleKind.ESNext,
+      noLib: true,
+      noResolve: true,
+      target: ts.ScriptTarget.Latest
+    };
+    const compilerHost = ts.createCompilerHost(compilerOptions, true);
+    compilerHost.fileExists = (candidate) => path.resolve(candidate) === fileName;
+    compilerHost.readFile = (candidate) =>
+      path.resolve(candidate) === fileName ? source : undefined;
+    compilerHost.getSourceFile = (candidate, languageVersion) =>
+      path.resolve(candidate) === fileName
+        ? ts.createSourceFile(candidate, source, languageVersion, true, ts.ScriptKind.TS)
+        : undefined;
+    compilerHost.writeFile = () => {};
+    const program = ts.createProgram([fileName], compilerOptions, compilerHost);
+    const sourceFile = program.getSourceFile(fileName);
+    if (!sourceFile) return { reason: "source_file_missing", valid: false };
+    const checker = program.getTypeChecker();
+
+    function exactImportSymbol(modulePath, binding) {
+      const declarations = [];
+      for (const statement of sourceFile.statements) {
+        if (
+          !ts.isImportDeclaration(statement) ||
+          !ts.isStringLiteral(statement.moduleSpecifier) ||
+          statement.moduleSpecifier.text !== modulePath ||
+          !statement.importClause ||
+          statement.importClause.isTypeOnly ||
+          !statement.importClause.namedBindings ||
+          !ts.isNamedImports(statement.importClause.namedBindings)
+        ) continue;
+        for (const specifier of statement.importClause.namedBindings.elements) {
+          if (
+            !specifier.isTypeOnly &&
+            !specifier.propertyName &&
+            specifier.name.text === binding
+          ) declarations.push(specifier.name);
+        }
+      }
+      return {
+        declarationCount: declarations.length,
+        symbol: declarations.length === 1
+          ? checker.getSymbolAtLocation(declarations[0])
+          : undefined
+      };
+    }
+
+    const factoryImport = exactImportSymbol(
+      "./api-worker/curriculumWriteModel",
+      "createCurriculumWriteModel"
+    );
+    const normalizeImport = exactImportSymbol(
+      parserModulePath,
+      "normalizeCurriculumStandardCode"
+    );
+    const factoryCalls = [];
+    let normalizeReferenceCount = 0;
+
+    function referenceSymbol(identifier) {
+      if (
+        ts.isShorthandPropertyAssignment(identifier.parent) &&
+        identifier.parent.name === identifier
+      ) {
+        return checker.getShorthandAssignmentValueSymbol(identifier.parent);
+      }
+      return checker.getSymbolAtLocation(identifier);
+    }
+
+    function visit(node) {
+      if (
+        ts.isIdentifier(node) &&
+        normalizeImport.symbol &&
+        referenceSymbol(node) === normalizeImport.symbol &&
+        !ts.isImportSpecifier(node.parent)
+      ) normalizeReferenceCount += 1;
+      if (
+        ts.isCallExpression(node) &&
+        ts.isIdentifier(node.expression) &&
+        factoryImport.symbol &&
+        checker.getSymbolAtLocation(node.expression) === factoryImport.symbol
+      ) factoryCalls.push(node);
+      ts.forEachChild(node, visit);
+    }
+    visit(sourceFile);
+    const argument = factoryCalls.length === 1 ? factoryCalls[0].arguments[0] : undefined;
+    const properties = argument && ts.isObjectLiteralExpression(argument)
+      ? argument.properties.filter((property) => {
+          if (ts.isSpreadAssignment(property) || ts.isComputedPropertyName(property.name)) {
+            return true;
+          }
+          return Boolean(
+            property.name &&
+            (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) &&
+            property.name.text === "normalizeCurriculumStandardCode"
+          );
+        })
+      : [];
+    const property = properties.length === 1 ? properties[0] : undefined;
+    const exactProperty = Boolean(
+      property &&
+      ts.isShorthandPropertyAssignment(property) &&
+      normalizeImport.symbol &&
+      checker.getShorthandAssignmentValueSymbol(property) === normalizeImport.symbol
+    );
+    return {
+      exactProperty,
+      factoryCallCount: factoryCalls.length,
+      factoryImportDeclarationCount: factoryImport.declarationCount,
+      normalizeImportDeclarationCount: normalizeImport.declarationCount,
+      normalizeReferenceCount,
+      parseDiagnostics: program.getSyntacticDiagnostics(sourceFile).length,
+      propertyCount: properties.length,
+      valid:
+        program.getSyntacticDiagnostics(sourceFile).length === 0 &&
+        factoryImport.declarationCount === 1 &&
+        normalizeImport.declarationCount === 1 &&
+        factoryCalls.length === 1 &&
+        properties.length === 1 &&
+        exactProperty &&
+        normalizeReferenceCount === 1
+    };
+  }
+
+  const normalizeHelperInjectionEvidence = normalizeInjectionEvidence(apiWorkerSource);
+  const normalizeHelperInjectionSelfTest = (() => {
+    const marker = "  normalizeCurriculumStandardCode,";
+    const mutatedSource = apiWorkerSource.replace(
+      marker,
+      "  normalizeCurriculumStandardCode: (code) => code,"
+    );
+    return mutatedSource !== apiWorkerSource &&
+      !normalizeInjectionEvidence(mutatedSource).valid;
+  })();
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingPrimitivesFragments = requiredPrimitivesFragments.filter(
+    (fragment) => !curriculumStandardPrimitivesSource.includes(fragment)
+  );
+  const missingWriteModelFragments = requiredWriteModelFragments.filter(
+    (fragment) => !curriculumWriteModelSource.includes(fragment)
+  );
+  const unsafeWriteModelFragments = forbiddenWriteModelFragments.filter((fragment) =>
+    curriculumWriteModelSource.includes(fragment)
+  );
+  const astFailures = [];
+
+  if (workerAst.parseDiagnostics.length) astFailures.push("worker_parse_diagnostics");
+  if (writeModelAst.parseDiagnostics.length) astFailures.push("write_model_parse_diagnostics");
+  if (primitivesAst.parseDiagnostics.length) astFailures.push("primitives_parse_diagnostics");
+  if (
+    moduleSemanticDigest !==
+    "35314967fcfb0d732cd705ab0240d6d87a12e0a31786b56e25954cec3a07d753"
+  ) astFailures.push("primitive_module_semantic_digest_mismatch");
+  for (const [name, expectedDigest] of Object.entries(expectedDeclarationDigests)) {
+    if (declarationDigest(name) !== expectedDigest) {
+      astFailures.push(`declaration_digest_mismatch:${name}`);
+    }
+  }
+  for (const [binding, references] of Object.entries(localBindingWriteReferences)) {
+    if (references.length) astFailures.push(`local_binding_write_detected:${binding}`);
+  }
+  for (const [binding, references] of Object.entries(importedBindingWriteReferences)) {
+    if (references.length) astFailures.push(`imported_binding_write_detected:${binding}`);
+  }
+  for (const [binding, references] of Object.entries(workerBindingWriteReferences)) {
+    if (references.length) astFailures.push(`worker_binding_write_detected:${binding}`);
+  }
+  if (!bindingWriteReferencesSelfTest()) {
+    astFailures.push("binding_write_reference_self_test_failed");
+  }
+  if (
+    !inputTypeOwnershipEvidence.valid ||
+    inputTypeOwnershipEvidence.canonicalReferenceCount !== 10
+  ) {
+    astFailures.push("canonical_input_type_ownership_invalid");
+  }
+  if (!inputTypeReExportEvidence.valid) {
+    astFailures.push("canonical_input_type_reexport_invalid");
+  }
+  if (!inputTypeReExportSelfTest) {
+    astFailures.push("canonical_input_type_reexport_self_test_failed");
+  }
+  if (
+    JSON.stringify(helperCallCounts) !==
+    JSON.stringify({
+      curriculumStandardSafeText: 5,
+      isRecord: 1,
+      normalizeCurriculumStandardCode: 1
+    })
+  ) astFailures.push("helper_call_counts_invalid");
+  if (JSON.stringify(subjectHasCalls) !== JSON.stringify(["has"])) {
+    astFailures.push("subject_vocabulary_has_calls_invalid");
+  }
+  if (subjectMutationCalls.length) astFailures.push("subject_vocabulary_mutation_detected");
+  if (!normalizeHelperInjectionEvidence.valid) {
+    astFailures.push("normalize_helper_injection_invalid");
+  }
+  if (!normalizeHelperInjectionSelfTest) {
+    astFailures.push("normalize_helper_injection_self_test_failed");
+  }
+  if (!testDeclarationEvidence.valid) astFailures.push("direct_test_declaration_invalid");
+  if (!testExecutionEvidence.valid) astFailures.push("direct_test_execution_invalid");
+  if (!integrationTestDigestEvidence.valid) {
+    astFailures.push("integration_test_digest_or_vitest_binding_invalid");
+  }
+  if (!integrationTestExecutionEvidence.valid) {
+    astFailures.push("integration_test_execution_invalid");
+  }
+  if (
+    !integrationProductionAppCallEvidence.valid ||
+    JSON.stringify(integrationProductionAppCallEvidence.boundCalls) !==
+      JSON.stringify([...integrationTestTitles].sort())
+  ) astFailures.push("integration_production_app_symbol_calls_invalid");
+
+  const routeWiringInput = {
+    optionName: "inputFromRequest",
+    parserImportBindings: [parserName, "normalizeCurriculumStandardCode"],
+    parserModulePath,
+    parserName,
+    registrarModulePath: "./api-worker/curriculumStandardWriteRoutes",
+    registrarName: "registerWorkerCurriculumStandardWriteRoutes"
+  };
+  if (!hasExactWorkerRouteParserWiring(apiWorkerSource, routeWiringInput)) {
+    astFailures.push("route_wiring_missing");
+  }
+  const fixtureImports =
+    `import { registerWorkerCurriculumStandardWriteRoutes } from "./api-worker/curriculumStandardWriteRoutes";\n` +
+    `import { curriculumStandardInputFromRequest, normalizeCurriculumStandardCode } from "./api-worker/curriculumStandardPrimitives";`;
+  const validProperty = "inputFromRequest: curriculumStandardInputFromRequest";
+  const invalidRouteFixtures = [
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerCurriculumStandardWriteRoutes(app, { inputFromRequest: wrongParser }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerCurriculumStandardWriteRoutes(app, { inputFromRequest: condition ? curriculumStandardInputFromRequest : wrongParser }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerCurriculumStandardWriteRoutes(app, { ${validProperty} }); registerWorkerCurriculumStandardWriteRoutes(app, { ${validProperty} }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerCurriculumStandardWriteRoutes(app, { ${validProperty}, ...{ inputFromRequest: wrongParser } }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerCurriculumStandardWriteRoutes(app, { ${validProperty}, ["inputFrom" + "Request"]: wrongParser }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerCurriculumStandardWriteRoutes(app, { ${validProperty}, "inputFromRequest": wrongParser }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; const inputFromRequest = curriculumStandardInputFromRequest; registerWorkerCurriculumStandardWriteRoutes(app, { inputFromRequest }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerCurriculumStandardWriteRoutes(app, { inputFromRequest(request) { return curriculumStandardInputFromRequest(request); } }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; if (false) { registerWorkerCurriculumStandardWriteRoutes(app, { ${validProperty} }); } return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; return app; registerWorkerCurriculumStandardWriteRoutes(app, { ${validProperty} }); }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; curriculumStandardInputFromRequest(new Request("https://example.test")); registerWorkerCurriculumStandardWriteRoutes(app, { ${validProperty} }); return app; }`,
+    `import * as routes from "./api-worker/curriculumStandardWriteRoutes";\nimport * as parsers from "./api-worker/curriculumStandardPrimitives";\nfunction createApiWorkerApp() { const app = {}; routes.registerWorkerCurriculumStandardWriteRoutes(app, { inputFromRequest: parsers.curriculumStandardInputFromRequest }); return app; }`,
+    `async function createApiWorkerApp() { const app = {}; const routes = await import("./api-worker/curriculumStandardWriteRoutes"); const parsers = await import("./api-worker/curriculumStandardPrimitives"); routes.registerWorkerCurriculumStandardWriteRoutes(app, { inputFromRequest: parsers.curriculumStandardInputFromRequest }); return app; }`,
+    `import { registerWorkerCurriculumStandardWriteRoutes as register } from "./api-worker/curriculumStandardWriteRoutes";\nimport { curriculumStandardInputFromRequest as parser } from "./api-worker/curriculumStandardPrimitives";\nfunction createApiWorkerApp() { const app = {}; register(app, { inputFromRequest: parser }); return app; }`,
+    `import { registerWorkerCurriculumStandardWriteRoutes } from "./api-worker/../api-worker/curriculumStandardWriteRoutes";\nimport { curriculumStandardInputFromRequest, normalizeCurriculumStandardCode } from "./api-worker/../api-worker/curriculumStandardPrimitives";\nfunction createApiWorkerApp() { const app = {}; registerWorkerCurriculumStandardWriteRoutes(app, { ${validProperty} }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; throw new Error("blocked"); registerWorkerCurriculumStandardWriteRoutes(app, { ${validProperty} }); return app; }`,
+    `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerCurriculumStandardWriteRoutes(app, { ${validProperty} }); throw new Error("blocked"); return app; }`
+  ];
+  for (const source of invalidRouteFixtures) {
+    if (hasExactWorkerRouteParserWiring(source, routeWiringInput)) {
+      astFailures.push("route_wiring_negative_fixture_false_positive");
+    }
+  }
+  const registrarCallGraph = routeRegistrarCallGraphEvidence({
+    registrarExportName: "registerWorkerCurriculumStandardWriteRoutes",
+    registrarModuleFileName: "curriculumStandardWriteRoutes.ts"
+  });
+  if (!registrarCallGraph.valid) {
+    astFailures.push(
+      `registrar_call_graph_invalid:${registrarCallGraph.callSites.length}:${registrarCallGraph.valueReferences.length}:${registrarCallGraph.moduleReferences.length}:${registrarCallGraph.unexpectedModuleReferences.length}:${registrarCallGraph.dynamicModuleAccesses.length}:${registrarCallGraph.forbiddenRequireReferences.length}`
+    );
+  }
+
+  if (
+    astFailures.length ||
+    missingWorkerFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingPrimitivesFragments.length ||
+    missingWriteModelFragments.length ||
+    unsafeWriteModelFragments.length
+  ) {
+    return failed(
+      "cloudflare-api-worker-curriculum-standard-primitives-boundary",
+      {
+        astFailures,
+        helperCallCounts,
+        importedBindingWriteReferences,
+        inputTypeOwnershipEvidence,
+        inputTypeReExportEvidence,
+        inputTypeReExportSelfTest,
+        integrationProductionAppCallEvidence,
+        integrationTestDigestEvidence,
+        integrationTestExecutionEvidence,
+        localBindingWriteReferences,
+        missingPrimitivesFragments,
+        missingWorkerFragments,
+        missingWriteModelFragments,
+        moduleSemanticDigest,
+        normalizeHelperInjectionEvidence,
+        normalizeHelperInjectionSelfTest,
+        registrarCallGraph,
+        subjectHasCalls,
+        subjectMutationCalls,
+        testDeclarationEvidence,
+        testExecutionEvidence,
+        unsafeWorkerFragments,
+        unsafeWriteModelFragments,
+        workerBindingWriteReferences
+      }
+    );
+  }
+
+  return passed(
+    "cloudflare-api-worker-curriculum-standard-primitives-boundary",
+    {
+      astValidated: true,
+      canonicalInputReferencesValidated:
+        inputTypeOwnershipEvidence.canonicalReferenceCount,
+      canonicalInputTypeReExportSelfTestValidated: inputTypeReExportSelfTest,
+      declarationDigests: Object.keys(expectedDeclarationDigests).length,
+      directTestsValidated: testExecutionEvidence.executedTestCount,
+      integrationProductionAppCallsValidated:
+        integrationProductionAppCallEvidence.boundCalls.length,
+      integrationTestsValidated: integrationTestExecutionEvidence.executedTestCount,
+      moduleSemanticDigest,
+      normalizeHelperInjectionSelfTestValidated: normalizeHelperInjectionSelfTest,
+      registrarCallSites: registrarCallGraph.callSites.length,
+      registrarModuleReferences: registrarCallGraph.moduleReferences.length,
+      registrarValueReferences: registrarCallGraph.valueReferences.length,
+      routeWiringNegativeFixtures: invalidRouteFixtures.length,
+      module: path.relative(rootDir, apiWorkerCurriculumStandardPrimitivesPath),
+      tests: path.relative(rootDir, apiWorkerCurriculumStandardPrimitivesTestPath)
+    }
+  );
 }
 
 function checkApiWorkerRosterOperationsWriteModelBoundary(
@@ -32367,6 +33167,8 @@ async function main() {
     apiWorkerLmsSyncRetryPrimitivesTestSource,
     apiWorkerApprovalsWriteModelSource,
     apiWorkerCurriculumWriteModelSource,
+    apiWorkerCurriculumStandardPrimitivesSource,
+    apiWorkerCurriculumStandardPrimitivesTestSource,
     apiWorkerRosterOperationsWriteModelSource,
     apiWorkerRosterImportIssuePrimitivesSource,
     apiWorkerRosterImportIssuePrimitivesTestSource,
@@ -32715,6 +33517,8 @@ async function main() {
       fs.readFile(apiWorkerLmsSyncRetryPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerApprovalsWriteModelPath, "utf8"),
       fs.readFile(apiWorkerCurriculumWriteModelPath, "utf8"),
+      fs.readFile(apiWorkerCurriculumStandardPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerCurriculumStandardPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerRosterOperationsWriteModelPath, "utf8"),
       fs.readFile(apiWorkerRosterImportIssuePrimitivesPath, "utf8"),
       fs.readFile(apiWorkerRosterImportIssuePrimitivesTestPath, "utf8"),
@@ -33755,6 +34559,14 @@ async function main() {
     checkApiWorkerCurriculumWriteModelBoundary(
       apiWorkerSource,
       apiWorkerCurriculumWriteModelSource
+    ),
+    checkApiWorkerCurriculumStandardPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerCurriculumWriteModelSource,
+      apiWorkerCurriculumStandardPrimitivesSource,
+      apiWorkerCurriculumStandardPrimitivesTestSource,
+      apiWorkerTestSource,
+      behaviorReport
     ),
     checkApiWorkerRosterOperationsWriteModelBoundary(
       apiWorkerSource,

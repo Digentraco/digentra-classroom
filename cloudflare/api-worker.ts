@@ -161,6 +161,10 @@ import { generateResourceInputFromRequest } from "./api-worker/generateResourceP
 import { generatedResourceHistoryLimitFromRequest } from "./api-worker/generatedResourceHistoryQueryPrimitives";
 import { registerWorkerCompliancePolicyWriteRoutes } from "./api-worker/compliancePolicyWriteRoutes";
 import { registerWorkerCurriculumStandardWriteRoutes } from "./api-worker/curriculumStandardWriteRoutes";
+import {
+  curriculumStandardInputFromRequest,
+  normalizeCurriculumStandardCode
+} from "./api-worker/curriculumStandardPrimitives";
 import { registerWorkerCustomerSuccessMilestoneWriteRoutes } from "./api-worker/customerSuccessMilestoneWriteRoutes";
 import { registerWorkerTenantHealthReviewWriteRoutes } from "./api-worker/tenantHealthReviewWriteRoutes";
 import { registerWorkerDataExportCreateWriteRoutes } from "./api-worker/dataExportCreateWriteRoutes";
@@ -1308,13 +1312,6 @@ type WorkerCurriculumStandard = {
   strand?: string;
   subject: string;
   tenantId?: string;
-};
-type WorkerCurriculumStandardInput = {
-  code: string;
-  description: string;
-  gradeBand: string;
-  strand?: string;
-  subject: string;
 };
 type WorkerCurriculumCoverageReport = {
   assessedStandards: number;
@@ -2975,7 +2972,6 @@ const approvalRequestTypes = new Set<ApprovalRequestType>([
   "template_version",
   "session_policy_exception"
 ]);
-const curriculumStandardSubjects = approvalSubmissionSubjects;
 const adminNotificationSeverities = new Set<WorkerAdminNotificationSeverity>([
   "info",
   "warning",
@@ -8102,107 +8098,6 @@ function validatedCustomerSuccessMilestoneId(value: string | undefined): string 
   } catch {
     return undefined;
   }
-}
-
-function curriculumStandardSafeText(
-  value: unknown,
-  maxLength: number
-): string | undefined {
-  if (typeof value !== "string") {
-    return undefined;
-  }
-
-  const trimmed = value.trim();
-
-  if (
-    !trimmed ||
-    trimmed.length > maxLength ||
-    /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(trimmed)
-  ) {
-    return undefined;
-  }
-
-  return trimmed;
-}
-
-function normalizeCurriculumStandardCode(code: string): string {
-  return code.trim().toUpperCase();
-}
-
-async function curriculumStandardInputFromRequest(
-  request: Request
-): Promise<WorkerCurriculumStandardInput> {
-  const contentLength = request.headers.get("Content-Length");
-
-  if (contentLength && Number(contentLength) > 8192) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
-
-  if (contentType && !contentType.includes("application/json")) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const rawBody = await request.text();
-
-  if (rawBody.length > 8192) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  let parsed: unknown;
-
-  try {
-    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
-  } catch {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (!isRecord(parsed)) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const keys = Object.keys(parsed);
-
-  if (
-    keys.some((key) =>
-      key !== "code" &&
-      key !== "description" &&
-      key !== "gradeBand" &&
-      key !== "strand" &&
-      key !== "subject"
-    )
-  ) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const code = curriculumStandardSafeText(parsed.code, 80);
-  const description = curriculumStandardSafeText(parsed.description, 1000);
-  const gradeBand = curriculumStandardSafeText(parsed.gradeBand, 80);
-  const strand = parsed.strand === undefined
-    ? undefined
-    : curriculumStandardSafeText(parsed.strand, 120);
-  const subject = curriculumStandardSafeText(parsed.subject, 80);
-
-  if (
-    !code ||
-    !workerPathParamPattern.test(code) ||
-    !description ||
-    !gradeBand ||
-    (parsed.strand !== undefined && !strand) ||
-    !subject ||
-    !curriculumStandardSubjects.has(subject)
-  ) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  return {
-    code: normalizeCurriculumStandardCode(code),
-    description,
-    gradeBand,
-    ...(strand ? { strand } : {}),
-    subject
-  };
 }
 
 function workerInvitationEmail(value: unknown): string {

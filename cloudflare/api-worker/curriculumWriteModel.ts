@@ -1,7 +1,10 @@
 import type { QueryResultRow } from "pg";
 import { sha256Hex } from "./cryptoPrimitives";
+import type { WorkerCurriculumStandardInput } from "./curriculumStandardPrimitives";
 import type { PostgresClientLike } from "./postgresTransaction";
 import { withWorkerPostgresTransaction } from "./postgresTransaction";
+
+export type { WorkerCurriculumStandardInput } from "./curriculumStandardPrimitives";
 
 /**
  * Slice S21 (`curriculumWriteModel.ts`), the final slice of Wave 4,
@@ -21,12 +24,10 @@ import { withWorkerPostgresTransaction } from "./postgresTransaction";
  * contiguous deletion range each, and a full-file usage count showing
  * zero other call sites for any of the six.
  *
- * Three dependencies stay in the monolith and are injected because they
- * are genuinely shared:
- * - `normalizeCurriculumStandardCode` is also used by the still-inline
- *   route-parser function `curriculumStandardInputFromRequest` (request
- *   body validation), confirmed by its definition site sitting in the
- *   route-parser section, not this cluster.
+ * Shared dependencies remain injected because they cross runtime boundaries:
+ * - `normalizeCurriculumStandardCode` is owned by
+ *   `curriculumStandardPrimitives.ts` and is also used by its request parser;
+ *   the Worker composition root preserves the existing dependency injection.
  * - `curriculumStandardFromRow` and the `WorkerCurriculumStandard`/
  *   `CurriculumStandardRow` type shapes are also used by the still-inline
  *   `readCurriculumCoverageFromPostgres` read-only reporting flow
@@ -45,14 +46,6 @@ export type WorkerCurriculumStandard = {
   strand?: string;
   subject: string;
   tenantId?: string;
-};
-
-export type WorkerCurriculumStandardInput = {
-  code: string;
-  description: string;
-  gradeBand: string;
-  strand?: string;
-  subject: string;
 };
 
 export type OperationalRecordDigestRow = QueryResultRow & {
