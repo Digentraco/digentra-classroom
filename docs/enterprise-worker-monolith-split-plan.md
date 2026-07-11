@@ -93,7 +93,7 @@ authority work, and feature-parallelization rules are consolidated in
 The route layer is done. This plan is exclusively about the **command/query
 layer and the shell**.
 
-### 3a. Current status (2026-07-11, commit `c88adea2` -- Slice S44br landed, Wave 10 continuing)
+### 3a. Current status (2026-07-11, commit `eb7b611d` -- Slice S44bs landed, Wave 10 continuing)
 
 Per section 2 rule 1, the verifier report is the source of truth; this table
 is a convenience snapshot refreshed at each wave close, not a replacement for
@@ -104,22 +104,22 @@ section 2 rule 2 regardless of this table.
 
 | Metric | Value | Source |
 | --- | --- | --- |
-| `cloudflare/api-worker.ts` lines | 24,920 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
-| Total functions in entrypoint | 544 | TypeScript AST declaration audit |
-| Top-level type aliases | 241 total / 0 zero-consumer | TypeScript AST + identifier reference-count audit |
+| `cloudflare/api-worker.ts` lines | 24,790 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
+| Total functions in entrypoint | 542 | TypeScript AST declaration audit |
+| Top-level type aliases | 238 total / 0 zero-consumer | TypeScript AST + identifier reference-count audit |
 | Top-level classes | 0 | TypeScript AST declaration audit after S44b |
 | Write commands `*InPostgres` still inline | 0 | `rg -c '^async function \w+InPostgres\('` |
 | Read models `read*FromPostgres` still inline | 0 | `rg -c '^async function read\w+FromPostgres\('` |
 | SQL constants `*Sql` still inline | 85 | `rg -c '^const \w+Sql = '` |
 | Route register calls (already modular) | 113 | `rg -c 'registerWorker\w+\(app'` |
-| Files under `cloudflare/api-worker/` | 499 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
-| Worker behavior tests (contract-scoped) | 250 files / 3,526 tests, all green | `work/cloudflare-api-worker-vitest-report.json` |
-| Full repo test suite | 682 files / 6,221 tests, all green | `npm test` |
+| Files under `cloudflare/api-worker/` | 501 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
+| Worker behavior tests (contract-scoped) | 251 files / 3,534 tests, all green | `work/cloudflare-api-worker-vitest-report.json` |
+| Full repo test suite | 683 files / 6,229 tests, all green | `npm test` |
 | Route migration status | 138 canonical, 138 moved, 0 missing writes | contract report (unchanged — route layer was already done) |
-| `verify:cloudflare-api-worker` checks | 145/145 passing | contract report |
-| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44br landed) | this plan + hardening ledger |
+| `verify:cloudflare-api-worker` checks | 146/146 passing | contract report |
+| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44bs landed) | this plan + hardening ledger |
 
-Since baseline: entrypoint down 39,134 lines (-61.10%), 797 functions removed,
+Since baseline: entrypoint down 39,264 lines (-61.30%), 799 functions removed,
 97 `*InPostgres` commands and all 40 `read*FromPostgres` models extracted, 195 SQL
 constants moved with their owners before S40, then 3 session/RBAC SQL constants,
 4 API idempotency SQL constants, and the shared operational-record upsert SQL
@@ -150,6 +150,7 @@ cloudflare/api-worker/
   templatePublishPrimitives.ts      ← LANDED S44bp (`0ea4da29`): publish input, visibility, and fail-closed request boundary
   templateGovernancePrimitives.ts   ← LANDED S44bq (`5dd56c6c`): governance input, status vocabularies, and fail-closed request boundary
   dataExportCreatePrimitives.ts     ← LANDED S44br (`c88adea2`): export input/types and fail-closed request boundary
+  reportExportCreatePrimitives.ts   ← LANDED S44bs (`eb7b611d`): report-export input/types and fail-closed request boundary
   runtimeGuards.ts                  ← LANDED S44a (`b8caf5b3`): host + runtime secret custody guards
   workerErrors.ts                   ← LANDED S44b (`c34ada42`): shared response error identity
   queryPrimitives.ts                ← LANDED S44c (`1ddb70ef`): bounded GET query parsing
@@ -2973,7 +2974,8 @@ Enterprise control classification for this behavior-preserving slice:
   vocabularies, and bounded canonical timestamps;
 - production remains fail closed for oversized, malformed, non-object, empty,
   unknown/secret/identity-shaped, invalid type/format/timestamp, single-ended,
-  reversed, or more-than-five-minutes-future periods.
+  reversed, more-than-five-minutes-future periods, or a non-finite injected
+  request clock.
 
 Direct tests must cover every report type and format, no-period and full-period
 success, trimmed/canonical/equal timestamps, omitted/null/blank optionals, exact
@@ -2982,7 +2984,8 @@ actual body ceilings, absent/accepted/invalid content types, malformed JSON,
 arrays/null/empty roots, unknown/secret/identity-shaped keys, invalid report
 types/formats/timestamp types/values, exact
 `WorkerAuthorizationError(400, "invalid_request_body")`, request/source
-immutability, injected-time immutability, and one `Request.text()` read. The
+immutability, injected-time immutability, non-finite injected-clock denial, and
+one `Request.text()` read. The
 seven retained Worker integrations must bind production default denial,
 invalid-body pre-DB denial, session and `reports.export` authority, tenant-
 scoped Hyperdrive success with live metrics/sealed audit, and both operational-
@@ -3022,13 +3025,75 @@ transaction/mutation/audit order, rate limiting, idempotency, credentials,
 Cloudflare remote state, managed PostgreSQL, and production deployment must not
 change. This remains local/static refactor evidence, not production approval.
 
+S44bs (`eb7b611d`) moved the exact four-key allowlist, ten report types, two
+formats, three canonical contracts, private error/period helpers, and request
+parser into `reportExportCreatePrimitives.ts` (149 lines). The shell now
+type-imports the contracts and value-imports only the parser; duplicate shell
+types, vocabularies, helper, and parser are gone. `dataGovernanceWriteModel.ts`
+type-imports/re-exports the contracts and `launchReadinessWriteModel.ts`
+type-imports them, with both runtime JavaScript emissions byte-identical to the
+pre-slice baseline. Auth/session, `reports.export`, tenant GUC/RLS, object
+authorization, SERIALIZABLE transaction/locking, live metrics, persistence,
+operational evidence, sealed audit, rollback/redaction, rate limiting,
+idempotency, webhook replay, AI governance, route, and response ownership did
+not move.
+
+The split preserved old/new behavior across the review differential matrix,
+then intentionally hardened one pre-existing fail-open edge: a non-finite
+route-injected `Date` can no longer disable the five-minute future bound. RED
+commit `5432a6bb` proved that a 2050 period was previously accepted when
+`now.getTime()` was `NaN`; the canonical parser now rejects that request with
+the existing generic 400 error. Eight direct tests and seven retained Worker
+integrations cover the complete valid/boundary/denial matrix, including the
+new invalid-clock case, pre-DB rejection, session/permission authority,
+tenant-scoped Hyperdrive success with sealed audit, and both rollback paths.
+
+The 146th gate pins declarations, imports/exports, route injection, both model
+bridges and emits, direct/retained execution, freshness, and exact TypeChecker
+ownership/reference counts (format 16, report type 17, input 15, parser 3).
+Fifty source plus 41 composite negative categories prove 91 intended failures;
+17 recalibrated reachability fixtures reject conditional, early-exit,
+break/continue, nested callback/method/accessor, and unreachable assertions.
+Thirty-eight parse-clean whole-program fixtures include 15 distinct loader
+forms plus assigned/additive/loop/object collections, aliased/intersection/
+inherited types, recursive/nested/opaque parsers, alternate owners/exports,
+and semantic stability. Shared loader and real-Vitest evidence now also reject
+array/object destructuring, nested/computed containers, `Object.assign`,
+`Reflect.get`/`Reflect.apply`, returned wrappers, and bound/spread/recursive
+module-replacement aliases without broad source or filename exemptions.
+
+Independent Sol Ultra review iteratively found and closed the loader,
+semantic-owner, parser-recursion, test-reachability, mock-alias, invalid-clock,
+false-positive, and evidence-count gaps. The reviewer reran focused 34/34,
+typecheck, zero-warning lint, Worker 146/146, TypeChecker ownership, runtime
+parity, and byte-identical model emits, then reported `P0-P3 yok.` Security
+commit `0ec6f768` permits only the immutable
+`eb7b611d:file:generic-api-key:74` history-scanner fingerprint for the S44bs
+SHA-256 verifier manifest; it adds no file, path, rule, secret pattern, or line
+range allow.
+
+Final local verification passed Worker 146/146 with 251 files / 3,534 tests,
+full repo 683 files / 6,229 tests, typecheck, zero-warning lint, route-auth
+138/138, object-auth 55/55, side-effect policy 13/13 across 97 mutations,
+production config 94/94, SAST/SARIF with zero findings/warnings/secrets,
+dependency audit with zero vulnerabilities, SecOps provenance,
+Semgrep/Gitleaks/OSV with zero blocked findings or vulnerabilities, Cloudflare
+deployment 8/8, and local production-config Wrangler dry-run. Ten explicit
+non-fatal pre-existing TSX partial-parse warnings remain in the scanner. The
+shell is 24,790 verifier-counted lines under the tightened 24,800 ratchet, with
+542 functions, 238 aliases, zero dead aliases, and zero classes. The entrypoint
+is down 39,264 lines (61.30%) from the fixed baseline. No credentials,
+Cloudflare remote state, managed PostgreSQL, production deployment, or live
+production evidence changed; this is local/static refactor evidence, not
+production approval.
+
 ## 11. Line-count ratchet gate (added in Slice S1, tightened every wave)
 
 `scripts/verify/cloudflare-api-worker-contract.mjs` has a check
 `api-worker-entrypoint-line-budget`:
 
 ```js
-const apiWorkerMaxLines = 25300; // ratchet: lower after each wave, never raise
+const apiWorkerMaxLines = 24800; // ratchet: lower after each wave, never raise
 ```
 
 - Fails when `apiWorkerSource.split("\n").length > apiWorkerMaxLines`.
