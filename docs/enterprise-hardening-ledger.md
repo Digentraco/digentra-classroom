@@ -32,6 +32,18 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-11: Commit `93596457` recorded Slice S44bi continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger. The record
+  binds runtime commit `60311224` to missing-module RED, exact declaration
+  parity, canonical DSR request-type ownership, direct parser and persisted-
+  value consumer tests, retained app-integration proof, fail-closed route
+  wiring, independent Sol Ultra review and follow-up closure, complete local
+  verification, the tightened monotonic 25,900-line ratchet, staged/post-
+  commit secret scanning, and the no-remote-state/no-production-deployment
+  boundary. Managed PostgreSQL and live production evidence remain pending;
+  the record does not upgrade local/static proof to production approval.
+
 - 2026-07-11: Commit `60311224` completed Slice S44bi by moving the
   data-subject-request create parser, canonical `DataSubjectRequestType`,
   canonical `WorkerDataSubjectRequestCreateInput`, and shared request-type
