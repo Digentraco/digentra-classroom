@@ -93,7 +93,7 @@ authority work, and feature-parallelization rules are consolidated in
 The route layer is done. This plan is exclusively about the **command/query
 layer and the shell**.
 
-### 3a. Current status (2026-07-11, commit `21569089` -- Slice S44bl landed, Wave 10 continuing)
+### 3a. Current status (2026-07-11, commit `34293848` -- Slice S44bm landed, Wave 10 continuing)
 
 Per section 2 rule 1, the verifier report is the source of truth; this table
 is a convenience snapshot refreshed at each wave close, not a replacement for
@@ -104,22 +104,22 @@ section 2 rule 2 regardless of this table.
 
 | Metric | Value | Source |
 | --- | --- | --- |
-| `cloudflare/api-worker.ts` lines | 25,659 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
-| Total functions in entrypoint | 574 | TypeScript AST declaration audit |
+| `cloudflare/api-worker.ts` lines | 25,542 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
+| Total functions in entrypoint | 566 | TypeScript AST declaration audit |
 | Top-level type aliases | 254 total / 0 zero-consumer | TypeScript AST + identifier reference-count audit |
 | Top-level classes | 0 | TypeScript AST declaration audit after S44b |
 | Write commands `*InPostgres` still inline | 0 | `rg -c '^async function \w+InPostgres\('` |
 | Read models `read*FromPostgres` still inline | 0 | `rg -c '^async function read\w+FromPostgres\('` |
 | SQL constants `*Sql` still inline | 86 | `rg -c '^const \w+Sql = '` |
 | Route register calls (already modular) | 113 | `rg -c 'registerWorker\w+\(app'` |
-| Files under `cloudflare/api-worker/` | 487 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
-| Worker behavior tests (contract-scoped) | 244 files / 3,479 tests, all green | `work/cloudflare-api-worker-vitest-report.json` |
-| Full repo test suite | 676 files / 6,174 tests, all green | `npm test` |
+| Files under `cloudflare/api-worker/` | 489 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
+| Worker behavior tests (contract-scoped) | 245 files / 3,486 tests, all green | `work/cloudflare-api-worker-vitest-report.json` |
+| Full repo test suite | 677 files / 6,181 tests, all green | `npm test` |
 | Route migration status | 138 canonical, 138 moved, 0 missing writes | contract report (unchanged — route layer was already done) |
-| `verify:cloudflare-api-worker` checks | 139/139 passing | contract report |
-| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44bl landed) | this plan + hardening ledger |
+| `verify:cloudflare-api-worker` checks | 140/140 passing | contract report |
+| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44bm landed) | this plan + hardening ledger |
 
-Since baseline: entrypoint down 38,395 lines (-59.9%), 767 functions removed,
+Since baseline: entrypoint down 38,512 lines (-60.1%), 775 functions removed,
 97 `*InPostgres` commands and all 40 `read*FromPostgres` models extracted, 195 SQL
 constants moved with their owners before S40, then 3 session/RBAC SQL constants
 moved with the authority boundary and 4 API idempotency SQL constants moved in
@@ -2092,13 +2092,56 @@ record integrity, persistence/audit ordering, response shape, credentials,
 Cloudflare remote state, managed PostgreSQL, and production deployment must not
 change. This remains local/static refactor evidence, not production approval.
 
+S44bm (`34293848`) moved the private tenant-wide-role predicate and seven
+deterministic LMS sync-run, actor-scope, audit-metadata, retry, readiness-note,
+and readiness-summary functions into `lmsSyncRunRuntimePrimitives.ts` (138
+lines). Canonical session, assignment, classroom, integration, sync-run, and
+authorization-error types remain with their established owners. SQL,
+PostgreSQL row mapping, tenant GUC/RLS, SERIALIZABLE transaction orchestration,
+object lookup, operational-record persistence, audit append order, route
+wiring, feature flags, rollback/redaction, and response ownership remain in
+the shell or existing write model.
+
+The missing-module RED test was captured before implementation. Seven direct
+tests cover all tenant-wide roles, same-teacher access, cross-teacher denial,
+exact first-attempt construction, retry projection with stale error/retry
+fields removed, input immutability, all audit/readiness metadata, and default
+note identity. Six retained Worker integrations cover cross-classroom denial,
+normal sync, normal retry, production-disabled readiness before PostgreSQL,
+tenant-scoped SERIALIZABLE readiness success, and rollback with redacted
+failure output.
+
+The 140th Worker boundary is implemented in the dedicated
+`checks/lms-sync-run-runtime.mjs` verifier module. It pins semantic module and
+direct-test digests, complete inline retry/sync/readiness and factory-consumer
+digests, resolved TypeScript declaration/reference/type ownership across every
+non-test Cloudflare source, one canonical static shell import, exact calls and
+five factory injections, imported-binding immutability, real Vitest symbol and
+suite ancestry, and static/dynamic/CommonJS loader exclusion. Thirty-two
+source fixtures and five test-evidence fixtures each require their intended
+structural failure code. Independent Sol Ultra review found and closed full-
+program consumer, Vitest-spoof, dynamic-loader alias/split-path, and stale-
+retry-fixture gaps; final follow-up found no remaining P0-P3 issue.
+
+Final local verification passed focused tests 1,069/1,069, Worker 140/140 with
+245 files / 3,486 tests, full repo 677 files / 6,181 tests, typecheck, lint with
+zero warnings, route-auth 138/138, object-auth 55/55, side-effect policy 13/13
+across 97 mutations, SAST/SARIF zero, dependency audit zero, SecOps provenance,
+Semgrep/Gitleaks/OSV with zero blocked findings or vulnerabilities, Cloudflare
+deployment 8/8, and a local production-config Wrangler dry-run. Ten explicit
+non-fatal pre-existing TSX partial-parse warnings remain. The shell reached
+25,542 verifier-counted lines under the tightened 25,600 ratchet, with 566
+functions, 254 top-level type aliases, zero dead aliases, and zero classes. No
+credentials, Cloudflare remote state, managed PostgreSQL, production
+deployment, or live production evidence changed.
+
 ## 11. Line-count ratchet gate (added in Slice S1, tightened every wave)
 
 `scripts/verify/cloudflare-api-worker-contract.mjs` has a check
 `api-worker-entrypoint-line-budget`:
 
 ```js
-const apiWorkerMaxLines = 25700; // ratchet: lower after each wave, never raise
+const apiWorkerMaxLines = 25600; // ratchet: lower after each wave, never raise
 ```
 
 - Fails when `apiWorkerSource.split("\n").length > apiWorkerMaxLines`.
