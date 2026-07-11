@@ -1,6 +1,23 @@
 import { describe, expect, it } from "vitest";
-// @ts-expect-error The verifier is an ESM script without a declaration file.
 import { checkSecretConfigContract } from "../../scripts/verify/cloudflare-remote-resources-contract.mjs";
+
+type SecretContractResult = {
+  details: {
+    missingRuntimeGuardSourceTokens: string[];
+    missingWorkerConfigSourceTokens: string[];
+    missingWorkerWiringTokens: string[];
+    runtimeGuardOwnershipValid: boolean;
+    violations?: string[];
+  };
+  name: string;
+  status: "failed" | "passed";
+};
+
+function checkSecretOwnership(
+  ...input: Parameters<typeof checkSecretConfigContract>
+): SecretContractResult {
+  return checkSecretConfigContract(...input) as unknown as SecretContractResult;
+}
 
 const forbiddenSecretNames = [
   "CLERK_SECRET_KEY",
@@ -55,7 +72,7 @@ export function loadConfig(env) {
 
 describe("cloudflare remote-resource secret ownership", () => {
   it("accepts the canonical modular secret contract", () => {
-    expect(checkSecretConfigContract(
+    expect(checkSecretOwnership(
       apiConfig,
       edgeConfig,
       apiWorkerSource,
@@ -68,7 +85,7 @@ describe("cloudflare remote-resource secret ownership", () => {
   });
 
   it("rejects monolith token padding when runtime guards do not own forbidden bindings", () => {
-    const result = checkSecretConfigContract(
+    const result = checkSecretOwnership(
       apiConfig,
       edgeConfig,
       `${apiWorkerSource}\n${runtimeGuardsSource}`,
@@ -87,7 +104,7 @@ describe("cloudflare remote-resource secret ownership", () => {
   });
 
   it("rejects missing metrics-secret ownership in Worker config", () => {
-    const result = checkSecretConfigContract(
+    const result = checkSecretOwnership(
       apiConfig,
       edgeConfig,
       apiWorkerSource,
@@ -102,7 +119,7 @@ describe("cloudflare remote-resource secret ownership", () => {
   });
 
   it("rejects comment-only token padding inside the claimed owner module", () => {
-    const result = checkSecretConfigContract(
+    const result = checkSecretOwnership(
       apiConfig,
       edgeConfig,
       apiWorkerSource,
@@ -114,8 +131,50 @@ describe("cloudflare remote-resource secret ownership", () => {
     expect(result.details.runtimeGuardOwnershipValid).toBe(false);
   });
 
+  it("rejects dead-token padding inside a fake runtime guard function", () => {
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      apiWorkerSource,
+      `
+const forbiddenRuntimeBindings = ${JSON.stringify(forbiddenSecretNames)};
+export function hasForbiddenRuntimeBinding() {
+  const runtimeEnv = {};
+  void forbiddenRuntimeBindings;
+  void "some";
+  void runtimeEnv;
+  return false;
+}
+`,
+      workerConfigSource
+    );
+
+    expect(result.status).toBe("failed");
+    expect(result.details.runtimeGuardOwnershipValid).toBe(false);
+  });
+
+  it("rejects dead-token padding instead of a metrics config mapping", () => {
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      apiWorkerSource,
+      runtimeGuardsSource,
+      `
+export type ApiWorkerBindings = { ENTERPRISE_METRICS_ACCESS_TOKEN?: string };
+export function loadConfig() {
+  void "ENTERPRISE_METRICS_ACCESS_TOKEN";
+  void "metricsAccessToken";
+  return {};
+}
+`
+    );
+
+    expect(result.status).toBe("failed");
+    expect(result.details.workerConfigOwnershipValid).toBe(false);
+  });
+
   it("rejects a shell that no longer wires both modular owners", () => {
-    const result = checkSecretConfigContract(
+    const result = checkSecretOwnership(
       apiConfig,
       edgeConfig,
       "void 0;",
