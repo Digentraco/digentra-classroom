@@ -93,7 +93,7 @@ authority work, and feature-parallelization rules are consolidated in
 The route layer is done. This plan is exclusively about the **command/query
 layer and the shell**.
 
-### 3a. Current status (2026-07-11, commit `9bf25491` -- Slice S44bn landed, Wave 10 continuing)
+### 3a. Current status (2026-07-11, commit `ca596e7c` -- Slice S44bo landed, Wave 10 continuing)
 
 Per section 2 rule 1, the verifier report is the source of truth; this table
 is a convenience snapshot refreshed at each wave close, not a replacement for
@@ -104,26 +104,26 @@ section 2 rule 2 regardless of this table.
 
 | Metric | Value | Source |
 | --- | --- | --- |
-| `cloudflare/api-worker.ts` lines | 25,434 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
-| Total functions in entrypoint | 560 | TypeScript AST declaration audit |
-| Top-level type aliases | 251 total / 0 zero-consumer | TypeScript AST + identifier reference-count audit |
+| `cloudflare/api-worker.ts` lines | 25,299 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
+| Total functions in entrypoint | 555 | TypeScript AST declaration audit |
+| Top-level type aliases | 249 total / 0 zero-consumer | TypeScript AST + identifier reference-count audit |
 | Top-level classes | 0 | TypeScript AST declaration audit after S44b |
 | Write commands `*InPostgres` still inline | 0 | `rg -c '^async function \w+InPostgres\('` |
 | Read models `read*FromPostgres` still inline | 0 | `rg -c '^async function read\w+FromPostgres\('` |
-| SQL constants `*Sql` still inline | 86 | `rg -c '^const \w+Sql = '` |
+| SQL constants `*Sql` still inline | 85 | `rg -c '^const \w+Sql = '` |
 | Route register calls (already modular) | 113 | `rg -c 'registerWorker\w+\(app'` |
-| Files under `cloudflare/api-worker/` | 491 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
-| Worker behavior tests (contract-scoped) | 246 files / 3,493 tests, all green | `work/cloudflare-api-worker-vitest-report.json` |
-| Full repo test suite | 678 files / 6,188 tests, all green | `npm test` |
+| Files under `cloudflare/api-worker/` | 493 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
+| Worker behavior tests (contract-scoped) | 247 files / 3,502 tests, all green | `work/cloudflare-api-worker-vitest-report.json` |
+| Full repo test suite | 679 files / 6,197 tests, all green | `npm test` |
 | Route migration status | 138 canonical, 138 moved, 0 missing writes | contract report (unchanged — route layer was already done) |
-| `verify:cloudflare-api-worker` checks | 141/141 passing | contract report |
-| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44bn landed) | this plan + hardening ledger |
+| `verify:cloudflare-api-worker` checks | 142/142 passing | contract report |
+| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44bo landed) | this plan + hardening ledger |
 
-Since baseline: entrypoint down 38,620 lines (-60.3%), 781 functions removed,
+Since baseline: entrypoint down 38,755 lines (-60.5%), 786 functions removed,
 97 `*InPostgres` commands and all 40 `read*FromPostgres` models extracted, 195 SQL
-constants moved with their owners before S40, then 3 session/RBAC SQL constants
-moved with the authority boundary and 4 API idempotency SQL constants moved in
-S41. The split now has 35 write-model modules, 9 read-model
+constants moved with their owners before S40, then 3 session/RBAC SQL constants,
+4 API idempotency SQL constants, and the shared operational-record upsert SQL
+moved with their authority boundaries. The split now has 35 write-model modules, 9 read-model
 modules created (`clerkWebhookWriteModel.ts` through
 `riskRemediationWriteModel.ts`, plus `operationalSummaryReadModel.ts`,
 `auditReadModel.ts`, `trustReadinessReadModel.ts`, and
@@ -146,6 +146,7 @@ cloudflare/api-worker/
   sessionAuthority.ts               ← LANDED S40 (`286721c3`): session proof, DB authority, RBAC
   idempotency.ts                    ← LANDED S41 (`95c9937d`): claim/replay/restart/complete
   outboxEnqueue.ts                  ← LANDED S42 (`fb93b236`): shared Fal/Clerk enqueue
+  operationalRecordPersistence.ts  ← LANDED S44bo (`ca596e7c`): digest, privacy, and shared DB upsert boundary
   runtimeGuards.ts                  ← LANDED S44a (`b8caf5b3`): host + runtime secret custody guards
   workerErrors.ts                   ← LANDED S44b (`c34ada42`): shared response error identity
   queryPrimitives.ts                ← LANDED S44c (`1ddb70ef`): bounded GET query parsing
@@ -2361,13 +2362,61 @@ replay, AI governance, audit ordering, credentials, Cloudflare remote state,
 managed PostgreSQL, and production deployment must not change. This remains
 local/static refactor evidence, not production approval.
 
+S44bo (`ca596e7c`) moved the payload-integrity version, exact 18-parameter
+upsert SQL, canonical digest-row and write contracts, deterministic database-id
+helper, secret-field policy, digest assertion, and shared operational-record
+upsert into `operationalRecordPersistence.ts` (142 lines). The shell imports
+the two canonical types and the assertion/upsert services. Every caller keeps
+its existing permission/session and object authorization, tenant GUC/RLS,
+transaction and row-locking boundary, idempotency or replay order, AI
+governance, audit sequencing, feature flag, rollback/redaction, route, and
+response ownership. The IdP exception remains limited to the boolean
+`webhookSecretConfigured` field for `idp_directory_sync_job`; all other nested
+secret-like fields fail before PostgreSQL.
+
+The missing-module RED run failed as intended before implementation. Nine
+direct tests cover authoritative/missing/mismatched digest behavior, literal
+UUID and SHA-256 values for full/default writes, all 18 normal and optional
+parameters, input immutability, nested-secret pre-query denial, the exact IdP
+boolean exception and unchanged payload slot, non-IdP denial, digest failure
+before query, and query-failure propagation. Five retained Worker integrations
+prove governance persistence, invalid-digest rollback, normal LMS queue/audit
+persistence, assignment rollback, and raw-webhook-secret exclusion.
+
+The dedicated 142nd boundary pins module, private helper, type, SQL, every
+direct consumer and all 16 factory-call semantic digests; exact canonical
+imports and whole-program TypeChecker ownership/reference counts; one static
+module access; exact 18-argument order; secret-before-query ordering; and real
+Vitest symbols, assertion counts, reachability, executed evidence, and report
+freshness. Fifty-two source plus eleven test/whole-program fixtures (63 total)
+prove intended failures for type/field/order/SQL/secret drift, same-reference
+consumer or factory drift, duplicate owners, computed loader aliases, binding
+mutation, query-before-validation, unreachable or conditional-loop evidence,
+and stale reports. Sol Ultra review found and closed whole-program loader,
+reachability, direct-proof, fixture, consumer/factory digest, type-shape,
+binding-mutation, true report-freshness, and SQL-occurrence gaps; final review
+reported no remaining P0-P3 and independently confirmed runtime AST parity.
+
+Final local verification passed direct tests 9/9, retained integrations 5/5,
+Worker 142/142 with 247 files / 3,502 tests, full repo 679 files / 6,197 tests,
+typecheck, lint with zero warnings, route-auth 138/138, object-auth 55/55,
+side-effect policy 13/13 across 97 mutations, SAST/SARIF zero, dependency audit
+zero, SecOps provenance, Semgrep/Gitleaks/OSV with zero blocked findings or
+vulnerabilities, Cloudflare deployment 8/8, and a local production-config
+Wrangler dry-run. Ten explicit non-fatal pre-existing TSX partial-parse
+warnings remain. The shell reached 25,299 verifier-counted lines under the
+tightened 25,300 ratchet, with 555 functions, 249 top-level type aliases, zero
+dead aliases, and zero classes. No credentials, Cloudflare remote state,
+managed PostgreSQL, production deployment, or live production evidence
+changed.
+
 ## 11. Line-count ratchet gate (added in Slice S1, tightened every wave)
 
 `scripts/verify/cloudflare-api-worker-contract.mjs` has a check
 `api-worker-entrypoint-line-budget`:
 
 ```js
-const apiWorkerMaxLines = 25500; // ratchet: lower after each wave, never raise
+const apiWorkerMaxLines = 25300; // ratchet: lower after each wave, never raise
 ```
 
 - Fails when `apiWorkerSource.split("\n").length > apiWorkerMaxLines`.
