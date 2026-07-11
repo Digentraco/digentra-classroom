@@ -32,6 +32,56 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-11: Commit `60311224` completed Slice S44bi by moving the
+  data-subject-request create parser, canonical `DataSubjectRequestType`,
+  canonical `WorkerDataSubjectRequestCreateInput`, and shared request-type
+  predicate into
+  `cloudflare/api-worker/dataSubjectRequestCreatePrimitives.ts` (110 lines).
+  The shell imports only the parser. `dataGovernanceWriteModel.ts` and
+  `snapshotReadModel.ts` now consume the same canonical vocabulary while DSR
+  SQL, `data.manage`, PostgreSQL session authority, tenant GUC/RLS,
+  transaction, persistence, evidence, audit, route, and response ownership
+  remain unchanged. Unsupported persisted request types fail closed; the write
+  model rolls back without operational-record or audit writes, and snapshot
+  hydration retains its authority error.
+
+  The missing-module RED test became eight direct parser cases covering all
+  request types, normalization, optional reason behavior, exact field/body
+  boundaries, malformed roots, unknown or identity-shaped fields, JSON
+  content type, and declared/actual body limits. Separate write-model and
+  snapshot regressions cover rollback/no-side-effect behavior and canonical or
+  unsupported persisted values. The focused parser/route/consumer surface
+  passed 31/31 across four files.
+
+  The gate pins moved declarations, canonical ownership, resolved-symbol
+  consumers, exact factory/import manifests, route and registrar reachability,
+  41 negative wiring fixtures, and executed direct/consumer/integration
+  evidence. Independent Sol Ultra review found that integration evidence first
+  relied on the spelling of `it` and that Vitest module-replacement policy did
+  not initially resolve aliases or destructured methods. The final gate binds
+  real Vitest symbols and imports, scans all four protected evidence files,
+  propagates method identity through arbitrary simple alias chains, and
+  self-tests no-op wrappers plus direct, aliased, destructured, and chained
+  calls. Two follow-up reviews confirmed all P0-P3 findings closed.
+
+  Local verification passed: focused 31/31, typecheck, Worker verification
+  136/136 with 241 files / 3,460 tests, full `npm test` with 672 files / 6,126
+  tests, full lint, route-auth 138/138, object-auth 55/55, side-effect policy
+  13/13, SAST/SARIF with zero findings or warnings, dependency audit with zero
+  vulnerabilities, SecOps provenance 30/30, Cloudflare deployment contract
+  8/8, staged Gitleaks, post-commit Semgrep/Gitleaks/OSV Scanner, and a local
+  production-config Wrangler dry-run. Scanner output retains ten explicit
+  non-fatal pre-existing TSX partial-parse warnings.
+
+  The shell is 25,890 lines and the monotonic ratchet tightened from 26,000 to
+  25,900, with 586 functions, 255 type aliases, zero dead aliases, and zero
+  classes. Route/response behavior, production feature flags, SQL,
+  identity/session, tenant/RLS, object authorization,
+  transaction/persistence/evidence/audit ownership, credentials, Cloudflare
+  remote state, managed PostgreSQL, and production deployment did not change.
+  Managed PostgreSQL and live production evidence remain pending; this
+  local/static result is not production approval.
+
 - 2026-07-11: Commit `6d9e351a` recorded Slice S44bh continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger. The record
