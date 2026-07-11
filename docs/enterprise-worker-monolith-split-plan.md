@@ -2909,6 +2909,119 @@ Cloudflare remote state, managed PostgreSQL, production deployment, or live
 production evidence changed; this is local/static refactor evidence, not
 production approval.
 
+### S44bs pre-implementation acceptance matrix — report-export creation request boundary
+
+S44bs owns the complete HTTP-request-to-domain-input boundary for
+`POST /api/enterprise/reports/exports`. The exact four-key body allowlist,
+ten-value `EnterpriseReportType`, two-value `EnterpriseReportFormat`, canonical
+`WorkerReportExportCreateInput`, private report-type/format/body-key
+vocabularies, private invalid-request factory, bounded period timestamp helper,
+and `reportExportCreateInputFromRequest` move together into
+`reportExportCreatePrimitives.ts`. The module exports only the three canonical
+types and the parser; all vocabularies and helper functions remain private.
+
+The new module must reuse `assertNoOutboxSecretFields` from
+`aiOutboxEventPrimitives.ts`, `isRecord`, `isoTimestamp`, and `timestampMs` from
+`requestPrimitives.ts`, and exact `WorkerAuthorizationError` identity from
+`workerErrors.ts`. It may not copy secret traversal, record/timestamp policy,
+or error classes. Period parsing must preserve omitted/null/blank semantics,
+trimming and canonical ISO normalization, the exact five-minute future
+tolerance relative to the route-injected `now`, paired-start/end requirement,
+and inclusive chronological ordering.
+
+`dataGovernanceWriteModel.ts` must type-import and re-export all three canonical
+contracts, remove its duplicate declarations, and retain byte-identical runtime
+JavaScript against the pre-runtime baseline. `launchReadinessWriteModel.ts`
+must type-import the same contracts, remove its private duplicates, and also
+retain byte-identical runtime JavaScript. `snapshotReadModel.ts` and
+`renewalReadinessHardeningPrimitives.ts` may continue through the existing
+data-governance compatibility bridge; the TypeChecker gate must resolve those
+aliases to the new canonical symbols. Snapshot-private report hydration
+vocabularies remain separate read-model owners and may not become request-
+contract owners.
+
+The shell still consumes all three types in report/renewal helper signatures,
+so it must type-import them while value-importing only
+`reportExportCreateInputFromRequest`. It must remove its duplicate report
+types/input, both local vocabularies, period helper, and parser. The route
+registrar must retain one exact parser injection into
+`registerWorkerReportExportCreateWriteRoutes`. No shell wrapper, duplicate
+key/vocabulary/type owner, renamed semantic clone, namespace or aliased access,
+computed/dynamic/CommonJS loader, imported-binding write, second parser, or
+second route/response sink is permitted.
+
+Enterprise control classification for this behavior-preserving slice:
+
+- route enablement, Hyperdrive cache posture and binding, tenant-header
+  validation, request id, injected `now`, 201 success envelope, authorization
+  adaptation, and redacted 503 handling remain in
+  `reportExportCreateWriteRoutes.ts`;
+- DB-backed session authority, `reports.export`, app rate limiting, tenant
+  GUC/RLS, SERIALIZABLE transaction, live metric reads, report persistence,
+  operational evidence, sealed audit, rollback, and redaction remain in
+  `dataGovernanceWriteModel.ts` and its injected dependencies;
+- renewal-readiness internal report generation remains in
+  `launchReadinessWriteModel.ts`; this request parser cannot create a second
+  mutation path or widen its report-type policy;
+- idempotency/side-effect classification remains unchanged; the parser performs
+  no DB, provider, queue, webhook, audit, or network side effect;
+- webhook replay and AI governance are outside this parser boundary and may not
+  be introduced, bypassed, or weakened;
+- privacy preserves secret traversal before PostgreSQL work, the strict
+  four-key allowlist, generic `invalid_request_body` identity, 2,048-character
+  declared/actual body ceilings, JSON content-type rule, exact report
+  vocabularies, and bounded canonical timestamps;
+- production remains fail closed for oversized, malformed, non-object, empty,
+  unknown/secret/identity-shaped, invalid type/format/timestamp, single-ended,
+  reversed, or more-than-five-minutes-future periods.
+
+Direct tests must cover every report type and format, no-period and full-period
+success, trimmed/canonical/equal timestamps, omitted/null/blank optionals, exact
+five-minute future tolerance, paired-period and ordering rules, exact declared/
+actual body ceilings, absent/accepted/invalid content types, malformed JSON,
+arrays/null/empty roots, unknown/secret/identity-shaped keys, invalid report
+types/formats/timestamp types/values, exact
+`WorkerAuthorizationError(400, "invalid_request_body")`, request/source
+immutability, injected-time immutability, and one `Request.text()` read. The
+seven retained Worker integrations must bind production default denial,
+invalid-body pre-DB denial, session and `reports.export` authority, tenant-
+scoped Hyperdrive success with live metrics/sealed audit, and both operational-
+record and audit rollback/redaction. Existing route-module and both write-model
+tests remain additional guards.
+
+The 146th verifier boundary must live in a dedicated check module. It must pin
+module/private/type/parser declarations, imports/exports, registrar wiring,
+both write-model type bridges, shell type consumers, direct tests, retained
+integrations, and normalized semantic digests. A whole-program TypeScript
+TypeChecker pass across every non-test Cloudflare source must prove canonical
+symbols, exact reference counts, type-only declaration/export ownership,
+allowed snapshot read-model vocabularies, static module access, and binding
+immutability. S44br's format-vocabulary gate must hand legitimate report-format
+ownership to S44bs and reject stale shell/data-governance/launch duplicates. The
+gate must bind real Vitest symbols, exact assertion counts, top-level suites,
+reachable assertions, executed evidence, and a report newer than every source/
+test input.
+
+Parse-clean negative fixtures must cover export/import/type/body-key,
+report-type/format vocabulary, declared/actual size, content type, JSON/root/
+key, secret traversal, timestamp type/parse/future/pair/order, error, parser,
+route, both type bridges, and permissive-fallback drift; private-helper export
+or duplicate/renamed/shadowed owner; aliases, wrappers, dynamic import,
+CommonJS, `module.require`, namespace/default/import-equals `createRequire`,
+Reflect/global/aliased-global loaders, binding mutation, split/spread semantic
+collections, property/destructured/opaque permissive request parsers, fake/
+commented/mocked/skipped/conditional/loop/nested/empty-callback/early-exit/
+unreachable test evidence with recalibrated digests where relevant, retained-
+integration drift, recursive analysis, false-positive stability, and genuinely
+stale reports.
+
+The shell reduction must lower the current 25,000 ratchet to 24,800 when the
+measured entrypoint permits it and may never raise the gate. Route/response
+behavior, feature flags, auth/session, tenant/RLS, object authorization,
+transaction/mutation/audit order, rate limiting, idempotency, credentials,
+Cloudflare remote state, managed PostgreSQL, and production deployment must not
+change. This remains local/static refactor evidence, not production approval.
+
 ## 11. Line-count ratchet gate (added in Slice S1, tightened every wave)
 
 `scripts/verify/cloudflare-api-worker-contract.mjs` has a check
