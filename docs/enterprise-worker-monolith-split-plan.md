@@ -2135,6 +2135,98 @@ functions, 254 top-level type aliases, zero dead aliases, and zero classes. No
 credentials, Cloudflare remote state, managed PostgreSQL, production
 deployment, or live production evidence changed.
 
+### S44bn pre-implementation acceptance matrix — LMS sync-run hydration and queue projection
+
+S44bn owns one complete deterministic persistence-to-domain projection
+boundary for LMS sync runs. The private status/default normalizers, shared
+status set, query-row adapter, digest-bearing operational-row adapter, run
+hydrator, and queue-summary projector move together into
+`lmsSyncRunHydrationPrimitives.ts`:
+
+- `lmsSyncRunStatuses`;
+- `lmsSyncRunRowFromQueryRow`;
+- `lmsSyncRunOperationalRowFromQueryRow`;
+- `lmsSyncRunFromRow`;
+- `buildLmsSyncQueueSummary`.
+
+The private `lmsSyncRunStatus` and `positiveInteger` helpers move with those
+exports and remain private. Canonical `LmsSyncRunStatus`, `LmsSyncRun`,
+`LmsSyncRunRow`, and `OperationalRecordDigestRow` ownership stays in
+`lmsSyncWriteModel.ts`; the shell and new module must type-import those owners
+instead of retaining duplicate declarations. Query-row ownership stays in
+`postgresTransaction.ts`. SQL, the operational-record digest assertion,
+secret-field rejection, retry eligibility, authorization-error construction,
+tenant/RLS transaction orchestration, persistence, audit, route, and response
+ownership explicitly remain outside this slice.
+
+The consumer graph is fixed before extraction. The operational-row adapter
+must call the base row adapter exactly once. The retry validator must consume
+the canonical status set and run hydrator exactly once each. The inline LMS
+queue transaction must consume the base row adapter, run hydrator, and summary
+projector once each. `createLmsSyncWriteModel` must receive the operational-row
+adapter once. `createQueueReadModel` must receive the base row adapter, run
+hydrator, and summary projector once each. No duplicate declaration, alias,
+wrapper, namespace access, alternate loader, imported-binding write, detached
+result, second projection path, or second persistence/response sink is
+permitted.
+
+Enterprise control classification for this behavior-preserving slice:
+
+- auth/session and object authorization: no owner moves; queue reads still
+  require `assignment.lms_sync`, and retry writes retain the established
+  assignment/classroom actor-scope checks;
+- tenant GUC/RLS, SQL, transaction, and DB integrity: no owner moves; queue
+  reads retain tenant `set_config` before authorization/query, retry retains
+  row locking and the payload-digest assertion before hydration, and every
+  failure retains rollback;
+- idempotency and external side effects: route policy and write-model mutation
+  order remain unchanged; these projections perform no provider/network call;
+- webhook replay and AI governance: not applicable because the boundary
+  hydrates authenticated LMS state and emits no webhook or AI generation;
+- observability and privacy: no log is added, tenant identity remains supplied
+  by the authoritative transaction rather than accepted from payload, secret-
+  field rejection stays before retry hydration, and connection strings/raw
+  payloads remain absent from responses;
+- feature flags and fail-closed production posture: disabled routes still stop
+  before PostgreSQL, unsupported statuses still default only on read views,
+  retry validation still rejects malformed/digest-invalid/non-retryable rows,
+  and persistence/read failures still return controlled redacted responses.
+
+Direct tests must cover query-row normalization and immutable input, digest-row
+field normalization, exact valid hydration, every default/fallback branch
+including controlled clock fallback, positive attempt/max-attempt normalization,
+tenant authority overriding payload tenant identity, queue sorting/tie-breaks,
+all status/retryable counts, empty queues, and source-array immutability.
+Retained tests must cover the queue read-model transaction event order and
+exact dependency sinks, production-disabled-before-DB queue access, real
+tenant-scoped Hyperdrive queue projection, queue rollback/redaction, retry
+digest rejection, retry success with sealed queue/audit records, and retry
+rollback/redaction.
+
+The 141st verifier boundary must run from a dedicated check module and use the
+TypeScript TypeChecker across every non-test Cloudflare source. It must prove
+the five exports and two private helpers have one owner, the shell has one
+static import and no duplicate LMS type declarations, every canonical type
+resolves to `lmsSyncWriteModel.ts`, and every call/factory injection matches
+the fixed graph. It must pin normalized semantic digests for the module,
+direct test, retry validator, inline queue transaction, and both model
+factories; reject imported-binding writes and static/dynamic/CommonJS alternate
+access; bind assertions to real Vitest symbols and suite ancestry; execute the
+direct and retained evidence; and require intended structural failure codes
+for deliberately invalid source/test fixtures covering missing/extra/aliased
+exports or imports, duplicate/private-helper drift, canonical type-owner drift,
+status/default/tenant/timestamp/sort/count/immutability drift, adapter call
+drift, retry or queue consumer drift, factory injection drift, loader aliases
+or split computed paths, binding mutation, comment-only evidence, fake Vitest
+symbols, and skipped/conditional/unreachable assertions.
+
+The measured shell reduction must tighten the 25,600 ratchet to the next valid
+hundred-line ceiling without raising it. Route behavior, SQL, auth/session,
+tenant/RLS, object authorization, operational-record integrity, secret
+rejection, transaction/mutation/audit order, response shape, credentials,
+Cloudflare remote state, managed PostgreSQL, and production deployment must not
+change. This remains local/static refactor evidence, not production approval.
+
 ## 11. Line-count ratchet gate (added in Slice S1, tightened every wave)
 
 `scripts/verify/cloudflare-api-worker-contract.mjs` has a check
