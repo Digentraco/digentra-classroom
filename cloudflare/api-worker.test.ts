@@ -12635,6 +12635,30 @@ describe("Cloudflare API Worker", () => {
     expect(createPostgresClient).not.toHaveBeenCalled();
   });
 
+  it("rejects invalid launch work-order due dates as request errors before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/launch-work-orders/work_order_001", {
+        body: JSON.stringify({ dueAt: "not-a-date" }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      launchWorkOrderUpdatePreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(response.status).toBe(400);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
   it("requires implementation.manage before launch work-order updates can persist", async () => {
     const sessionProof = createWorkerSessionProof();
     const fakeClient = fakePostgresClient({
