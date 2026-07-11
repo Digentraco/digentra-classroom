@@ -7,6 +7,7 @@ type SecretContractResult = {
     missingWorkerConfigSourceTokens: string[];
     missingWorkerWiringTokens: string[];
     runtimeGuardOwnershipValid: boolean;
+    workerConfigOwnershipValid: boolean;
     violations?: string[];
   };
   name: string;
@@ -52,8 +53,27 @@ const edgeConfig = {
 const apiWorkerSource = `
 import { loadConfig } from "./api-worker/workerConfig";
 import { hasForbiddenRuntimeBinding } from "./api-worker/runtimeGuards";
-loadConfig({});
-hasForbiddenRuntimeBinding({});
+declare const app: { use: (...input: unknown[]) => void };
+declare function retryQueueBatch(...input: unknown[]): void;
+async function handleAiOutboxDispatchQueueBatch(input) {
+  let config;
+  try {
+    config = loadConfig(input.env);
+  } catch {
+    return;
+  }
+  if (hasForbiddenRuntimeBinding(input.env)) {
+    retryQueueBatch(input.batch, 300, "forbidden_worker_secret_binding");
+    return;
+  }
+}
+app.use("*", async (c, next) => {
+  const config = loadConfig(c.env);
+  if (hasForbiddenRuntimeBinding(c.env)) {
+    return { config, error: "forbidden_worker_secret_binding" };
+  }
+  await next();
+});
 `;
 
 const runtimeGuardsSource = `
@@ -190,5 +210,159 @@ export function loadConfig() {
       "hasForbiddenRuntimeBinding",
       "loadConfig"
     ]);
+  });
+
+  it("rejects a mutable forbidden-binding declaration even when all tokens remain", () => {
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      apiWorkerSource,
+      runtimeGuardsSource.replace("const forbiddenRuntimeBindings", "let forbiddenRuntimeBindings"),
+      workerConfigSource
+    );
+
+    expect(result.status).toBe("failed");
+    expect(result.details.runtimeGuardOwnershipValid).toBe(false);
+  });
+
+  it("rejects an extra forbidden binding that would fail closed every production request", () => {
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      apiWorkerSource,
+      runtimeGuardsSource.replace(
+        JSON.stringify(forbiddenSecretNames),
+        JSON.stringify([...forbiddenSecretNames, "HYPERDRIVE"])
+      ),
+      workerConfigSource
+    );
+
+    expect(result.status).toBe("failed");
+    expect(result.details.runtimeGuardOwnershipValid).toBe(false);
+  });
+
+  it("rejects a generator masquerading as the runtime guard", () => {
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      apiWorkerSource,
+      runtimeGuardsSource.replace("export function hasForbidden", "export function* hasForbidden"),
+      workerConfigSource
+    );
+
+    expect(result.status).toBe("failed");
+    expect(result.details.runtimeGuardOwnershipValid).toBe(false);
+  });
+
+  it("rejects guard mutation statements inserted before the canonical return", () => {
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      apiWorkerSource,
+      runtimeGuardsSource.replace(
+        "  return forbiddenRuntimeBindings.some",
+        "  forbiddenRuntimeBindings.length = 0;\n  return forbiddenRuntimeBindings.some"
+      ),
+      workerConfigSource
+    );
+
+    expect(result.status).toBe("failed");
+    expect(result.details.runtimeGuardOwnershipValid).toBe(false);
+  });
+
+  it("rejects conditional dead-code metrics mappings", () => {
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      apiWorkerSource,
+      runtimeGuardsSource,
+      workerConfigSource.replace(
+        "env.ENTERPRISE_METRICS_ACCESS_TOKEN",
+        "false ? env.ENTERPRISE_METRICS_ACCESS_TOKEN : undefined"
+      )
+    );
+
+    expect(result.status).toBe("failed");
+    expect(result.details.workerConfigOwnershipValid).toBe(false);
+  });
+
+  it("rejects a shell missing the queue loadConfig call while HTTP wiring remains", () => {
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      apiWorkerSource.replace("config = loadConfig(input.env);", "config = {};"),
+      runtimeGuardsSource,
+      workerConfigSource
+    );
+
+    expect(result.status).toBe("failed");
+  });
+
+  it("rejects a shell missing the queue guard call while HTTP wiring remains", () => {
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      apiWorkerSource.replace(
+        "if (hasForbiddenRuntimeBinding(input.env))",
+        "if (false)"
+      ),
+      runtimeGuardsSource,
+      workerConfigSource
+    );
+
+    expect(result.status).toBe("failed");
+  });
+
+  it("rejects type-only imports backed by same-named local fakes", () => {
+    const fakeWorkerSource = apiWorkerSource
+      .replace("import { loadConfig }", "import type { loadConfig }")
+      .replace(
+        "import { hasForbiddenRuntimeBinding }",
+        "import type { hasForbiddenRuntimeBinding }"
+      )
+      .replace(
+        "declare const app",
+        "function loadConfig() { return {}; }\nfunction hasForbiddenRuntimeBinding() { return false; }\ndeclare const app"
+      );
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      fakeWorkerSource,
+      runtimeGuardsSource,
+      workerConfigSource
+    );
+
+    expect(result.status).toBe("failed");
+  });
+
+  it("rejects locally shadowed calls that do not resolve to the owner exports", () => {
+    const shadowedWorkerSource = apiWorkerSource
+      .replace(
+        "  let config;",
+        "  function loadConfig() { return {}; }\n  function hasForbiddenRuntimeBinding() { return false; }\n  let config;"
+      );
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      shadowedWorkerSource,
+      runtimeGuardsSource,
+      workerConfigSource
+    );
+
+    expect(result.status).toBe("failed");
+  });
+
+  it.each([
+    ["Worker shell", `${apiWorkerSource}\nconst broken = ;`, runtimeGuardsSource, workerConfigSource],
+    ["runtime guard owner", apiWorkerSource, `${runtimeGuardsSource}\nconst broken = ;`, workerConfigSource],
+    ["Worker config owner", apiWorkerSource, runtimeGuardsSource, `${workerConfigSource}\nconst broken = ;`]
+  ])("rejects syntax errors in the %s", (_surface, worker, guards, config) => {
+    expect(checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      worker,
+      guards,
+      config
+    ).status).toBe("failed");
   });
 });
