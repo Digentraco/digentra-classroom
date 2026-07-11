@@ -2,6 +2,10 @@ import type { QueryResultRow } from "pg";
 import type { PostgresClientLike } from "./postgresTransaction";
 import { withWorkerPostgresTransaction } from "./postgresTransaction";
 import type { WorkerAdminNotificationStatus } from "./adminNotificationPrimitives";
+import type {
+  LaunchWorkOrderPriority,
+  LaunchWorkOrderStatus
+} from "./launchWorkOrderUpdatePrimitives";
 
 /**
  * Slice S29 extracts the enterprise incident write boundary:
@@ -56,8 +60,6 @@ type LaunchWorkOrderCategory =
   | "evidence_handoff"
   | "policy_remediation"
   | "incident_response";
-type LaunchWorkOrderPriority = "normal" | "high" | "urgent";
-type LaunchWorkOrderStatus = "open" | "in_progress" | "blocked" | "completed";
 type LaunchWorkOrderSlaStatus = "on_track" | "due_soon" | "overdue" | "breached";
 type LaunchWorkOrderSlaEventType =
   | "due_soon"

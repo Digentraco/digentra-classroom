@@ -3,6 +3,9 @@ import type {
   WorkerDistrictLaunchUnitAction as DistrictLaunchUnitAction,
   WorkerDistrictLaunchUnitActionInput as DistrictLaunchUnitActionInput
 } from "./districtLaunchUnitActionPrimitives";
+import type {
+  LaunchWorkOrderPriority as DistrictLaunchWorkOrderPriority
+} from "./launchWorkOrderUpdatePrimitives";
 import { nonEmptyString } from "./requestPrimitives";
 import { withWorkerPostgresTransaction, type PostgresClientLike } from "./postgresTransaction";
 
@@ -10,6 +13,9 @@ export type {
   WorkerDistrictLaunchUnitAction as DistrictLaunchUnitAction,
   WorkerDistrictLaunchUnitActionInput as DistrictLaunchUnitActionInput
 } from "./districtLaunchUnitActionPrimitives";
+export type {
+  LaunchWorkOrderPriority as DistrictLaunchWorkOrderPriority
+} from "./launchWorkOrderUpdatePrimitives";
 
 export type DistrictLaunchOrganizationUnitType = "district" | "school" | "department";
 export type DistrictLaunchWorkerOrganizationUnitStatus =
@@ -53,7 +59,6 @@ export type DistrictLaunchWorkOrderCategory =
   | "unit_activation"
   | "capacity_plan"
   | "review_triage";
-export type DistrictLaunchWorkOrderPriority = "normal" | "high" | "urgent";
 export type DistrictLaunchWorkOrderStatus = "open" | "completed";
 
 export type DistrictLaunchWorkOrder = {

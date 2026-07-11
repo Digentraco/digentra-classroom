@@ -7,12 +7,22 @@ import type {
   WorkerLaunchSlaMonitorInput
 } from "./launchSlaMonitorPrimitives";
 import type { WorkerLaunchWorkOrderSlaReviewInput } from "./launchWorkOrderSlaReviewPrimitives";
+import type {
+  LaunchWorkOrderPriority,
+  LaunchWorkOrderStatus,
+  WorkerLaunchWorkOrderUpdateInput
+} from "./launchWorkOrderUpdatePrimitives";
 
 export type {
   LaunchSlaMonitorTrigger,
   WorkerLaunchSlaMonitorInput
 } from "./launchSlaMonitorPrimitives";
 export type { WorkerLaunchWorkOrderSlaReviewInput } from "./launchWorkOrderSlaReviewPrimitives";
+export type {
+  LaunchWorkOrderPriority,
+  LaunchWorkOrderStatus,
+  WorkerLaunchWorkOrderUpdateInput
+} from "./launchWorkOrderUpdatePrimitives";
 
 /**
  * Slice S26 (`launchWorkOrderWriteModel.ts`) extracts the launch work-order
@@ -29,8 +39,6 @@ export type LaunchWorkOrderCategory =
   | "evidence_handoff"
   | "policy_remediation"
   | "incident_response";
-export type LaunchWorkOrderPriority = "normal" | "high" | "urgent";
-export type LaunchWorkOrderStatus = "open" | "in_progress" | "blocked" | "completed";
 export type LaunchWorkOrderVisibleScope = "tenant" | "organization_unit";
 export type LaunchWorkOrderSlaStatus = "on_track" | "due_soon" | "overdue" | "breached";
 export type LaunchWorkOrderSlaEventType =
@@ -125,15 +133,6 @@ export type LaunchWorkOrder = {
   tenantId: string;
   title: string;
   updatedAt?: string;
-};
-
-export type WorkerLaunchWorkOrderUpdateInput = {
-  dueAt?: string;
-  note?: string;
-  ownerName?: string;
-  ownerUserId?: string;
-  priority?: LaunchWorkOrderPriority;
-  status?: LaunchWorkOrderStatus;
 };
 
 export type WorkerLaunchWorkOrderSlaState = {

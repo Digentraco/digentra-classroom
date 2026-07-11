@@ -4,6 +4,10 @@ import { withWorkerPostgresTransaction } from "./postgresTransaction";
 import type { WorkerAdminNotificationStatus } from "./adminNotificationPrimitives";
 import type { WorkerPolicyViolationStatusInput } from "./policyViolationStatusPrimitives";
 import type { WorkerPolicyViolationWorkOrdersInput } from "./policyViolationWorkOrderPrimitives";
+import type {
+  LaunchWorkOrderPriority,
+  LaunchWorkOrderStatus
+} from "./launchWorkOrderUpdatePrimitives";
 
 export type { WorkerPolicyViolationStatusInput } from "./policyViolationStatusPrimitives";
 export type { WorkerPolicyViolationWorkOrdersInput } from "./policyViolationWorkOrderPrimitives";
@@ -36,8 +40,6 @@ type LaunchWorkOrderCategory =
   | "evidence_handoff"
   | "policy_remediation"
   | "incident_response";
-type LaunchWorkOrderPriority = "normal" | "high" | "urgent";
-type LaunchWorkOrderStatus = "open" | "in_progress" | "blocked" | "completed";
 type LaunchWorkOrderSlaStatus = "on_track" | "due_soon" | "overdue" | "breached";
 type LaunchWorkOrderSlaEventType =
   | "due_soon"

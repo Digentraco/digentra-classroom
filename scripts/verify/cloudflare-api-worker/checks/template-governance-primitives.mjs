@@ -324,7 +324,10 @@ function moduleAccesses(sourceFile, fragment) {
   }
   function addBindingOrigin(name, origin) {
     const values = bindingOrigins.get(name) ?? [];
-    values.push(origin);
+    if (!values.some((value) => value.source === origin.source &&
+        value.key === origin.key && value.index === origin.index)) {
+      values.push(origin);
+    }
     bindingOrigins.set(name, values);
   }
   function collectBindingOrigins(name, source) {
@@ -400,6 +403,106 @@ function moduleAccesses(sourceFile, fragment) {
     ts.forEachChild(node, collect);
   }
   collect(sourceFile);
+  function promiseResolutionSources(input, seen = new Set()) {
+    const node = unwrap(input);
+    if (!node || seen.has(node)) return [];
+    const next = new Set([...seen, node]);
+    if (ts.isCallExpression(node) &&
+        (ts.isPropertyAccessExpression(node.expression) ||
+          ts.isElementAccessExpression(node.expression)) &&
+        propertyName(node.expression) === "resolve" &&
+        ts.isIdentifier(unwrap(node.expression.expression)) &&
+        unwrap(node.expression.expression).text === "Promise") {
+      return node.arguments[0] ? [node.arguments[0]] : [];
+    }
+    if (ts.isIdentifier(node)) {
+      return (initializers.get(node.text) ?? []).flatMap((initializer) =>
+        promiseResolutionSources(initializer, next));
+    }
+    if (ts.isConditionalExpression(node)) {
+      return [
+        ...promiseResolutionSources(node.whenTrue, next),
+        ...promiseResolutionSources(node.whenFalse, next)
+      ];
+    }
+    return [];
+  }
+  function collectionValueSources(input, seen = new Set()) {
+    const node = unwrap(input);
+    if (!node || seen.has(node)) return [];
+    const next = new Set([...seen, node]);
+    if (ts.isArrayLiteralExpression(node)) {
+      return node.elements.flatMap((element) =>
+        ts.isSpreadElement(element)
+          ? collectionValueSources(element.expression, next)
+          : ts.isOmittedExpression(element)
+            ? []
+            : [element]);
+    }
+    if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) &&
+        ["Array", "Set"].includes(node.expression.text)) {
+      return node.arguments?.flatMap((argument) => collectionValueSources(argument, next)) ?? [];
+    }
+    if (ts.isCallExpression(node) &&
+        (ts.isPropertyAccessExpression(node.expression) ||
+          ts.isElementAccessExpression(node.expression)) &&
+        ["from", "of"].includes(propertyName(node.expression) ?? "") &&
+        ts.isIdentifier(unwrap(node.expression.expression)) &&
+        unwrap(node.expression.expression).text === "Array") {
+      return node.arguments.flatMap((argument) => collectionValueSources(argument, next));
+    }
+    if (ts.isIdentifier(node)) {
+      return (initializers.get(node.text) ?? []).flatMap((initializer) =>
+        collectionValueSources(initializer, next));
+    }
+    if (ts.isConditionalExpression(node)) {
+      return [
+        ...collectionValueSources(node.whenTrue, next),
+        ...collectionValueSources(node.whenFalse, next)
+      ];
+    }
+    return [];
+  }
+  function callbackFunction(input) {
+    const node = unwrap(input);
+    return ts.isFunctionExpression(node) || ts.isArrowFunction(node) ? node : undefined;
+  }
+  function collectCallbackOrigins(node) {
+    if (ts.isCallExpression(node) &&
+        (ts.isPropertyAccessExpression(node.expression) ||
+          ts.isElementAccessExpression(node.expression)) &&
+        node.arguments[0]) {
+      const method = propertyName(node.expression);
+      const callback = callbackFunction(node.arguments[0]);
+      if (method === "then") {
+        const parameter = callback?.parameters[0];
+        if (parameter) {
+          for (const source of promiseResolutionSources(node.expression.expression)) {
+            collectBindingOrigins(parameter.name, source);
+          }
+        }
+      }
+      const collectionCallbackMethods = new Set([
+        "every", "filter", "find", "findIndex", "flatMap", "forEach", "map", "some"
+      ]);
+      if (collectionCallbackMethods.has(method)) {
+        const parameter = callback?.parameters[0];
+        if (parameter) {
+          for (const source of collectionValueSources(node.expression.expression)) {
+            collectBindingOrigins(parameter.name, source);
+          }
+        }
+      }
+    }
+    if (ts.isCallExpression(node)) {
+      const target = callbackFunction(node.expression);
+      target?.parameters.forEach((parameter, index) => {
+        if (node.arguments[index]) collectBindingOrigins(parameter.name, node.arguments[index]);
+      });
+    }
+    ts.forEachChild(node, collectCallbackOrigins);
+  }
+  collectCallbackOrigins(sourceFile);
   function staticStrings(input, seen = new Set()) {
     const node = unwrap(input);
     if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) ||

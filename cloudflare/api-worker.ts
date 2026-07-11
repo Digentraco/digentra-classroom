@@ -361,10 +361,7 @@ import {
   workerWorkspaceModeFromValue,
   workspaceModeInputFromRequest
 } from "./api-worker/workspaceModePrimitives";
-import {
-  launchInputSafeText,
-  policyReadinessHardeningInputFromRequest
-} from "./api-worker/launchInputPrimitives";
+import { policyReadinessHardeningInputFromRequest } from "./api-worker/launchInputPrimitives";
 import { launchApprovalHardeningInputFromRequest } from "./api-worker/launchApprovalHardeningPrimitives";
 import { adoptionReadinessHardeningInputFromRequest } from "./api-worker/adoptionReadinessHardeningPrimitives";
 import type { WorkerAdoptionReadinessHardeningInput } from "./api-worker/adoptionReadinessHardeningPrimitives";
@@ -396,6 +393,14 @@ import { launchOperationsPolicyInputFromRequest } from "./api-worker/launchOpera
 import { launchReadinessHardeningInputFromRequest } from "./api-worker/launchReadinessHardeningPrimitives";
 import { launchSlaMonitorInputFromRequest } from "./api-worker/launchSlaMonitorPrimitives";
 import { launchWorkOrderSlaReviewInputFromRequest } from "./api-worker/launchWorkOrderSlaReviewPrimitives";
+import {
+  launchWorkOrderPriorities,
+  launchWorkOrderStatuses,
+  launchWorkOrderUpdateInputFromRequest,
+  type LaunchWorkOrderPriority,
+  type LaunchWorkOrderStatus,
+  type WorkerLaunchWorkOrderUpdateInput
+} from "./api-worker/launchWorkOrderUpdatePrimitives";
 import { launchApprovalWorkOrdersInputFromRequest } from "./api-worker/launchApprovalWorkOrdersPrimitives";
 import { tenantLaunchActivationInputFromRequest } from "./api-worker/tenantLaunchActivationPrimitives";
 import {
@@ -614,8 +619,6 @@ type LaunchWorkOrderCategory =
   | "evidence_handoff"
   | "policy_remediation"
   | "incident_response";
-type LaunchWorkOrderPriority = "normal" | "high" | "urgent";
-type LaunchWorkOrderStatus = "open" | "in_progress" | "blocked" | "completed";
 type LaunchWorkOrderVisibleScope = "tenant" | "organization_unit";
 type LaunchWorkOrderSlaStatus = "on_track" | "due_soon" | "overdue" | "breached";
 type LaunchWorkOrderSlaEventType =
@@ -2334,15 +2337,6 @@ type LaunchWorkOrder = {
   updatedAt?: string;
 };
 
-type WorkerLaunchWorkOrderUpdateInput = {
-  dueAt?: string;
-  note?: string;
-  ownerName?: string;
-  ownerUserId?: string;
-  priority?: LaunchWorkOrderPriority;
-  status?: LaunchWorkOrderStatus;
-};
-
 type WorkerLaunchWorkOrderTargetOwner = {
   id: string;
   name: string;
@@ -2949,17 +2943,6 @@ const launchWorkOrderCategories = new Set<LaunchWorkOrderCategory>([
   "evidence_handoff",
   "policy_remediation",
   "incident_response"
-]);
-const launchWorkOrderPriorities = new Set<LaunchWorkOrderPriority>([
-  "normal",
-  "high",
-  "urgent"
-]);
-const launchWorkOrderStatuses = new Set<LaunchWorkOrderStatus>([
-  "open",
-  "in_progress",
-  "blocked",
-  "completed"
 ]);
 const launchWorkOrderSlaStatuses = new Set<LaunchWorkOrderSlaStatus>([
   "on_track",
@@ -4975,103 +4958,6 @@ async function assignmentCreationInputFromRequest(
     resource: assignmentCreationResource(parsed.resource, resourceType),
     resourceType,
     title: requiredTemplateAssignmentText(parsed.title, 120)
-  };
-}
-
-async function launchWorkOrderUpdateInputFromRequest(
-  request: Request
-): Promise<WorkerLaunchWorkOrderUpdateInput> {
-  const contentLength = request.headers.get("Content-Length");
-
-  if (contentLength && Number(contentLength) > 4096) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
-
-  if (contentType && !contentType.includes("application/json")) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const rawBody = await request.text();
-
-  if (rawBody.length > 4096) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  let parsed: unknown;
-
-  try {
-    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
-  } catch {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (!isRecord(parsed)) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const keys = Object.keys(parsed);
-
-  if (
-    keys.some((key) =>
-      key !== "status" &&
-      key !== "priority" &&
-      key !== "ownerUserId" &&
-      key !== "ownerName" &&
-      key !== "dueAt" &&
-      key !== "note"
-    )
-  ) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (
-    parsed.status === undefined &&
-    parsed.priority === undefined &&
-    parsed.ownerUserId === undefined &&
-    parsed.dueAt === undefined
-  ) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (
-    parsed.status !== undefined &&
-    !launchWorkOrderStatuses.has(parsed.status as LaunchWorkOrderStatus)
-  ) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (
-    parsed.priority !== undefined &&
-    !launchWorkOrderPriorities.has(parsed.priority as LaunchWorkOrderPriority)
-  ) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const ownerUserId = launchInputSafeText(parsed.ownerUserId, 160);
-  const ownerName = launchInputSafeText(parsed.ownerName, 160);
-  const dueAt = parsed.dueAt === undefined
-    ? undefined
-    : optionalLaunchWorkOrderTimestamp(parsed.dueAt);
-  const note = launchInputSafeText(parsed.note, 600);
-
-  if (
-    (parsed.ownerUserId !== undefined &&
-      (!ownerUserId || !workerPathParamPattern.test(ownerUserId))) ||
-    (parsed.ownerName !== undefined && !ownerName) ||
-    (parsed.dueAt !== undefined && !dueAt)
-  ) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  return {
-    ...(dueAt ? { dueAt } : {}),
-    ...(note ? { note } : {}),
-    ...(ownerName ? { ownerName } : {}),
-    ...(ownerUserId ? { ownerUserId } : {}),
-    ...(parsed.priority ? { priority: parsed.priority as LaunchWorkOrderPriority } : {}),
-    ...(parsed.status ? { status: parsed.status as LaunchWorkOrderStatus } : {})
   };
 }
 

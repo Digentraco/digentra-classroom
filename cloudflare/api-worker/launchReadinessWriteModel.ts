@@ -16,6 +16,11 @@ import type {
   EnterpriseReportType,
   WorkerReportExportCreateInput
 } from "./reportExportCreatePrimitives";
+import type {
+  LaunchWorkOrderPriority,
+  LaunchWorkOrderStatus,
+  WorkerLaunchWorkOrderUpdateInput
+} from "./launchWorkOrderUpdatePrimitives";
 
 /**
  * Slice S27 extracts the launch readiness / launch approval / adoption /
@@ -56,8 +61,6 @@ type LaunchWorkOrderCategory =
   | "evidence_handoff"
   | "policy_remediation"
   | "incident_response";
-type LaunchWorkOrderPriority = "normal" | "high" | "urgent";
-type LaunchWorkOrderStatus = "open" | "in_progress" | "blocked" | "completed";
 type LaunchWorkOrderVisibleScope = "tenant" | "organization_unit";
 type LaunchWorkOrderSlaStatus = "on_track" | "due_soon" | "overdue" | "breached";
 type OrganizationUnitStatus = "implementation" | "active" | "paused" | "archived";
@@ -390,15 +393,6 @@ type LaunchWorkOrder = JsonObject & {
   tenantId: string;
   title: string;
   updatedAt?: string;
-};
-
-type WorkerLaunchWorkOrderUpdateInput = {
-  dueAt?: string;
-  note?: string;
-  ownerName?: string;
-  ownerUserId?: string;
-  priority?: LaunchWorkOrderPriority;
-  status?: LaunchWorkOrderStatus;
 };
 
 type LaunchWorkOrderQueueSummary = JsonObject & {
