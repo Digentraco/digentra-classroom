@@ -330,7 +330,10 @@ export function loadConfig() {
 
   it("rejects type-only imports backed by same-named local fakes", () => {
     const fakeWorkerSource = apiWorkerSource
-      .replace("import { loadConfig }", "import type { loadConfig }")
+      .replace(
+        "import { loadConfig, type ApiWorkerConfig }",
+        "import type { loadConfig, ApiWorkerConfig }"
+      )
       .replace(
         "import { hasForbiddenRuntimeBinding }",
         "import type { hasForbiddenRuntimeBinding }"
@@ -339,6 +342,8 @@ export function loadConfig() {
         "declare const app",
         "function loadConfig() { return {}; }\nfunction hasForbiddenRuntimeBinding() { return false; }\ndeclare const app"
       );
+    expect(fakeWorkerSource).toContain("import type { loadConfig, ApiWorkerConfig }");
+    expect(fakeWorkerSource).toContain("function loadConfig() { return {}; }");
     const result = checkSecretOwnership(
       apiConfig,
       edgeConfig,
@@ -353,9 +358,10 @@ export function loadConfig() {
   it("rejects locally shadowed calls that do not resolve to the owner exports", () => {
     const shadowedWorkerSource = apiWorkerSource
       .replace(
-        "  let config;",
-        "  function loadConfig() { return {}; }\n  function hasForbiddenRuntimeBinding() { return false; }\n  let config;"
+        "  let config: ApiWorkerConfig;",
+        "  function loadConfig() { return {}; }\n  function hasForbiddenRuntimeBinding() { return false; }\n  let config: ApiWorkerConfig;"
       );
+    expect(shadowedWorkerSource).toContain("  function loadConfig() { return {}; }");
     const result = checkSecretOwnership(
       apiConfig,
       edgeConfig,
