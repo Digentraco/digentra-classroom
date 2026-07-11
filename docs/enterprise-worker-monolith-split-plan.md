@@ -2273,6 +2273,94 @@ functions, 251 top-level type aliases, zero dead aliases, and zero classes. No
 credentials, Cloudflare remote state, managed PostgreSQL, production
 deployment, or live production evidence changed.
 
+### S44bo pre-implementation acceptance matrix — operational-record integrity and persistence
+
+S44bo owns the complete shared PostgreSQL operational-record integrity and
+upsert boundary. The inline payload-integrity version, digest assertion,
+operational-record write contract, deterministic database-id helper, secret-
+field policy, upsert SQL, and upsert function move together into
+`operationalRecordPersistence.ts`. The module exports:
+
+- `operationalRecordPayloadIntegrityVersion`;
+- `workerOperationalRecordUpsertSql`;
+- `assertOperationalRecordPayloadDigest`;
+- `upsertWorkerOperationalRecord`;
+- canonical `OperationalRecordDigestRow` and `WorkerOperationalRecordWrite`
+  contracts for the shared shell boundary.
+
+The database-id helper, authorization-error helper, and secret-field assertion
+remain private. Canonical digest generation stays in `cryptoPrimitives.ts`;
+secret traversal stays in `aiOutboxEventPrimitives.ts`; Worker PostgreSQL client
+ownership stays in `postgresTransaction.ts`; legacy-id-to-UUID ownership stays
+in `requestPrimitives.ts`; and the canonical authorization error stays in
+`workerErrors.ts`. Domain write models may retain their narrower structural
+input contracts, but the shell must remove its duplicate shared types and use
+the new canonical exports.
+
+The complete consumer graph is fixed before extraction. Every existing shell
+digest assertion call and every dependency injection must resolve to the one
+imported assertion. Every inline operational-record write and every write-model
+factory injection must resolve to the one imported upsert. No local wrapper,
+duplicate SQL, duplicate integrity version, alias, namespace access, alternate
+loader, imported-binding write, second digest implementation, or second upsert
+path is permitted. `launchReadinessWriteModel.ts` retains its separately scoped
+internal upsert implementation and SQL because that factory owns its own DB
+boundary; S44bo must neither redirect nor duplicate that module-private path.
+
+Enterprise control classification:
+
+- auth/session and object authorization: no owner moves; callers must still
+  authorize and resolve live objects before constructing operational records;
+- tenant GUC/RLS and DB behavior: callers retain transaction and tenant
+  `set_config`; the shared service must bind the caller-provided tenant UUID,
+  keep the exact 18-parameter SQL order, deterministic record id, conflict
+  update semantics, digest, and integrity version;
+- idempotency/external effects: no route policy or provider call moves; the DB
+  upsert remains inside each caller's existing transaction and cannot become a
+  second side-effect path;
+- webhook replay and AI governance: applicable only through existing callers;
+  their replay/evaluation order remains outside this module and unchanged;
+- observability/privacy: nested secret-like fields must fail before any query;
+  the sole existing boolean `webhookSecretConfigured` exception is permitted
+  only for `idp_directory_sync_job`, stripped before recursive inspection, and
+  persisted unchanged as the non-secret configuration flag;
+- fail-closed production posture: unsupported integrity versions, missing or
+  mismatched digests, invalid exception flags, secret-bearing payloads, digest
+  failures, UUID failures, and query failures must reject without fallback or
+  alternate persistence.
+
+Direct tests must cover valid digest verification, unsupported version, missing
+digest, mismatched digest, exact normal and optional/default upsert parameters,
+deterministic database id and SHA-256 value, query/digest rejection propagation,
+nested secret rejection before DB, the valid IdP boolean exception, invalid
+IdP exception types, and forbidden remaining IdP secret fields. Retained Worker
+and write-model tests must prove at least one digest-invalid rollback, one
+secret-bearing pre-query denial, normal LMS queue persistence/audit, one AI or
+governance operational-record write, and persistence-failure rollback/redaction.
+
+The 142nd verifier boundary must run from a dedicated check module. It must pin
+module, private helper, SQL, consumer, factory, direct-test, and retained-test
+semantic digests; use the TypeScript TypeChecker across every non-test
+Cloudflare source for exact export/type ownership and all references; enforce
+one static shell import and exclude aliases/dynamic/CommonJS loaders and
+binding writes; prove the exact SQL column/value/conflict-update contract and
+18-parameter argument order; bind test evidence to real Vitest symbols, exact
+assertion counts, top-level suite placement and reachable assertions; execute
+all evidence; and require intended structural failure codes for parse-clean
+negative fixtures covering export/import/type drift, SQL column/value/update
+drift, tenant/id/type/status/title/optional-field/ordering drift, digest or
+version drift, secret-policy broadening, invalid exception acceptance, query-
+before-validation, detached/unawaited digest/query results, consumer/factory
+drift, duplicate ownership, loader aliases/split paths, binding mutation,
+comment-only/fake/skipped/conditional/unreachable tests, and stale reports.
+
+The shell reduction must tighten the 25,500 ratchet to the next valid hundred-
+line ceiling without raising it. Route/response behavior, auth/session,
+tenant/RLS, object authorization, transaction boundaries, idempotency, webhook
+replay, AI governance, audit ordering, credentials, Cloudflare remote state,
+managed PostgreSQL, and production deployment must not change. This remains
+local/static refactor evidence, not production approval.
+
 ## 11. Line-count ratchet gate (added in Slice S1, tightened every wave)
 
 `scripts/verify/cloudflare-api-worker-contract.mjs` has a check
