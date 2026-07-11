@@ -67,7 +67,7 @@ const expectedConsumerDigests = {
   hardenLmsReadinessInTransaction:
     "036072d4af2e832741b5695c80cf46a8c9f4b6aa8cd809a91442042e6f868ac2",
   retryWorkerLmsReadinessRunInTransaction:
-    "47418c969cdcc46c064ce03911230a26f4d61b99750ea6d7d8dca4c7db9e1646",
+    "643121adb255a26715f5edd22ee0b51a72b6df1657e28973e11d5cbbe67689cb",
   syncWorkerLmsReadinessAssignmentInTransaction:
     "b791e17d6d5fc0c8411454564ba712311636594056665621251ed7487371b6a5"
 };

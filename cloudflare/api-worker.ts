@@ -67,7 +67,20 @@ import { createSsoGovernanceWriteModel } from "./api-worker/ssoGovernanceWriteMo
 import { createTemplateWriteModel } from "./api-worker/templateWriteModel";
 import { createAssignmentWriteModel } from "./api-worker/assignmentWriteModel";
 import { createSubmissionWriteModel } from "./api-worker/submissionWriteModel";
-import { createLmsSyncWriteModel } from "./api-worker/lmsSyncWriteModel";
+import {
+  createLmsSyncWriteModel,
+  type LmsSyncRun,
+  type LmsSyncRunRow,
+  type LmsSyncRunStatus,
+  type OperationalRecordDigestRow as LmsSyncOperationalRecordDigestRow
+} from "./api-worker/lmsSyncWriteModel";
+import {
+  buildLmsSyncQueueSummary,
+  lmsSyncRunFromRow,
+  lmsSyncRunOperationalRowFromQueryRow,
+  lmsSyncRunRowFromQueryRow,
+  lmsSyncRunStatuses
+} from "./api-worker/lmsSyncRunHydrationPrimitives";
 import { createApprovalsWriteModel } from "./api-worker/approvalsWriteModel";
 import { createCurriculumWriteModel } from "./api-worker/curriculumWriteModel";
 import { createRosterOperationsWriteModel } from "./api-worker/rosterOperationsWriteModel";
@@ -536,7 +549,6 @@ type ApiWorkerDependencies = {
   now?(): Date;
 };
 
-type LmsSyncRunStatus = "queued" | "synced" | "failed" | "retrying";
 type EnterpriseRole =
   | "owner"
   | "school_admin"
@@ -2122,14 +2134,6 @@ type AiSafetyEvaluationSummary = {
   total: number;
 };
 
-type LmsSyncRunRow = QueryResultRow & {
-  external_key: string;
-  payload: unknown;
-  status: string | null;
-  title: string | null;
-  updated_at: Date | string | null;
-};
-
 type EnterpriseIncidentRow = QueryResultRow & {
   external_key: string;
   payload: unknown;
@@ -2183,28 +2187,6 @@ type AiSafetyEvaluationRow = QueryResultRow & {
   requester_external_key: string | null;
   requester_name: string | null;
   requested_by_user_id: string | null;
-};
-
-type LmsSyncRun = {
-  assignmentId: string;
-  assignmentTitle: string;
-  attempt: number;
-  classroomId?: string;
-  classroomName?: string;
-  completedAt?: string;
-  errorMessage?: string;
-  externalUrl?: string;
-  id: string;
-  integrationId: string;
-  integrationName: string;
-  maxAttempts: number;
-  nextRetryAt?: string;
-  queuedAt: string;
-  startedAt?: string;
-  status: LmsSyncRunStatus;
-  tenantId: string;
-  triggeredById?: string;
-  triggeredByName?: string;
 };
 
 type EnterpriseIncidentRunbookStep = {
@@ -2890,12 +2872,6 @@ type WorkerOperationalRecordWrite = {
 
 const serviceName = "digentra-classroom-api";
 const operationalRecordPayloadIntegrityVersion = "canonical-json-sha256-v1";
-const lmsSyncRunStatuses = new Set<LmsSyncRunStatus>([
-  "queued",
-  "synced",
-  "failed",
-  "retrying"
-]);
 const rosterSyncSources = new Set<WorkerRosterImportSource>(["sis", "csv"]);
 const rosterImportSources = new Set<WorkerRosterImportSource>(["sis", "csv", "manual"]);
 const rosterSyncModes = new Set<WorkerRosterImportMode>(["dry_run", "apply"]);
@@ -11234,72 +11210,8 @@ function buildEnterpriseTrustEvidencePacketFromPostgres(input: {
   };
 }
 
-function lmsSyncRunStatus(value: unknown, fallback: unknown): LmsSyncRunStatus {
-  const candidate = nonEmptyString(value) ?? nonEmptyString(fallback);
-
-  return candidate && lmsSyncRunStatuses.has(candidate as LmsSyncRunStatus)
-    ? (candidate as LmsSyncRunStatus)
-    : "queued";
-}
-
-function positiveInteger(value: unknown, fallback: number): number {
-  return Math.max(1, nonNegativeInteger(value, fallback));
-}
-
-function lmsSyncRunRowFromQueryRow(row: QueryResultRow): LmsSyncRunRow {
-  return {
-    external_key: nonEmptyString(row.external_key) ?? "unknown_lms_sync_run",
-    payload: row.payload,
-    status: nonEmptyString(row.status) ?? null,
-    title: nonEmptyString(row.title) ?? null,
-    updated_at: row.updated_at instanceof Date || typeof row.updated_at === "string"
-      ? row.updated_at
-      : null
-  };
-}
-
-function lmsSyncRunOperationalRowFromQueryRow(
-  row: QueryResultRow
-): LmsSyncRunRow & OperationalRecordDigestRow {
-  return {
-    ...lmsSyncRunRowFromQueryRow(row),
-    payload_integrity_version: nonEmptyString(row.payload_integrity_version) ?? null,
-    payload_sha256: nonEmptyString(row.payload_sha256) ?? null,
-    record_type: nonEmptyString(row.record_type) ?? null
-  };
-}
-
-function lmsSyncRunFromRow(row: LmsSyncRunRow, tenantExternalKey: string): LmsSyncRun {
-  const payload = isRecord(row.payload) ? row.payload : {};
-
-  return {
-    assignmentId: nonEmptyString(payload.assignmentId) ?? "unknown_assignment",
-    assignmentTitle: nonEmptyString(payload.assignmentTitle) ?? row.title ?? "Assignment",
-    attempt: positiveInteger(payload.attempt, 1),
-    classroomId: nonEmptyString(payload.classroomId),
-    classroomName: nonEmptyString(payload.classroomName),
-    completedAt: isoTimestamp(payload.completedAt),
-    errorMessage: nonEmptyString(payload.errorMessage),
-    externalUrl: nonEmptyString(payload.externalUrl),
-    id: nonEmptyString(payload.id) ?? row.external_key,
-    integrationId: nonEmptyString(payload.integrationId) ?? "unknown_integration",
-    integrationName: nonEmptyString(payload.integrationName) ?? "Google Classroom",
-    maxAttempts: positiveInteger(payload.maxAttempts, 3),
-    nextRetryAt: isoTimestamp(payload.nextRetryAt),
-    queuedAt:
-      isoTimestamp(payload.queuedAt) ??
-      isoTimestamp(row.updated_at) ??
-      new Date().toISOString(),
-    startedAt: isoTimestamp(payload.startedAt),
-    status: lmsSyncRunStatus(payload.status, row.status),
-    tenantId: tenantExternalKey,
-    triggeredById: nonEmptyString(payload.triggeredById),
-    triggeredByName: nonEmptyString(payload.triggeredByName)
-  };
-}
-
 async function retryableWorkerLmsSyncRunFromOperationalRow(input: {
-  row: LmsSyncRunRow & OperationalRecordDigestRow;
+  row: LmsSyncRunRow & LmsSyncOperationalRecordDigestRow;
   runId: string;
   tenantExternalKey: string;
 }): Promise<LmsSyncRun> {
@@ -11357,26 +11269,6 @@ async function retryableWorkerLmsSyncRunFromOperationalRow(input: {
   }
 
   return run;
-}
-
-function buildLmsSyncQueueSummary(runs: LmsSyncRun[], tenantExternalKey: string) {
-  const sortedRuns = [...runs].sort((first, second) => {
-    const secondTime = timestampMs(second.completedAt ?? second.startedAt ?? second.queuedAt) ?? 0;
-    const firstTime = timestampMs(first.completedAt ?? first.startedAt ?? first.queuedAt) ?? 0;
-
-    return secondTime - firstTime || first.id.localeCompare(second.id);
-  });
-
-  return {
-    failed: sortedRuns.filter((run) => run.status === "failed").length,
-    generatedAt: new Date().toISOString(),
-    queued: sortedRuns.filter((run) => run.status === "queued").length,
-    retryable: sortedRuns.filter((run) => run.status === "failed" && run.attempt < run.maxAttempts).length,
-    retrying: sortedRuns.filter((run) => run.status === "retrying").length,
-    runs: sortedRuns,
-    synced: sortedRuns.filter((run) => run.status === "synced").length,
-    tenantId: tenantExternalKey
-  };
 }
 
 function launchWorkOrderPayloadError(): Error {
@@ -16355,7 +16247,7 @@ async function retryWorkerLmsReadinessRunInTransaction(input: {
   now: Date;
   request: Request;
   requestId: string;
-  row: LmsSyncRunRow & OperationalRecordDigestRow;
+  row: LmsSyncRunRow & LmsSyncOperationalRecordDigestRow;
   tenantExternalKey: string;
   tenantUuid: string;
 }): Promise<string> {
