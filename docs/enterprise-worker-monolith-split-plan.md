@@ -93,7 +93,7 @@ authority work, and feature-parallelization rules are consolidated in
 The route layer is done. This plan is exclusively about the **command/query
 layer and the shell**.
 
-### 3a. Current status (2026-07-11, commit `706e4868` -- Slice S44bk landed, Wave 10 continuing)
+### 3a. Current status (2026-07-11, commit `21569089` -- Slice S44bl landed, Wave 10 continuing)
 
 Per section 2 rule 1, the verifier report is the source of truth; this table
 is a convenience snapshot refreshed at each wave close, not a replacement for
@@ -104,22 +104,22 @@ section 2 rule 2 regardless of this table.
 
 | Metric | Value | Source |
 | --- | --- | --- |
-| `cloudflare/api-worker.ts` lines | 25,770 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
-| Total functions in entrypoint | 581 | TypeScript AST declaration audit |
+| `cloudflare/api-worker.ts` lines | 25,659 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
+| Total functions in entrypoint | 574 | TypeScript AST declaration audit |
 | Top-level type aliases | 254 total / 0 zero-consumer | TypeScript AST + identifier reference-count audit |
 | Top-level classes | 0 | TypeScript AST declaration audit after S44b |
 | Write commands `*InPostgres` still inline | 0 | `rg -c '^async function \w+InPostgres\('` |
 | Read models `read*FromPostgres` still inline | 0 | `rg -c '^async function read\w+FromPostgres\('` |
 | SQL constants `*Sql` still inline | 86 | `rg -c '^const \w+Sql = '` |
 | Route register calls (already modular) | 113 | `rg -c 'registerWorker\w+\(app'` |
-| Files under `cloudflare/api-worker/` | 485 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
-| Worker behavior tests (contract-scoped) | 243 files / 3,472 tests, all green | `work/cloudflare-api-worker-vitest-report.json` |
-| Full repo test suite | 675 files / 6,167 tests, all green | `npm test` |
+| Files under `cloudflare/api-worker/` | 487 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
+| Worker behavior tests (contract-scoped) | 244 files / 3,479 tests, all green | `work/cloudflare-api-worker-vitest-report.json` |
+| Full repo test suite | 676 files / 6,174 tests, all green | `npm test` |
 | Route migration status | 138 canonical, 138 moved, 0 missing writes | contract report (unchanged — route layer was already done) |
-| `verify:cloudflare-api-worker` checks | 138/138 passing | contract report |
-| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44bk landed) | this plan + hardening ledger |
+| `verify:cloudflare-api-worker` checks | 139/139 passing | contract report |
+| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44bl landed) | this plan + hardening ledger |
 
-Since baseline: entrypoint down 38,284 lines (-59.8%), 760 functions removed,
+Since baseline: entrypoint down 38,395 lines (-59.9%), 767 functions removed,
 97 `*InPostgres` commands and all 40 `read*FromPostgres` models extracted, 195 SQL
 constants moved with their owners before S40, then 3 session/RBAC SQL constants
 moved with the authority boundary and 4 API idempotency SQL constants moved in
@@ -1746,6 +1746,48 @@ production deployment did not change. Managed PostgreSQL and live production
 evidence remain pending; this is local/static refactor evidence, not production
 readiness approval.
 
+S44bl (`21569089`) moved the private seven-day due-date extension and seven
+deterministic adoption-readiness projection functions into
+`adoptionReadinessRuntimePrimitives.ts` (130 lines). The shell keeps milestone
+updates, security-policy mutation, assignment/resource persistence, object
+authorization, transaction boundaries, audit sealing, route wiring, feature
+flags, and response assembly. Canonical session, request, generated-resource,
+assignment, and classroom types remain owned by their existing modules.
+
+Seven direct tests cover explicit/default notes, milestone inclusion, all
+due-date branches, type/subject/label normalization and fallbacks including
+absent and empty optional inputs, the exact deterministic resource/governance
+payload, and input immutability. Three retained real Worker tests prove the
+production-disabled-before-PostgreSQL path, tenant-scoped SERIALIZABLE/COMMIT
+success with exact resource/governance/due-date/audit sinks, and rollback with
+redacted failure behavior. The original module-not-found RED output was not
+durably captured; an isolated `HEAD` archive replay after review reproduced the
+intended `Cannot find module './adoptionReadinessRuntimePrimitives'` failure.
+This replay is recorded as retrospective evidence and is not misrepresented as
+the original timestamped RED run.
+
+The 139th boundary pins module, direct-test, integration-test, and five
+downstream consumer digests; resolved TypeScript declaration/import/call and
+canonical type-owner evidence; canonical call arguments, result and return
+sinks; governance and persistence sinks; and 31 source plus two executed-test
+negative fixtures. Independent Sol Ultra review found and closed two P1
+verifier gaps: fixtures could initially pass on unrelated digest drift, and
+canonical wiring checks initially ran only against mutated fixtures. Every
+source fixture now requires its intended structural failure code, canonical
+sources execute the same wiring checks, and the final follow-up found no
+remaining P0-P3 code issue.
+
+Focused tests passed 996/996; Worker verification passed 139/139 with 244 files
+/ 3,479 tests; full tests passed 676 files / 6,174 tests. Typecheck, lint with
+zero warnings, route-auth 138/138, object-auth 55/55, side-effect policy 13/13
+across 97 mutations, SAST/SARIF zero, dependency audit zero, SecOps provenance,
+Semgrep/Gitleaks/OSV with no blocked findings, Cloudflare deployment 8/8, and a
+local production-config Wrangler dry-run passed. The shell reached 25,659
+verifier-counted lines under the tightened 25,700 ratchet, with 574 functions,
+254 top-level type aliases, zero dead aliases, and zero classes. No credentials,
+Cloudflare remote state, managed PostgreSQL, production deployment, or live
+production evidence changed.
+
 S44bi (`60311224`) moved the data-subject-request create parser, canonical
 `DataSubjectRequestType`, canonical `WorkerDataSubjectRequestCreateInput`, and
 the shared request-type predicate into
@@ -1969,7 +2011,7 @@ readiness approval.
 `api-worker-entrypoint-line-budget`:
 
 ```js
-const apiWorkerMaxLines = 25800; // ratchet: lower after each wave, never raise
+const apiWorkerMaxLines = 25700; // ratchet: lower after each wave, never raise
 ```
 
 - Fails when `apiWorkerSource.split("\n").length > apiWorkerMaxLines`.
