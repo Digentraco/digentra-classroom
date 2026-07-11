@@ -105,6 +105,10 @@ import {
   type SupportSlaReadinessStatus
 } from "./api-worker/operationalSummaryReadModel";
 import {
+  storageServiceAction,
+  storageServiceEvidence
+} from "./api-worker/procurementStorageServicePrimitives";
+import {
   auditEntryFromRow,
   auditLogEntriesFromRows,
   auditLogIntegrityReadModelSql,
@@ -10427,25 +10431,6 @@ function procurementOperationalCountsFromRows(
     deprovisionedTeachers: Math.max(0, counts.deprovisionedTeachers),
     revokedSessions: Math.max(0, counts.revokedSessions)
   };
-}
-
-function storageServiceEvidence(
-  summary: ReturnType<typeof buildServiceHealthSummary>,
-  limit = 2
-): string[] {
-  const check = summary.checks.find((item) => item.id === "svc_storage");
-
-  return check?.evidence.slice(0, limit).map((item) => `Storage ledger: ${item}`) ?? [];
-}
-
-function storageServiceAction(summary: ReturnType<typeof buildServiceHealthSummary>): string | undefined {
-  const check = summary.checks.find((item) => item.id === "svc_storage");
-
-  if (!check || check.status === "operational") {
-    return undefined;
-  }
-
-  return check.action ?? `Review ${check.name} health evidence.`;
 }
 
 function buildProcurementReadinessPacket(input: {

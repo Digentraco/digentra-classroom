@@ -53491,7 +53491,7 @@ describe("Cloudflare API Worker", () => {
         title: category
       })
     );
-    const fakeClient = fakePostgresClient({
+    const procurementClientOptions = {
       launchOperationsPolicyRows: [
         {
           settings: {
@@ -53533,6 +53533,28 @@ describe("Cloudflare API Worker", () => {
           recordType: "service_health_check",
           status: "operational",
           title: "Classroom API"
+        }),
+        operationalRow({
+          externalKey: "svc_storage",
+          payload: {
+            action: "Run the managed storage restore drill.",
+            category: "infrastructure",
+            checkedAt: "2026-06-25T09:00:00.000Z",
+            evidence: [
+              "Encrypted backup verified.",
+              "PITR window verified.",
+              "Third storage detail remains outside the buyer packet."
+            ],
+            id: "svc_storage",
+            latencyMs: 120,
+            name: "Managed storage",
+            ownerRole: "owner",
+            status: "degraded",
+            uptimePercent: 99.5
+          },
+          recordType: "service_health_check",
+          status: "degraded",
+          title: "Managed storage"
         }),
         operationalRow({
           externalKey: "backup_001",
@@ -53634,7 +53656,8 @@ describe("Cloudflare API Worker", () => {
       ],
       procurementTenantProfileRows: [procurementTenantProfileRow()],
       sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })]
-    });
+    };
+    const fakeClient = fakePostgresClient(procurementClientOptions);
     const createPostgresClient = vi.fn(() => fakeClient.client);
     const worker = createApiWorkerApp({ createPostgresClient });
     const response = await worker.fetch(
@@ -53650,7 +53673,12 @@ describe("Cloudflare API Worker", () => {
     const body = await response.json() as {
       packet: {
         auditIntegrity: { valid: boolean };
-        evidenceItems: { id: string; status: string }[];
+        evidenceItems: {
+          action?: string;
+          evidence: string[];
+          id: string;
+          status: string;
+        }[];
         legalPrivacy: { status: string };
         score: number;
         serviceHealth: { status: string };
@@ -53668,12 +53696,12 @@ describe("Cloudflare API Worker", () => {
     expect(body.packet).toMatchObject({
       auditIntegrity: { valid: true },
       legalPrivacy: { status: "ready" },
-      score: 100,
-      serviceHealth: { status: "operational" },
-      status: "ready",
+      score: 84,
+      serviceHealth: { status: "degraded" },
+      status: "needs_attention",
       tenantId: "tenant_northview",
       tenantName: "Northview Learning Group",
-      trustEvidenceScore: 100
+      trustEvidenceScore: 90
     });
     expect(body.packet.evidenceItems.map((item) => item.id)).toEqual([
       "procurement_trust_evidence",
@@ -53686,7 +53714,21 @@ describe("Cloudflare API Worker", () => {
       "procurement_data_controls",
       "procurement_audit_integrity"
     ]);
-    expect(body.packet.evidenceItems.every((item) => item.status === "ready")).toBe(true);
+    expect(
+      body.packet.evidenceItems.find((item) => item.id === "procurement_service_health")
+    ).toMatchObject({
+      action: "Run the managed storage restore drill.",
+      evidence: expect.arrayContaining([
+        "Storage ledger: Encrypted backup verified.",
+        "Storage ledger: PITR window verified."
+      ]),
+      status: "needs_attention"
+    });
+    expect(
+      body.packet.evidenceItems
+        .find((item) => item.id === "procurement_service_health")
+        ?.evidence
+    ).not.toContain("Storage ledger: Third storage detail remains outside the buyer packet.");
     expect(createPostgresClient).toHaveBeenCalledWith(
       "postgres://hyperdrive.internal/digentra_classroom"
     );
@@ -53711,6 +53753,38 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.calls[10]?.text).toContain("FROM enterprise_audit_log audit");
     expect(fakeClient.calls[11]).toEqual({ text: "COMMIT", values: undefined });
     expect(fakeClient.end).toHaveBeenCalledOnce();
+
+    const readyClient = fakePostgresClient({
+      ...procurementClientOptions,
+      procurementOperationalRows: procurementClientOptions.procurementOperationalRows.filter(
+        (row) => row.external_key !== "svc_storage"
+      )
+    });
+    const readyWorker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => readyClient.client)
+    });
+    const readyResponse = await readyWorker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/procurement-readiness", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      procurementReadinessPreviewEnv(),
+      context()
+    );
+    const readyBody = await readyResponse.json() as typeof body;
+
+    expect(readyResponse.status).toBe(200);
+    expect(readyBody.packet).toMatchObject({
+      score: 100,
+      serviceHealth: { status: "operational" },
+      status: "ready",
+      trustEvidenceScore: 100
+    });
+    expect(readyBody.packet.evidenceItems.every((item) => item.status === "ready")).toBe(true);
+    expect(readyClient.calls[11]).toEqual({ text: "COMMIT", values: undefined });
+    expect(readyClient.end).toHaveBeenCalledOnce();
   });
 
   it("reads trust evidence through Hyperdrive with tenant RLS, report-export permission, and PostgreSQL session authority", async () => {

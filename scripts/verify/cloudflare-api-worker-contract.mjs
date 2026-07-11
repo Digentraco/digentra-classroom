@@ -1916,6 +1916,18 @@ const apiWorkerGeneratedResourceHistoryQueryPrimitivesTestPath = path.join(
   "api-worker",
   "generatedResourceHistoryQueryPrimitives.test.ts"
 );
+const apiWorkerProcurementStorageServicePrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "procurementStorageServicePrimitives.ts"
+);
+const apiWorkerProcurementStorageServicePrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "procurementStorageServicePrimitives.test.ts"
+);
 const apiWorkerSnapshotReadModelPath = path.join(
   rootDir,
   "cloudflare",
@@ -2301,6 +2313,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "falWebhookPayloadPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "generateResourcePrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "generatedResourceHistoryQueryPrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "procurementStorageServicePrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "generateResourceWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "aiMediaLifecycleWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "aiProviderConfigWriteModel.test.ts"),
@@ -5261,6 +5274,1171 @@ import { generatedResourceHistoryLimitFromRequest } from "./api-worker/generated
         rootDir,
         apiWorkerGeneratedResourceHistoryQueryPrimitivesTestPath
       )
+    }
+  );
+}
+
+function procurementStorageServiceWiringEvidence(source) {
+  const fileName = path.resolve(rootDir, "cloudflare", "api-worker.ts");
+  const modulePath = "./api-worker/procurementStorageServicePrimitives";
+  const bindings = {
+    storageServiceAction: {
+      argument: "input.serviceHealth",
+      variable: "storageAction"
+    },
+    storageServiceEvidence: {
+      argument: "input.serviceHealth",
+      variable: "storageEvidence"
+    }
+  };
+  const compilerOptions = {
+    module: ts.ModuleKind.ESNext,
+    noLib: true,
+    noResolve: true,
+    target: ts.ScriptTarget.Latest
+  };
+  const compilerHost = ts.createCompilerHost(compilerOptions, true);
+  compilerHost.fileExists = (candidate) => path.resolve(candidate) === fileName;
+  compilerHost.readFile = (candidate) =>
+    path.resolve(candidate) === fileName ? source : undefined;
+  compilerHost.getSourceFile = (candidate, languageVersion) =>
+    path.resolve(candidate) === fileName
+      ? ts.createSourceFile(candidate, source, languageVersion, true, ts.ScriptKind.TS)
+      : undefined;
+  compilerHost.writeFile = () => {};
+  const program = ts.createProgram([fileName], compilerOptions, compilerHost);
+  const sourceFile = program.getSourceFile(fileName);
+  if (!sourceFile) return { reason: "source_file_missing", valid: false };
+  const checker = program.getTypeChecker();
+  const targetImportDeclarations = sourceFile.statements.filter(
+    (statement) =>
+      ts.isImportDeclaration(statement) &&
+      ts.isStringLiteral(statement.moduleSpecifier) &&
+      statement.moduleSpecifier.text === modulePath
+  );
+  const importedIdentifiers = new Map(
+    Object.keys(bindings).map((binding) => [binding, []])
+  );
+  for (const statement of targetImportDeclarations) {
+    if (
+      !statement.importClause ||
+      statement.importClause.isTypeOnly ||
+      !statement.importClause.namedBindings ||
+      !ts.isNamedImports(statement.importClause.namedBindings)
+    ) continue;
+    for (const specifier of statement.importClause.namedBindings.elements) {
+      if (
+        !specifier.isTypeOnly &&
+        !specifier.propertyName &&
+        importedIdentifiers.has(specifier.name.text)
+      ) importedIdentifiers.get(specifier.name.text).push(specifier.name);
+    }
+  }
+  const importedSymbols = new Map(
+    [...importedIdentifiers.entries()].map(([binding, identifiers]) => [
+      binding,
+      identifiers.length === 1
+        ? checker.getSymbolAtLocation(identifiers[0])
+        : undefined
+    ])
+  );
+  const callEvidence = Object.fromEntries(
+    Object.keys(bindings).map((binding) => [binding, []])
+  );
+  const resolvedReferenceCounts = Object.fromEntries(
+    Object.keys(bindings).map((binding) => [binding, 0])
+  );
+  const shadowedCalls = [];
+  const dynamicModuleAccesses = [];
+  const localTargetDeclarations = [];
+  const packetDeclarations = [];
+  const resultSymbols = Object.fromEntries(
+    Object.keys(bindings).map((binding) => [binding, []])
+  );
+
+  function recordCall(node, binding) {
+    const expectation = bindings[binding];
+    const variableDeclaration = ts.isVariableDeclaration(node.parent)
+      ? node.parent
+      : undefined;
+    const declarationList = variableDeclaration &&
+      ts.isVariableDeclarationList(variableDeclaration.parent)
+      ? variableDeclaration.parent
+      : undefined;
+    const variableStatement = declarationList &&
+      ts.isVariableStatement(declarationList.parent)
+      ? declarationList.parent
+      : undefined;
+    const packetDeclaration = packetDeclarations.length === 1
+      ? packetDeclarations[0]
+      : undefined;
+    const statementIndex = packetDeclaration?.body && variableStatement
+      ? packetDeclaration.body.statements.indexOf(variableStatement)
+      : -1;
+    const precedingStatements = packetDeclaration?.body && statementIndex >= 0
+      ? packetDeclaration.body.statements.slice(0, statementIndex)
+      : [];
+    const unsafePrecedingStatements = precedingStatements
+      .filter((statement) => !ts.isVariableStatement(statement))
+      .map((statement) => ts.SyntaxKind[statement.kind]);
+    if (variableDeclaration && ts.isIdentifier(variableDeclaration.name)) {
+      resultSymbols[binding].push(
+        checker.getSymbolAtLocation(variableDeclaration.name)
+      );
+    }
+    callEvidence[binding].push({
+      argumentCount: node.arguments.length,
+      argumentText: node.arguments[0]?.getText(sourceFile),
+      directPacketStatement:
+        Boolean(packetDeclaration?.body) &&
+        variableStatement?.parent === packetDeclaration.body,
+      unsafePrecedingStatements,
+      isConst:
+        Boolean(declarationList) &&
+        (declarationList.flags & ts.NodeFlags.Const) !== 0,
+      singleDeclaration: declarationList?.declarations.length === 1,
+      statementIndex,
+      variableName:
+        variableDeclaration && ts.isIdentifier(variableDeclaration.name)
+          ? variableDeclaration.name.text
+          : undefined,
+      valid:
+        node.arguments.length === 1 &&
+        node.arguments[0]?.getText(sourceFile) === expectation.argument &&
+        Boolean(variableDeclaration) &&
+        variableDeclaration.initializer === node &&
+        Boolean(declarationList) &&
+        declarationList.declarations.length === 1 &&
+        (declarationList.flags & ts.NodeFlags.Const) !== 0 &&
+        Boolean(variableStatement) &&
+        Boolean(packetDeclaration?.body) &&
+        variableStatement.parent === packetDeclaration.body &&
+        statementIndex >= 0 &&
+        unsafePrecedingStatements.length === 0 &&
+        variableDeclaration &&
+        ts.isIdentifier(variableDeclaration.name) &&
+        variableDeclaration.name.text === expectation.variable
+    });
+  }
+
+  function visit(node) {
+    if (
+      ts.isFunctionDeclaration(node) &&
+      node.name?.text === "buildProcurementReadinessPacket"
+    ) packetDeclarations.push(node);
+    if (
+      (ts.isFunctionDeclaration(node) ||
+        ts.isClassDeclaration(node) ||
+        ts.isVariableDeclaration(node)) &&
+      node.name &&
+      ts.isIdentifier(node.name) &&
+      Object.prototype.hasOwnProperty.call(bindings, node.name.text)
+    ) localTargetDeclarations.push(node.name.text);
+    if (
+      ts.isCallExpression(node) &&
+      node.expression.kind === ts.SyntaxKind.ImportKeyword &&
+      node.arguments[0] &&
+      staticPropertyNamesForExpression(checker, node.arguments[0]).includes(modulePath)
+    ) dynamicModuleAccesses.push("import");
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === "require" &&
+      node.arguments[0] &&
+      staticPropertyNamesForExpression(checker, node.arguments[0]).includes(modulePath)
+    ) dynamicModuleAccesses.push("require");
+    if (ts.isIdentifier(node) && importedSymbols.has(node.text)) {
+      const importedSymbol = importedSymbols.get(node.text);
+      const observedSymbol = checker.getSymbolAtLocation(node);
+      if (importedSymbol && observedSymbol === importedSymbol) {
+        resolvedReferenceCounts[node.text] += 1;
+      }
+    }
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      importedSymbols.has(node.expression.text)
+    ) {
+      const binding = node.expression.text;
+      const importedSymbol = importedSymbols.get(binding);
+      if (
+        importedSymbol &&
+        checker.getSymbolAtLocation(node.expression) === importedSymbol
+      ) recordCall(node, binding);
+      else shadowedCalls.push(binding);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(sourceFile);
+
+  const serviceHealthEvidenceObjects = [];
+  function propertyNameText(property) {
+    return property.name &&
+      (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name))
+      ? property.name.text
+      : undefined;
+  }
+  function collectServiceHealthEvidenceObjects(node) {
+    if (ts.isObjectLiteralExpression(node)) {
+      const idProperties = node.properties.filter(
+        (property) =>
+          ts.isPropertyAssignment(property) &&
+          propertyNameText(property) === "id" &&
+          ts.isStringLiteral(property.initializer) &&
+          property.initializer.text === "procurement_service_health"
+      );
+      if (idProperties.length === 1) serviceHealthEvidenceObjects.push(node);
+    }
+    ts.forEachChild(node, collectServiceHealthEvidenceObjects);
+  }
+  if (packetDeclarations.length === 1 && packetDeclarations[0].body) {
+    collectServiceHealthEvidenceObjects(packetDeclarations[0].body);
+  }
+  const serviceHealthEvidenceObject = serviceHealthEvidenceObjects.length === 1
+    ? serviceHealthEvidenceObjects[0]
+    : undefined;
+  const evidenceItemsArray = serviceHealthEvidenceObject &&
+    ts.isArrayLiteralExpression(serviceHealthEvidenceObject.parent)
+    ? serviceHealthEvidenceObject.parent
+    : undefined;
+  const evidenceItemsDeclaration = evidenceItemsArray &&
+    ts.isVariableDeclaration(evidenceItemsArray.parent) &&
+    evidenceItemsArray.parent.initializer === evidenceItemsArray &&
+    ts.isIdentifier(evidenceItemsArray.parent.name) &&
+    evidenceItemsArray.parent.name.text === "evidenceItems"
+    ? evidenceItemsArray.parent
+    : undefined;
+  const evidenceItemsSymbol = evidenceItemsDeclaration
+    ? checker.getSymbolAtLocation(evidenceItemsDeclaration.name)
+    : undefined;
+  const actionProperties = serviceHealthEvidenceObject?.properties.filter(
+    (property) =>
+      ts.isPropertyAssignment(property) &&
+      propertyNameText(property) === "action"
+  ) ?? [];
+  const evidenceProperties = serviceHealthEvidenceObject?.properties.filter(
+    (property) =>
+      ts.isPropertyAssignment(property) &&
+      propertyNameText(property) === "evidence"
+  ) ?? [];
+  const actionInitializer = actionProperties.length === 1
+    ? actionProperties[0].initializer
+    : undefined;
+  const evidenceInitializer = evidenceProperties.length === 1
+    ? evidenceProperties[0].initializer
+    : undefined;
+  const actionResultSymbol = resultSymbols.storageServiceAction.length === 1
+    ? resultSymbols.storageServiceAction[0]
+    : undefined;
+  const evidenceResultSymbol = resultSymbols.storageServiceEvidence.length === 1
+    ? resultSymbols.storageServiceEvidence[0]
+    : undefined;
+  const exactActionSink = Boolean(
+    actionResultSymbol &&
+    actionInitializer &&
+    ts.isBinaryExpression(actionInitializer) &&
+    actionInitializer.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken &&
+    ts.isIdentifier(actionInitializer.left) &&
+    checker.getSymbolAtLocation(actionInitializer.left) === actionResultSymbol &&
+    actionInitializer.right.getText(sourceFile) ===
+      "input.serviceHealth.recommendedActions[0]"
+  );
+  const exactEvidenceSink = Boolean(
+    evidenceResultSymbol &&
+    evidenceInitializer &&
+    ts.isArrayLiteralExpression(evidenceInitializer) &&
+    evidenceInitializer.elements.filter(
+      (element) =>
+        ts.isSpreadElement(element) &&
+        ts.isIdentifier(element.expression) &&
+        checker.getSymbolAtLocation(element.expression) === evidenceResultSymbol
+    ).length === 1
+  );
+  const packetDeclaration = packetDeclarations.length === 1
+    ? packetDeclarations[0]
+    : undefined;
+  const packetReturnStatements = [];
+  function collectPacketReturnStatements(node, rootBody) {
+    if (node !== rootBody && ts.isFunctionLike(node)) return;
+    if (ts.isReturnStatement(node)) packetReturnStatements.push(node);
+    ts.forEachChild(
+      node,
+      (child) => collectPacketReturnStatements(child, rootBody)
+    );
+  }
+  if (packetDeclaration?.body) {
+    collectPacketReturnStatements(packetDeclaration.body, packetDeclaration.body);
+  }
+  const packetReturn = packetReturnStatements.length === 1
+    ? packetReturnStatements[0]
+    : undefined;
+  const returnObject = packetReturn?.expression &&
+    ts.isObjectLiteralExpression(packetReturn.expression)
+    ? packetReturn.expression
+    : undefined;
+  const returnedEvidenceItemsProperties = returnObject?.properties.filter(
+    (property) => propertyNameText(property) === "evidenceItems"
+  ) ?? [];
+  const returnedEvidenceItemsProperty = returnedEvidenceItemsProperties.length === 1
+    ? returnedEvidenceItemsProperties[0]
+    : undefined;
+  const returnHasAmbiguousOverrides = returnObject?.properties.some(
+    (property) =>
+      ts.isSpreadAssignment(property) ||
+      Boolean(property.name && ts.isComputedPropertyName(property.name))
+  ) ?? false;
+  const exactReturnedEvidenceItems = Boolean(
+    packetDeclaration?.body &&
+    packetReturn &&
+    packetReturn.parent === packetDeclaration.body &&
+    packetDeclaration.body.statements.at(-1) === packetReturn &&
+    evidenceItemsDeclaration &&
+    ts.isVariableDeclarationList(evidenceItemsDeclaration.parent) &&
+    (evidenceItemsDeclaration.parent.flags & ts.NodeFlags.Const) !== 0 &&
+    ts.isVariableStatement(evidenceItemsDeclaration.parent.parent) &&
+    evidenceItemsDeclaration.parent.parent.parent === packetDeclaration.body &&
+    evidenceItemsSymbol &&
+    !returnHasAmbiguousOverrides &&
+    returnedEvidenceItemsProperty &&
+    ((ts.isShorthandPropertyAssignment(returnedEvidenceItemsProperty) &&
+      checker.getShorthandAssignmentValueSymbol(returnedEvidenceItemsProperty) ===
+        evidenceItemsSymbol) ||
+      (ts.isPropertyAssignment(returnedEvidenceItemsProperty) &&
+        ts.isIdentifier(returnedEvidenceItemsProperty.initializer) &&
+        checker.getSymbolAtLocation(returnedEvidenceItemsProperty.initializer) ===
+          evidenceItemsSymbol))
+  );
+  const evidenceItemsUseSites = [];
+  const unexpectedEvidenceItemsUseSites = [];
+  function evidenceItemsReferenceSymbol(identifier) {
+    return ts.isShorthandPropertyAssignment(identifier.parent) &&
+      identifier.parent.name === identifier
+      ? checker.getShorthandAssignmentValueSymbol(identifier.parent)
+      : checker.getSymbolAtLocation(identifier);
+  }
+  function classifyEvidenceItemsUse(identifier) {
+    if (evidenceItemsDeclaration?.name === identifier) return "declaration";
+    if (
+      ts.isCallExpression(identifier.parent) &&
+      identifier.parent.arguments.length === 1 &&
+      identifier.parent.arguments[0] === identifier &&
+      ts.isIdentifier(identifier.parent.expression) &&
+      identifier.parent.expression.text === "procurementStatusFromItems"
+    ) return "status_call";
+    if (
+      ts.isShorthandPropertyAssignment(identifier.parent) &&
+      identifier.parent === returnedEvidenceItemsProperty
+    ) return "return_property";
+    if (
+      ts.isPropertyAccessExpression(identifier.parent) &&
+      identifier.parent.expression === identifier
+    ) {
+      const access = identifier.parent;
+      if (
+        ["filter", "map"].includes(access.name.text) &&
+        ts.isCallExpression(access.parent) &&
+        access.parent.expression === access
+      ) return `${access.name.text}_call`;
+      if (
+        access.name.text === "length" &&
+        ts.isBinaryExpression(access.parent) &&
+        access.parent.operatorToken.kind === ts.SyntaxKind.MinusToken
+      ) return "length_subtraction";
+      if (
+        access.name.text === "length" &&
+        ts.isTemplateSpan(access.parent) &&
+        access.parent.expression === access
+      ) return "length_template";
+    }
+    return undefined;
+  }
+  function collectEvidenceItemsUseSites(node) {
+    if (
+      ts.isIdentifier(node) &&
+      evidenceItemsSymbol &&
+      evidenceItemsReferenceSymbol(node) === evidenceItemsSymbol
+    ) {
+      const useSite = classifyEvidenceItemsUse(node);
+      if (useSite) evidenceItemsUseSites.push(useSite);
+      else {
+        unexpectedEvidenceItemsUseSites.push({
+          kind: ts.SyntaxKind[node.parent.kind],
+          text: node.parent.getText(sourceFile).slice(0, 160)
+        });
+      }
+    }
+    ts.forEachChild(node, collectEvidenceItemsUseSites);
+  }
+  if (packetDeclaration?.body) {
+    collectEvidenceItemsUseSites(packetDeclaration.body);
+  }
+  evidenceItemsUseSites.sort();
+  const expectedEvidenceItemsUseSites = [
+    "declaration",
+    "filter_call",
+    "filter_call",
+    "length_subtraction",
+    "length_template",
+    "map_call",
+    "return_property",
+    "status_call"
+  ].sort();
+  const exactEvidenceItemsUseSites =
+    JSON.stringify(evidenceItemsUseSites) ===
+    JSON.stringify(expectedEvidenceItemsUseSites);
+  const resultReferenceCounts = {
+    storageServiceAction: 0,
+    storageServiceEvidence: 0
+  };
+  function collectResultReferences(node) {
+    if (ts.isIdentifier(node)) {
+      for (const [binding, symbols] of Object.entries(resultSymbols)) {
+        if (
+          symbols.length === 1 &&
+          symbols[0] &&
+          checker.getSymbolAtLocation(node) === symbols[0]
+        ) resultReferenceCounts[binding] += 1;
+      }
+    }
+    ts.forEachChild(node, collectResultReferences);
+  }
+  collectResultReferences(sourceFile);
+
+  const importBindingCounts = Object.fromEntries(
+    [...importedIdentifiers.entries()].map(([binding, identifiers]) => [
+      binding,
+      identifiers.length
+    ])
+  );
+  const bindingWrites = Object.fromEntries(
+    Object.keys(bindings).map((binding) => [
+      binding,
+      bindingWriteReferences(sourceFile, binding)
+    ])
+  );
+  const exactCalls = Object.fromEntries(
+    Object.entries(callEvidence).map(([binding, calls]) => [
+      binding,
+      calls.length === 1 && calls[0].valid
+    ])
+  );
+  const targetImport = targetImportDeclarations.length === 1
+    ? targetImportDeclarations[0]
+    : undefined;
+  const targetImportBindings = targetImport?.importClause?.namedBindings &&
+    ts.isNamedImports(targetImport.importClause.namedBindings)
+    ? targetImport.importClause.namedBindings.elements.map((specifier) => ({
+        imported: specifier.propertyName?.text ?? specifier.name.text,
+        isTypeOnly: specifier.isTypeOnly,
+        local: specifier.name.text
+      }))
+    : [];
+  const exactImportShape =
+    Boolean(targetImport) &&
+    Boolean(targetImport.importClause) &&
+    !targetImport.importClause.isTypeOnly &&
+    !targetImport.importClause.name &&
+    targetImportBindings.length === 2 &&
+    JSON.stringify(
+      targetImportBindings
+        .map((binding) => ({ ...binding }))
+        .sort((left, right) => left.local.localeCompare(right.local))
+    ) ===
+      JSON.stringify(
+        Object.keys(bindings)
+          .sort()
+          .map((binding) => ({
+            imported: binding,
+            isTypeOnly: false,
+            local: binding
+          }))
+      );
+  const parseDiagnostics = program.getSyntacticDiagnostics(sourceFile).length;
+  return {
+    bindingWrites,
+    callEvidence,
+    dynamicModuleAccesses,
+    exactCalls,
+    exactResponseSinks: {
+      storageServiceAction: exactActionSink,
+      storageServiceEvidence: exactEvidenceSink,
+      returnedEvidenceItems: exactReturnedEvidenceItems,
+      returnHasAmbiguousOverrides,
+      exactEvidenceItemsUseSites
+    },
+    exactImportShape,
+    importBindingCounts,
+    localTargetDeclarations,
+    packetDeclarationCount: packetDeclarations.length,
+    parseDiagnostics,
+    resolvedReferenceCounts,
+    resultReferenceCounts,
+    serviceHealthEvidenceObjectCount: serviceHealthEvidenceObjects.length,
+    shadowedCalls,
+    targetImportDeclarationCount: targetImportDeclarations.length,
+    evidenceItemsUseSites,
+    unexpectedEvidenceItemsUseSites,
+    valid:
+      parseDiagnostics === 0 &&
+      targetImportDeclarations.length === 1 &&
+      exactImportShape &&
+      Object.values(importBindingCounts).every((count) => count === 1) &&
+      [...importedSymbols.values()].every(Boolean) &&
+      Object.values(exactCalls).every(Boolean) &&
+      exactActionSink &&
+      exactEvidenceSink &&
+      exactReturnedEvidenceItems &&
+      exactEvidenceItemsUseSites &&
+      unexpectedEvidenceItemsUseSites.length === 0 &&
+      Object.values(resolvedReferenceCounts).every((count) => count === 2) &&
+      Object.values(resultReferenceCounts).every((count) => count === 2) &&
+      Object.values(bindingWrites).every((references) => references.length === 0) &&
+      shadowedCalls.length === 0 &&
+      dynamicModuleAccesses.length === 0 &&
+      localTargetDeclarations.length === 0 &&
+      packetDeclarations.length === 1
+  };
+}
+
+function procurementStorageServiceWiringSelfTest() {
+  const imports = `import {
+  storageServiceAction,
+  storageServiceEvidence
+} from "./api-worker/procurementStorageServicePrimitives";`;
+  const validSource = `${imports}
+function buildProcurementReadinessPacket(input: { serviceHealth: any }) {
+  const storageEvidence = storageServiceEvidence(input.serviceHealth);
+  const storageAction = storageServiceAction(input.serviceHealth);
+  const evidenceItems = [{
+    action: storageAction ?? input.serviceHealth.recommendedActions[0],
+    evidence: [...storageEvidence],
+    id: "procurement_service_health"
+  }];
+  const status = procurementStatusFromItems(evidenceItems);
+  const blocked = evidenceItems.filter((item) => item.status === "blocked").length;
+  const needsAttention = evidenceItems.filter((item) => item.status === "needs_attention").length;
+  const requiredActions = evidenceItems.map((item) => item.action);
+  const buyerSummary = \`\${evidenceItems.length - blocked - needsAttention}/\${evidenceItems.length}\`;
+  return { buyerSummary, evidenceItems, requiredActions, status };
+}`;
+  const canonicalReturn =
+    "return { buyerSummary, evidenceItems, requiredActions, status };";
+  const invalidSources = [
+    validSource.replace("storageServiceEvidence(input.serviceHealth)", "storageServiceEvidence(input.other)"),
+    validSource.replace("const storageEvidence", "const evidence"),
+    validSource.replace("buildProcurementReadinessPacket", "buildOtherPacket"),
+    validSource.replace(
+      "const storageEvidence = storageServiceEvidence(input.serviceHealth);",
+      "if (true) { const storageEvidence = storageServiceEvidence(input.serviceHealth); }"
+    ),
+    validSource.replace(
+      "const storageEvidence = storageServiceEvidence(input.serviceHealth);",
+      "return {};\n  const storageEvidence = storageServiceEvidence(input.serviceHealth);"
+    ),
+    validSource.replace(
+      "const storageEvidence = storageServiceEvidence(input.serviceHealth);",
+      "if (input.stop) return {};\n  const storageEvidence = storageServiceEvidence(input.serviceHealth);"
+    ),
+    `${validSource}\nvoid storageServiceAction;`,
+    `${validSource}\nimport("./api-worker/procurementStorageServicePrimitives");`,
+    `${validSource}\nimport(\`./api-worker/procurementStorageServicePrimitives\`);`,
+    `${validSource}\nconst modulePath = "./api-worker/procurementStorageServicePrimitives" as const;\nimport(modulePath);`,
+    `${validSource}\nrequire("./api-worker/procurementStorageServicePrimitives");`,
+    validSource.replace(
+      "./api-worker/procurementStorageServicePrimitives",
+      "./api-worker/../api-worker/procurementStorageServicePrimitives"
+    ),
+    validSource
+      .replace("storageServiceAction,", "storageServiceAction as action,")
+      .replace("storageServiceAction(input.serviceHealth)", "action(input.serviceHealth)"),
+    `${imports}\n${validSource}`,
+    validSource.replace(
+      "const storageEvidence = storageServiceEvidence(input.serviceHealth);",
+      "function storageServiceEvidence() { return []; }\n  const storageEvidence = storageServiceEvidence(input.serviceHealth);"
+    ),
+    validSource.replace(
+      "const storageAction = storageServiceAction(input.serviceHealth);",
+      "const storageAction = storageServiceAction(input.serviceHealth);\n  storageServiceAction(input.serviceHealth);"
+    ),
+    validSource.replace(
+      "const storageAction = storageServiceAction(input.serviceHealth);",
+      "let storageAction = storageServiceAction(input.serviceHealth);"
+    ),
+    validSource.replace(
+      "action: storageAction ?? input.serviceHealth.recommendedActions[0]",
+      "action: input.serviceHealth.recommendedActions[0]"
+    ),
+    validSource.replace(
+      "evidence: [...storageEvidence]",
+      "evidence: []"
+    ),
+    validSource.replace(
+      "evidence: [...storageEvidence]",
+      "evidence: [...storageServiceEvidence(input.serviceHealth)]"
+    ),
+    validSource.replace(
+      canonicalReturn,
+      "return { buyerSummary, evidenceItems: [], requiredActions, status };"
+    ),
+    validSource.replace(
+      canonicalReturn,
+      "return { buyerSummary, evidenceItems: input.tenantId === \"tenant_northview\" ? evidenceItems : [], requiredActions, status };"
+    ),
+    validSource.replace(
+      canonicalReturn,
+      `if (input.tenantExternalKey !== "tenant_northview") return { evidenceItems: [] } as never;\n  ${canonicalReturn}`
+    ),
+    validSource.replace(
+      canonicalReturn,
+      "return { buyerSummary, evidenceItems, requiredActions, status, ...{ evidenceItems: [] } };"
+    ),
+    validSource.replace(
+      canonicalReturn,
+      "return { buyerSummary, evidenceItems, requiredActions, status, ...(input.tenantExternalKey === \"tenant_northview\" ? {} : { evidenceItems: [] }) };"
+    ),
+    validSource.replace(
+      canonicalReturn,
+      "return { buyerSummary, evidenceItems, requiredActions, status, [\"evidenceItems\"]: [] };"
+    ),
+    validSource.replace(
+      canonicalReturn,
+      "return { buyerSummary, evidenceItems, requiredActions, status, [\"evidence\" + \"Items\"]: [] };"
+    ),
+    validSource.replace(
+      canonicalReturn,
+      `if (input.tenantExternalKey !== "tenant_northview") evidenceItems.length = 0;\n  ${canonicalReturn}`
+    ),
+    validSource.replace(
+      canonicalReturn,
+      `if (input.tenantExternalKey !== "tenant_northview") evidenceItems.splice(0);\n  ${canonicalReturn}`
+    ),
+    validSource.replace(
+      canonicalReturn,
+      `const returnedItems = evidenceItems;\n  if (input.tenantExternalKey !== "tenant_northview") returnedItems.splice(0);\n  ${canonicalReturn}`
+    ),
+    validSource.replace(
+      canonicalReturn,
+      "return { buyerSummary, evidenceItems, generatedAt: (input.tenantExternalKey !== \"tenant_northview\" ? evidenceItems.splice(0) : undefined, new Date().toISOString()), requiredActions, status };"
+    ),
+    `${validSource}\nstorageServiceAction = () => undefined;`
+  ];
+  return {
+    invalidFixtureCount: invalidSources.length,
+    invalidFixturesRejected: invalidSources.filter(
+      (source) => !procurementStorageServiceWiringEvidence(source).valid
+    ).length,
+    valid:
+      procurementStorageServiceWiringEvidence(validSource).valid &&
+      invalidSources.every(
+        (source) => !procurementStorageServiceWiringEvidence(source).valid
+      )
+  };
+}
+
+function procurementStorageServiceResolvedSymbolEvidence() {
+  try {
+    const context = cloudflareTypeOwnershipProgramContext();
+    if (context.error || !context.program || !context.checker || !context.cloudflareRoot) {
+      return { error: context.error ?? "program_context_missing", valid: false };
+    }
+    const { checker, cloudflareRoot, program } = context;
+    const canonicalModulePath = path.resolve(
+      rootDir,
+      "cloudflare",
+      "api-worker",
+      "procurementStorageServicePrimitives.ts"
+    );
+    const canonicalModule = program.getSourceFile(canonicalModulePath);
+    const canonicalModuleSymbol = canonicalModule
+      ? checker.getSymbolAtLocation(canonicalModule)
+      : undefined;
+    const exportNames = ["storageServiceAction", "storageServiceEvidence"];
+    const canonicalExports = new Map(
+      exportNames.map((name) => [
+        name,
+        canonicalModuleSymbol
+          ? checker.getExportsOfModule(canonicalModuleSymbol).find(
+              (symbol) => symbol.name === name
+            )
+          : undefined
+      ])
+    );
+    const references = Object.fromEntries(exportNames.map((name) => [name, []]));
+    const moduleReferences = [];
+    const dynamicModuleAccesses = [];
+    const cloudflarePrefix = path.resolve(cloudflareRoot) + path.sep;
+    const compilerOptions = program.getCompilerOptions();
+
+    function resolvesToCanonicalModule(specifier, containingFile) {
+      const resolved = ts.resolveModuleName(
+        specifier,
+        containingFile,
+        compilerOptions,
+        ts.sys
+      ).resolvedModule?.resolvedFileName;
+      return Boolean(
+        resolved && path.resolve(resolved).replace(/\.d\.ts$/, ".ts") === canonicalModulePath
+      );
+    }
+
+    for (const sourceFile of program.getSourceFiles()) {
+      const resolvedSourcePath = path.resolve(sourceFile.fileName);
+      if (
+        !resolvedSourcePath.startsWith(cloudflarePrefix) ||
+        sourceFile.fileName.endsWith(".test.ts")
+      ) continue;
+      const relativeFile = path.relative(rootDir, sourceFile.fileName);
+
+      function recordReference(node, name) {
+        const position = sourceFile.getLineAndCharacterOfPosition(
+          node.getStart(sourceFile)
+        );
+        let kind = ts.SyntaxKind[node.parent.kind];
+        if (ts.isImportSpecifier(node.parent)) kind = "ImportSpecifier";
+        if (
+          ts.isCallExpression(node.parent) &&
+          node.parent.expression === node
+        ) kind = "CallExpression";
+        if (
+          ts.isFunctionDeclaration(node.parent) &&
+          node.parent.name === node
+        ) kind = "FunctionDeclaration";
+        references[name].push({
+          file: relativeFile,
+          kind,
+          line: position.line + 1
+        });
+      }
+
+      function visit(node) {
+        if (
+          ts.isImportDeclaration(node) &&
+          ts.isStringLiteral(node.moduleSpecifier) &&
+          resolvesToCanonicalModule(node.moduleSpecifier.text, sourceFile.fileName)
+        ) moduleReferences.push({ file: relativeFile, kind: "ImportDeclaration" });
+        if (
+          ts.isCallExpression(node) &&
+          node.expression.kind === ts.SyntaxKind.ImportKeyword &&
+          node.arguments[0] &&
+          staticPropertyNamesForExpression(checker, node.arguments[0]).some(
+            (specifier) =>
+              resolvesToCanonicalModule(specifier, sourceFile.fileName)
+          )
+        ) dynamicModuleAccesses.push({ file: relativeFile, kind: "import" });
+        if (
+          ts.isCallExpression(node) &&
+          ts.isIdentifier(node.expression) &&
+          node.expression.text === "require" &&
+          node.arguments[0] &&
+          staticPropertyNamesForExpression(checker, node.arguments[0]).some(
+            (specifier) =>
+              resolvesToCanonicalModule(specifier, sourceFile.fileName)
+          )
+        ) dynamicModuleAccesses.push({ file: relativeFile, kind: "require" });
+        if (ts.isIdentifier(node) && canonicalExports.has(node.text)) {
+          const canonicalExport = canonicalExports.get(node.text);
+          const observedSymbol = unaliasedCheckerSymbol(
+            checker,
+            checker.getSymbolAtLocation(node)
+          );
+          const canonicalSymbol = unaliasedCheckerSymbol(checker, canonicalExport);
+          if (canonicalSymbol && observedSymbol === canonicalSymbol) {
+            recordReference(node, node.text);
+          }
+        }
+        ts.forEachChild(node, visit);
+      }
+      visit(sourceFile);
+    }
+
+    const expectedReferences = Object.fromEntries(
+      exportNames.map((name) => [
+        name,
+        [
+          {
+            file: path.join(
+              "cloudflare",
+              "api-worker",
+              "procurementStorageServicePrimitives.ts"
+            ),
+            kind: "FunctionDeclaration"
+          },
+          { file: path.join("cloudflare", "api-worker.ts"), kind: "ImportSpecifier" },
+          { file: path.join("cloudflare", "api-worker.ts"), kind: "CallExpression" }
+        ]
+      ])
+    );
+    const referenceShape = Object.fromEntries(
+      exportNames.map((name) => [
+        name,
+        references[name]
+          .map(({ file, kind }) => ({ file, kind }))
+          .sort((left, right) =>
+            `${left.file}:${left.kind}`.localeCompare(`${right.file}:${right.kind}`)
+          )
+      ])
+    );
+    const expectedReferenceShape = Object.fromEntries(
+      exportNames.map((name) => [
+        name,
+        expectedReferences[name].sort((left, right) =>
+          `${left.file}:${left.kind}`.localeCompare(`${right.file}:${right.kind}`)
+        )
+      ])
+    );
+    const expectedModuleReferences = [
+      { file: path.join("cloudflare", "api-worker.ts"), kind: "ImportDeclaration" }
+    ];
+    const syntacticDiagnosticCount = canonicalModule
+      ? program.getSyntacticDiagnostics(canonicalModule).length
+      : 1;
+    return {
+      canonicalExportCount: [...canonicalExports.values()].filter(Boolean).length,
+      dynamicModuleAccesses,
+      moduleReferences,
+      referenceShape,
+      syntacticDiagnosticCount,
+      valid:
+        Boolean(canonicalModule) &&
+        syntacticDiagnosticCount === 0 &&
+        [...canonicalExports.values()].every(Boolean) &&
+        JSON.stringify(referenceShape) === JSON.stringify(expectedReferenceShape) &&
+        JSON.stringify(moduleReferences) === JSON.stringify(expectedModuleReferences) &&
+        dynamicModuleAccesses.length === 0
+    };
+  } catch (error) {
+    return {
+      error: error instanceof Error ? error.message : String(error),
+      valid: false
+    };
+  }
+}
+
+function checkApiWorkerProcurementStorageServicePrimitivesBoundary(
+  apiWorkerSource,
+  primitivesSource,
+  primitivesTestSource,
+  apiWorkerTestSource,
+  behaviorReport
+) {
+  const moduleFilePath = path.join(
+    "cloudflare",
+    "api-worker",
+    "procurementStorageServicePrimitives.ts"
+  );
+  const testFilePath = path.join(
+    "cloudflare",
+    "api-worker",
+    "procurementStorageServicePrimitives.test.ts"
+  );
+  const suiteTitle = "Worker procurement storage service primitives";
+  const testTitles = [
+    "returns the first two storage evidence entries with the ledger prefix",
+    "preserves caller-provided slice limits without mutating canonical evidence",
+    "returns empty evidence and no action when the storage check is absent",
+    "suppresses storage actions while the first matching check is operational",
+    "uses an explicit storage action and falls back to the service name"
+  ];
+  const integrationTestTitle =
+    "reads procurement readiness through Hyperdrive with tenant RLS context and PostgreSQL session authority";
+  const workerAst = ts.createSourceFile(
+    "cloudflare/api-worker.ts",
+    apiWorkerSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const primitivesAst = ts.createSourceFile(
+    moduleFilePath,
+    primitivesSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const testAst = ts.createSourceFile(
+    testFilePath,
+    primitivesTestSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const printer = ts.createPrinter({
+    newLine: ts.NewLineKind.LineFeed,
+    removeComments: true
+  });
+  const protectedWorkerDeclarationNames = [
+    "buildProcurementReadinessPacket",
+    "readPolicyReadinessEvidencePacketsInTransaction"
+  ];
+  const protectedWorkerDeclarationDigests = Object.fromEntries(
+    protectedWorkerDeclarationNames.map((name) => {
+      const declarations = workerAst.statements.filter(
+        (statement) =>
+          ts.isFunctionDeclaration(statement) && statement.name?.text === name
+      );
+      return [
+        name,
+        declarations.length === 1
+          ? createHash("sha256")
+              .update(
+                printer.printNode(
+                  ts.EmitHint.Unspecified,
+                  declarations[0],
+                  workerAst
+                )
+              )
+              .digest("hex")
+          : undefined
+      ];
+    })
+  );
+  const expectedProtectedWorkerDeclarationDigests = {
+    buildProcurementReadinessPacket:
+      "697dbf9ebb0ef792b0dbded95a8865d71d60c660f31e03db950e670ade0d53ed",
+    readPolicyReadinessEvidencePacketsInTransaction:
+      "0dacbe8772cbdb5e7f84ebe5984403d4f5cc9c115c1bddc506abca3c7a8243b4"
+  };
+  const exportedFunctions = primitivesAst.statements.filter(
+    (statement) =>
+      ts.isFunctionDeclaration(statement) &&
+      statement.modifiers?.some(
+        (modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword
+      )
+  );
+  const exportedFunctionNames = exportedFunctions
+    .map((statement) => statement.name?.text)
+    .filter(Boolean)
+    .sort();
+  const expectedFunctionNames = ["storageServiceAction", "storageServiceEvidence"];
+  const typeImports = primitivesAst.statements.filter(
+    (statement) =>
+      ts.isImportDeclaration(statement) &&
+      ts.isStringLiteral(statement.moduleSpecifier) &&
+      statement.moduleSpecifier.text === "./operationalSummaryReadModel" &&
+      statement.importClause?.isTypeOnly
+  );
+  const exactTypeImport = typeImports.length === 1 &&
+    typeImports[0].importClause?.namedBindings &&
+    ts.isNamedImports(typeImports[0].importClause.namedBindings) &&
+    typeImports[0].importClause.namedBindings.elements.length === 1 &&
+    !typeImports[0].importClause.namedBindings.elements[0].propertyName &&
+    typeImports[0].importClause.namedBindings.elements[0].name.text ===
+      "buildServiceHealthSummary";
+  const runtimeImports = primitivesAst.statements.filter(
+    (statement) =>
+      ts.isImportDeclaration(statement) &&
+      !statement.importClause?.isTypeOnly
+  );
+  const summaryAliases = primitivesAst.statements.filter(
+    (statement) =>
+      ts.isTypeAliasDeclaration(statement) &&
+      statement.name.text === "ServiceHealthSummary"
+  );
+  const exactSummaryAlias = summaryAliases.length === 1 &&
+    summaryAliases[0].type.getText(primitivesAst) ===
+      "ReturnType<typeof buildServiceHealthSummary>";
+  const moduleSemanticDigest = semanticTypescriptSourceDigest(
+    primitivesSource,
+    moduleFilePath
+  );
+  const declarationDigests = Object.fromEntries(
+    expectedFunctionNames.map((name) => {
+      const declarations = exportedFunctions.filter(
+        (statement) => statement.name?.text === name
+      );
+      return [
+        name,
+        declarations.length === 1
+          ? createHash("sha256")
+              .update(
+                printer
+                  .printNode(ts.EmitHint.Unspecified, declarations[0], primitivesAst)
+                  .replace(/^export /, "")
+              )
+              .digest("hex")
+          : undefined
+      ];
+    })
+  );
+  const expectedDeclarationDigests = {
+    storageServiceAction: "eeb33e6d5f420774fe9de5bee147eb7bcb7f911a945bed798d1202775771de0b",
+    storageServiceEvidence: "b36c162519cd2b0dde86824df18c84a6c3d9e28d4104759c3e6263fa51198e20"
+  };
+  const localBindingWrites = Object.fromEntries(
+    ["buildServiceHealthSummary", ...expectedFunctionNames].map((binding) => [
+      binding,
+      bindingWriteReferences(primitivesAst, binding)
+    ])
+  );
+  const workerWiringEvidence = procurementStorageServiceWiringEvidence(
+    apiWorkerSource
+  );
+  const workerWiringSelfTest = procurementStorageServiceWiringSelfTest();
+  const resolvedSymbolEvidence =
+    procurementStorageServiceResolvedSymbolEvidence();
+  const testImportDeclarations = testAst.statements.filter(
+    (statement) =>
+      ts.isImportDeclaration(statement) &&
+      ts.isStringLiteral(statement.moduleSpecifier) &&
+      statement.moduleSpecifier.text === "./procurementStorageServicePrimitives"
+  );
+  const testImportBindings = testImportDeclarations.length === 1 &&
+    testImportDeclarations[0].importClause?.namedBindings &&
+    ts.isNamedImports(testImportDeclarations[0].importClause.namedBindings)
+    ? testImportDeclarations[0].importClause.namedBindings.elements.map(
+        (specifier) => ({
+          imported: specifier.propertyName?.text ?? specifier.name.text,
+          isTypeOnly: specifier.isTypeOnly,
+          local: specifier.name.text
+        })
+      )
+    : [];
+  const exactTestImport =
+    testImportDeclarations.length === 1 &&
+    testImportBindings.length === 2 &&
+    JSON.stringify(
+      testImportBindings.sort((left, right) => left.local.localeCompare(right.local))
+    ) ===
+      JSON.stringify(
+        expectedFunctionNames.map((binding) => ({
+          imported: binding,
+          isTypeOnly: false,
+          local: binding
+        }))
+      );
+  const testSemanticDigest = semanticTypescriptSourceDigest(
+    primitivesTestSource,
+    testFilePath
+  );
+  const testCallDigestEvidence = exactVitestCallDigestEvidence({
+    expectedDigests: {
+      "returns the first two storage evidence entries with the ledger prefix":
+        "808c69e55b5005ba8747b584cd3e349f6b292dce02f1da7afe717930589d02d9",
+      "preserves caller-provided slice limits without mutating canonical evidence":
+        "e5a0c05ab6ee7b44645e645a874b5579aae87c8f3fbb1d10e30b93f475d09c64",
+      "returns empty evidence and no action when the storage check is absent":
+        "00f59039fbd47ee84c6e9011e8eb14d7497a25ffedb188bd35b60ca00d979b07",
+      "suppresses storage actions while the first matching check is operational":
+        "30ff2b6c571ec8214e1980a5eaeed69e0b12019e2c07da88fd216b7e13b5abe8",
+      "uses an explicit storage action and falls back to the service name":
+        "c4275d221003a576eac17e3e07bdc287d6b8dcb7a34870bafc168181579260c8"
+    },
+    suiteTitle,
+    testFilePath,
+    testSource: primitivesTestSource
+  });
+  const testExecutionEvidence = executedVitestTestCaseEvidence(behaviorReport, {
+    suiteTitle,
+    testFilePath,
+    testTitles
+  });
+  const integrationTestFilePath = path.join("cloudflare", "api-worker.test.ts");
+  const integrationTestDigestEvidence = exactVitestCallDigestEvidence({
+    expectedDigests: {
+      [integrationTestTitle]: "3010102ab10a8e59c0f74df5b60840be87724cdedbdf44876863893980e720d0"
+    },
+    suiteTitle: "Cloudflare API Worker",
+    testFilePath: integrationTestFilePath,
+    testSource: apiWorkerTestSource
+  });
+  const integrationTestExecutionEvidence = executedVitestTestCaseEvidence(
+    behaviorReport,
+    {
+      suiteTitle: "Cloudflare API Worker",
+      testFilePath: integrationTestFilePath,
+      testTitles: [integrationTestTitle]
+    }
+  );
+  const astFailures = [];
+  if (workerAst.parseDiagnostics.length) astFailures.push("worker_parse_diagnostics");
+  if (primitivesAst.parseDiagnostics.length) astFailures.push("module_parse_diagnostics");
+  if (testAst.parseDiagnostics.length) astFailures.push("test_parse_diagnostics");
+  if (!exactTypeImport) astFailures.push("canonical_type_import_invalid");
+  if (runtimeImports.length) astFailures.push("runtime_import_detected");
+  if (!exactSummaryAlias) astFailures.push("summary_type_alias_invalid");
+  if (
+    JSON.stringify(exportedFunctionNames) !==
+    JSON.stringify(expectedFunctionNames)
+  ) astFailures.push("canonical_export_shape_invalid");
+  if (
+    moduleSemanticDigest !== "3eebc4b65c356718e61f198786d269f5c288dff1a6fcdfb5b1b19b6bdbb505f4"
+  ) astFailures.push("module_semantic_digest_mismatch");
+  if (
+    JSON.stringify(declarationDigests) !==
+    JSON.stringify(expectedDeclarationDigests)
+  ) astFailures.push("declaration_digests_mismatch");
+  if (
+    JSON.stringify(protectedWorkerDeclarationDigests) !==
+    JSON.stringify(expectedProtectedWorkerDeclarationDigests)
+  ) astFailures.push("protected_worker_declaration_digests_mismatch");
+  if (
+    Object.values(localBindingWrites).some((references) => references.length)
+  ) astFailures.push("module_binding_write_detected");
+  if (!bindingWriteReferencesSelfTest()) {
+    astFailures.push("binding_write_reference_self_test_failed");
+  }
+  if (!workerWiringEvidence.valid) astFailures.push("worker_wiring_invalid");
+  if (!workerWiringSelfTest.valid) astFailures.push("worker_wiring_self_test_failed");
+  if (!resolvedSymbolEvidence.valid) astFailures.push("resolved_symbol_ownership_invalid");
+  if (!exactTestImport) astFailures.push("test_import_shape_invalid");
+  if (
+    testSemanticDigest !== "78077fb52a98d364a8f4d7a7879c09cfcc8f1ec9080abc8a46e6f8149d22d7a4"
+  ) astFailures.push("test_semantic_digest_mismatch");
+  if (!testCallDigestEvidence.valid) astFailures.push("test_call_digests_invalid");
+  if (!testExecutionEvidence.valid) astFailures.push("test_execution_invalid");
+  if (!integrationTestDigestEvidence.valid) {
+    astFailures.push("integration_test_digest_invalid");
+  }
+  if (!integrationTestExecutionEvidence.valid) {
+    astFailures.push("integration_test_execution_invalid");
+  }
+  if (!vitestTestCaseEvidenceSelfTest()) {
+    astFailures.push("vitest_test_case_evidence_self_test_failed");
+  }
+
+  if (astFailures.length) {
+    return failed(
+      "cloudflare-api-worker-procurement-storage-service-primitives-boundary",
+      {
+        astFailures,
+        declarationDigests,
+        exactSummaryAlias,
+        exactTestImport,
+        exactTypeImport,
+        exportedFunctionNames,
+        integrationTestDigestEvidence,
+        integrationTestExecutionEvidence,
+        localBindingWrites,
+        moduleSemanticDigest,
+        protectedWorkerDeclarationDigests,
+        resolvedSymbolEvidence,
+        runtimeImportCount: runtimeImports.length,
+        testCallDigestEvidence,
+        testExecutionEvidence,
+        testSemanticDigest,
+        workerWiringEvidence,
+        workerWiringSelfTest
+      }
+    );
+  }
+
+  return passed(
+    "cloudflare-api-worker-procurement-storage-service-primitives-boundary",
+    {
+      declarationDigests,
+      integrationTestsValidated:
+        integrationTestExecutionEvidence.executedTestCount,
+      module: path.relative(rootDir, apiWorkerProcurementStorageServicePrimitivesPath),
+      moduleSemanticDigest,
+      protectedWorkerDeclarationDigests,
+      resolvedSymbolOwnershipValidated: true,
+      testCasesValidated: testExecutionEvidence.executedTestCount,
+      testSemanticDigest,
+      tests: path.relative(
+        rootDir,
+        apiWorkerProcurementStorageServicePrimitivesTestPath
+      ),
+      wiringNegativeFixtures: workerWiringSelfTest.invalidFixtureCount
     }
   );
 }
@@ -33434,6 +34612,8 @@ async function main() {
     apiWorkerGenerateResourcePrimitivesTestSource,
     apiWorkerGeneratedResourceHistoryQueryPrimitivesSource,
     apiWorkerGeneratedResourceHistoryQueryPrimitivesTestSource,
+    apiWorkerProcurementStorageServicePrimitivesSource,
+    apiWorkerProcurementStorageServicePrimitivesTestSource,
     apiWorkerSnapshotReadModelSource,
     apiWorkerSnapshotReadModelTestSource,
     apiWorkerOperationalSummaryReadModelSource,
@@ -33784,6 +34964,8 @@ async function main() {
       fs.readFile(apiWorkerGenerateResourcePrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerGeneratedResourceHistoryQueryPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerGeneratedResourceHistoryQueryPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerProcurementStorageServicePrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerProcurementStorageServicePrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerSnapshotReadModelPath, "utf8"),
       fs.readFile(apiWorkerSnapshotReadModelTestPath, "utf8"),
       fs.readFile(apiWorkerOperationalSummaryReadModelPath, "utf8"),
@@ -34460,6 +35642,13 @@ async function main() {
       apiWorkerSource,
       apiWorkerGeneratedResourceHistoryQueryPrimitivesSource,
       apiWorkerGeneratedResourceHistoryQueryPrimitivesTestSource,
+      apiWorkerTestSource,
+      behaviorReport
+    ),
+    checkApiWorkerProcurementStorageServicePrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerProcurementStorageServicePrimitivesSource,
+      apiWorkerProcurementStorageServicePrimitivesTestSource,
       apiWorkerTestSource,
       behaviorReport
     ),
