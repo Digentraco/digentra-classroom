@@ -361,7 +361,13 @@ export function testDigestEvidence({
       (ts.isForOfStatement(node) && !provablyNonEmptyForOf(node));
   }
   function staticallyNonEmpty(node, seen = new Set()) {
-    if (ts.isArrayLiteralExpression(node)) return node.elements.length > 0;
+    if (ts.isArrayLiteralExpression(node)) {
+      return node.elements.some((element) =>
+        !ts.isSpreadElement(element) || staticallyNonEmpty(element.expression, seen));
+    }
+    if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) ||
+        ts.isTypeAssertionExpression(node) || ts.isSatisfiesExpression(node) ||
+        ts.isNonNullExpression(node)) return staticallyNonEmpty(node.expression, seen);
     if (!ts.isIdentifier(node)) return false;
     const symbol = checker.getSymbolAtLocation(node);
     if (!symbol || seen.has(symbol)) return false;

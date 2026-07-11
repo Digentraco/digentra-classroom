@@ -4,6 +4,10 @@ import type { PostgresClientLike } from "./postgresTransaction";
 import { withWorkerPostgresTransaction } from "./postgresTransaction";
 import type { GeneratedResource } from "./approvalSubmissionPrimitives";
 import type { WorkerAdminNotificationStatus } from "./adminNotificationPrimitives";
+import type {
+  TemplateVisibility,
+  WorkerTemplatePublishInput
+} from "./templatePublishPrimitives";
 import type { WorkerTemplateUseInput } from "./templateUsePrimitives";
 import type {
   WorkerTemplateRollbackInput,
@@ -11,6 +15,10 @@ import type {
 } from "./templateVersionPrimitives";
 
 export type { WorkerAdminNotificationStatus } from "./adminNotificationPrimitives";
+export type {
+  TemplateVisibility,
+  WorkerTemplatePublishInput
+} from "./templatePublishPrimitives";
 export type {
   TemplateUseContext,
   WorkerTemplateUseInput
@@ -213,7 +221,6 @@ export type ReviewTask = {
   title: string;
 };
 
-export type TemplateVisibility = "private" | "school" | "district";
 export type TemplateLifecycleStatus = "published" | "needs_review" | "archived";
 export type TemplateGovernanceStatus = "school_safe" | "needs_review" | "blocked";
 export type WorkerTemplateVersionSnapshot = {
@@ -295,14 +302,6 @@ export type WorkerTemplateLibraryItem = {
   versionCreatedById?: string;
   versionCreatedByName?: string;
   versionHistory?: WorkerTemplateVersionSnapshot[];
-  visibility: TemplateVisibility;
-};
-
-export type WorkerTemplatePublishInput = {
-  approvalId: string;
-  gradeBand: string;
-  organizationUnitId?: string;
-  title: string;
   visibility: TemplateVisibility;
 };
 

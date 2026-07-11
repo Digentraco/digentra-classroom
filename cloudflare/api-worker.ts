@@ -65,6 +65,9 @@ import { createUserAccessControlWriteModel } from "./api-worker/userAccessContro
 import { createSessionPolicyExceptionWriteModel } from "./api-worker/sessionPolicyExceptionWriteModel";
 import { createSsoGovernanceWriteModel } from "./api-worker/ssoGovernanceWriteModel";
 import { createTemplateWriteModel } from "./api-worker/templateWriteModel";
+import { templatePublishInputFromRequest, templateVisibilities,
+  type TemplateVisibility
+} from "./api-worker/templatePublishPrimitives";
 import { createAssignmentWriteModel } from "./api-worker/assignmentWriteModel";
 import { createSubmissionWriteModel } from "./api-worker/submissionWriteModel";
 import {
@@ -480,14 +483,10 @@ import {
 } from "./api-worker/aiOutboxEventPrimitives";
 import { aiProviderCredentialFromRow } from "./api-worker/aiProviderCredentialPrimitives";
 import {
-  approvalSubmissionId as approvalSubmissionIdPrimitive,
   approvalSubmissionInputFromRequest as approvalSubmissionInputFromRequestPrimitive,
-  approvalSubmissionOptionalId as approvalSubmissionOptionalIdPrimitive,
   approvalSubmissionResourceTypes,
   approvalSubmissionSafeTextPattern,
   approvalSubmissionSubjects,
-  approvalSubmissionText as approvalSubmissionTextPrimitive,
-  assertApprovalSubmissionKeys as assertApprovalSubmissionKeysPrimitive,
   type GeneratedResource,
   type WorkerApprovalSubmissionInput
 } from "./api-worker/approvalSubmissionPrimitives";
@@ -585,7 +584,6 @@ type EnterprisePermission =
   | "student.access";
 type EnterpriseSessionStatus = "active" | "revoked" | "expired";
 type EnterpriseDeviceTrustLevel = "managed" | "trusted" | "untrusted";
-type TemplateVisibility = "private" | "school" | "district";
 type TemplateLifecycleStatus = "published" | "needs_review" | "archived";
 type TemplateGovernanceStatus = "school_safe" | "needs_review" | "blocked";
 type AssignmentStatus = "draft" | "assigned" | "in_progress" | "submitted" | "reviewed" | "closed";
@@ -2797,14 +2795,6 @@ type WorkerTemplateGovernanceInput = {
   visibility?: TemplateVisibility;
 };
 
-type WorkerTemplatePublishInput = {
-  approvalId: string;
-  gradeBand: string;
-  organizationUnitId?: string;
-  title: string;
-  visibility: TemplateVisibility;
-};
-
 type WorkerAssignmentCreationInput = {
   approvalId?: string;
   classroomId: string;
@@ -2912,7 +2902,6 @@ const tenantWideTemplateRoles = new Set<EnterpriseRole>([
   "school_admin",
   "curriculum_lead"
 ]);
-const templateVisibilities = new Set<TemplateVisibility>(["private", "school", "district"]);
 const templateLifecycleStatuses = new Set<TemplateLifecycleStatus>([
   "published",
   "needs_review",
@@ -4510,29 +4499,6 @@ function approvalSubmissionInvalidRequest(): WorkerAuthorizationError {
   return new WorkerAuthorizationError(400, "invalid_request_body");
 }
 
-function assertApprovalSubmissionKeys(
-  value: Record<string, unknown>,
-  allowedKeys: ReadonlySet<string>
-): void {
-  assertApprovalSubmissionKeysPrimitive(value, allowedKeys, approvalSubmissionInvalidRequest);
-}
-
-function approvalSubmissionText(input: {
-  maxLength: number;
-  minLength?: number;
-  value: unknown;
-}): string {
-  return approvalSubmissionTextPrimitive(input, approvalSubmissionInvalidRequest);
-}
-
-function approvalSubmissionId(value: unknown): string {
-  return approvalSubmissionIdPrimitive(value, approvalSubmissionInvalidRequest);
-}
-
-function approvalSubmissionOptionalId(value: unknown): string | undefined {
-  return approvalSubmissionOptionalIdPrimitive(value, approvalSubmissionInvalidRequest);
-}
-
 async function approvalSubmissionInputFromRequest(
   request: Request
 ): Promise<WorkerApprovalSubmissionInput> {
@@ -5277,72 +5243,6 @@ async function templateGovernanceInputFromRequest(
   }
 
   return input;
-}
-
-const templatePublishBodyKeys = new Set([
-  "approvalId",
-  "gradeBand",
-  "organizationUnitId",
-  "title",
-  "visibility"
-]);
-
-async function templatePublishInputFromRequest(
-  request: Request
-): Promise<WorkerTemplatePublishInput> {
-  const contentLength = request.headers.get("Content-Length");
-
-  if (contentLength && Number(contentLength) > 4096) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
-
-  if (contentType && !contentType.includes("application/json")) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const rawBody = await request.text();
-
-  if (rawBody.length > 4096) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  let parsed: unknown;
-
-  try {
-    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
-  } catch {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (!isRecord(parsed)) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  assertApprovalSubmissionKeys(parsed, templatePublishBodyKeys);
-
-  const visibility = nonEmptyString(parsed.visibility);
-
-  if (!visibility || !templateVisibilities.has(visibility as TemplateVisibility)) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  return {
-    approvalId: approvalSubmissionId(parsed.approvalId),
-    gradeBand: approvalSubmissionText({
-      maxLength: 120,
-      value: parsed.gradeBand
-    }),
-    ...(approvalSubmissionOptionalId(parsed.organizationUnitId)
-      ? { organizationUnitId: approvalSubmissionOptionalId(parsed.organizationUnitId) }
-      : {}),
-    title: approvalSubmissionText({
-      maxLength: 180,
-      value: parsed.title
-    }),
-    visibility: visibility as TemplateVisibility
-  };
 }
 
 function assignmentCreationPayloadError(

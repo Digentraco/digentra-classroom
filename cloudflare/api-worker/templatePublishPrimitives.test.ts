@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   templatePublishInputFromRequest,
   templateVisibilities
@@ -29,11 +29,13 @@ function requestFor(
   if (options.contentType !== null) {
     headers.set("Content-Type", options.contentType ?? "application/json; charset=utf-8");
   }
-  return new Request("https://api.digentra.example/templates/publish", {
+  const request = new Request("https://api.digentra.example/templates/publish", {
     body: options.rawBody ?? JSON.stringify(body),
     headers,
     method: "POST"
   });
+  if (options.contentType === null) request.headers.delete("Content-Type");
+  return request;
 }
 
 describe("templatePublishPrimitives", () => {
@@ -49,8 +51,10 @@ describe("templatePublishPrimitives", () => {
       title: " Ecosystem Investigation Template "
     });
     const before = structuredClone(body);
+    const request = requestFor(body);
+    const text = vi.spyOn(request, "text");
 
-    await expect(templatePublishInputFromRequest(requestFor(body))).resolves.toEqual({
+    await expect(templatePublishInputFromRequest(request)).resolves.toEqual({
       approvalId: "approval_template_publish_001",
       gradeBand: "Grade 5",
       organizationUnitId: "org_school_northview_elementary",
@@ -58,9 +62,10 @@ describe("templatePublishPrimitives", () => {
       visibility: "school"
     });
     expect(body).toEqual(before);
+    expect(text).toHaveBeenCalledOnce();
   });
 
-  it("accepts every visibility and omits blank optional organization units", async () => {
+  it("accepts every visibility and omits absent or blank optional organization units", async () => {
     for (const visibility of ["private", "school", "district"] as const) {
       const result = await templatePublishInputFromRequest(requestFor(validBody({
         organizationUnitId: "",
@@ -73,6 +78,12 @@ describe("templatePublishPrimitives", () => {
       expect(result.visibility).toBe(visibility);
       expect(result).not.toHaveProperty("organizationUnitId");
     }
+
+    const absent = validBody();
+    delete absent.organizationUnitId;
+    await expect(templatePublishInputFromRequest(requestFor(absent))).resolves.not.toHaveProperty(
+      "organizationUnitId"
+    );
   });
 
   it("rejects declared and actual bodies over 4096 bytes with the Worker error identity", async () => {
@@ -81,6 +92,10 @@ describe("templatePublishPrimitives", () => {
     }));
     const actual = templatePublishInputFromRequest(requestFor({}, {
       rawBody: "x".repeat(4097)
+    }));
+    const exactBody = JSON.stringify(validBody());
+    const exactActual = templatePublishInputFromRequest(requestFor({}, {
+      rawBody: exactBody.padEnd(4096, " ")
     }));
 
     await expect(declared).rejects.toBeInstanceOf(WorkerAuthorizationError);
@@ -92,6 +107,10 @@ describe("templatePublishPrimitives", () => {
       code: "invalid_request_body",
       status: 400
     });
+    await expect(exactActual).resolves.toMatchObject({
+      approvalId: "approval_template_publish_001",
+      visibility: "school"
+    });
   });
 
   it("rejects invalid content types, malformed JSON, and non-object roots", async () => {
@@ -99,7 +118,10 @@ describe("templatePublishPrimitives", () => {
       requestFor(validBody(), { contentType: "text/plain" }),
       requestFor({}, { rawBody: "{" }),
       requestFor([], { rawBody: "[]" }),
-      requestFor(null, { rawBody: "null" })
+      requestFor(null, { rawBody: "null" }),
+      requestFor({}, { rawBody: "" }),
+      requestFor({}, { rawBody: " \n\t" }),
+      requestFor({})
     ]) {
       await expect(templatePublishInputFromRequest(request)).rejects.toMatchObject({
         code: "invalid_request_body",
@@ -128,7 +150,13 @@ describe("templatePublishPrimitives", () => {
       validBody({ approvalId: "../approval" }),
       validBody({ organizationUnitId: "../unit" }),
       validBody({ gradeBand: undefined }),
+      validBody({ gradeBand: "" }),
+      validBody({ gradeBand: "   " }),
       validBody({ title: undefined }),
+      validBody({ title: "" }),
+      validBody({ title: "   " }),
+      validBody({ visibility: undefined }),
+      validBody({ visibility: "" }),
       validBody({ visibility: "public" })
     ]) {
       await expect(templatePublishInputFromRequest(requestFor(body))).rejects.toMatchObject({
@@ -149,6 +177,13 @@ describe("templatePublishPrimitives", () => {
       gradeBand: "g".repeat(120),
       organizationUnitId: "o".repeat(160),
       title: "t".repeat(180)
+    });
+    await expect(templatePublishInputFromRequest(requestFor(validBody({
+      gradeBand: "g",
+      title: "t"
+    })))).resolves.toMatchObject({
+      gradeBand: "g",
+      title: "t"
     });
 
     for (const body of [
