@@ -32,6 +32,17 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-11: Commit `6d9e351a` recorded Slice S44bh continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger. The record
+  binds runtime commit `006625bd` to missing-module RED, exact declaration
+  parity, direct query-boundary tests, retained app-integration proof,
+  fail-closed route wiring, complete local verification, the unchanged
+  monotonic 26,000-line ratchet, staged/post-commit secret scanning, and the
+  no-remote-state/no-production-deployment boundary. Managed PostgreSQL and
+  live production evidence remain pending; the record does not upgrade local/
+  static proof to production approval.
+
 - 2026-07-11: Commit `006625bd` completed Slice S44bh by moving the
   generated-resource history `limit` parser into
   `cloudflare/api-worker/generatedResourceHistoryQueryPrimitives.ts` (7 lines).
