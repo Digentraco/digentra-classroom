@@ -5,6 +5,7 @@ import path from "node:path";
 import ts from "typescript";
 import { checkApiWorkerLmsSyncRunHydrationPrimitivesBoundary } from "./cloudflare-api-worker/checks/lms-sync-run-hydration.mjs";
 import { checkApiWorkerLmsSyncRunRuntimePrimitivesBoundary } from "./cloudflare-api-worker/checks/lms-sync-run-runtime.mjs";
+import { checkApiWorkerOperationalRecordPersistenceBoundary } from "./cloudflare-api-worker/checks/operational-record-persistence.mjs";
 
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "cloudflare-api-worker-contract-report.json");
@@ -18,8 +19,8 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Revalidated at Slice S44bn (2026-07-11): verifier count 25,434 lines.
-const apiWorkerMaxLines = 25500;
+// Revalidated at Slice S44bo (2026-07-11): verifier count 25,299 lines.
+const apiWorkerMaxLines = 25300;
 const enterpriseApiContractPath = path.join(
   rootDir,
   "src",
@@ -1966,6 +1967,18 @@ const apiWorkerLmsSyncRunHydrationPrimitivesTestPath = path.join(
   "api-worker",
   "lmsSyncRunHydrationPrimitives.test.ts"
 );
+const apiWorkerOperationalRecordPersistencePath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "operationalRecordPersistence.ts"
+);
+const apiWorkerOperationalRecordPersistenceTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "operationalRecordPersistence.test.ts"
+);
 const apiWorkerSnapshotReadModelPath = path.join(
   rootDir,
   "cloudflare",
@@ -2355,6 +2368,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "adoptionReadinessRuntimePrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "lmsSyncRunRuntimePrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "lmsSyncRunHydrationPrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "operationalRecordPersistence.test.ts"),
   path.join("cloudflare", "api-worker", "generateResourceWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "aiMediaLifecycleWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "aiProviderConfigWriteModel.test.ts"),
@@ -3692,7 +3706,6 @@ function checkApiWorkerSource(source) {
     "enterpriseSessionRevokeSql",
     "sessionPolicyExceptionActiveApprovalForUpdateSql",
     "sessionPolicyExceptionApprovalForStatusForUpdateSql",
-    "workerOperationalRecordUpsertSql",
     "session.revoked",
     "session.policy_exception.requested",
     "session.policy_exception.reviewed",
@@ -3718,7 +3731,6 @@ function checkApiWorkerSource(source) {
     "worker_template_version_write_model_route_disabled",
     "SELECT set_config('app.tenant_id', $1, true)",
     "payload_sha256",
-    "canonical-json-sha256-v1",
     "enterprise_ai_budget_ledger",
     "enterprise_ai_model_configs",
     "aiModelProviderUpsertSql",
@@ -36188,6 +36200,8 @@ async function main() {
     apiWorkerLmsSyncRunRuntimePrimitivesTestSource,
     apiWorkerLmsSyncRunHydrationPrimitivesSource,
     apiWorkerLmsSyncRunHydrationPrimitivesTestSource,
+    apiWorkerOperationalRecordPersistenceSource,
+    apiWorkerOperationalRecordPersistenceTestSource,
     apiWorkerSnapshotReadModelSource,
     apiWorkerSnapshotReadModelTestSource,
     apiWorkerOperationalSummaryReadModelSource,
@@ -36546,6 +36560,8 @@ async function main() {
       fs.readFile(apiWorkerLmsSyncRunRuntimePrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerLmsSyncRunHydrationPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerLmsSyncRunHydrationPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerOperationalRecordPersistencePath, "utf8"),
+      fs.readFile(apiWorkerOperationalRecordPersistenceTestPath, "utf8"),
       fs.readFile(apiWorkerSnapshotReadModelPath, "utf8"),
       fs.readFile(apiWorkerSnapshotReadModelTestPath, "utf8"),
       fs.readFile(apiWorkerOperationalSummaryReadModelPath, "utf8"),
@@ -37254,6 +37270,15 @@ async function main() {
       moduleSource: apiWorkerLmsSyncRunHydrationPrimitivesSource,
       rootDir,
       testSource: apiWorkerLmsSyncRunHydrationPrimitivesTestSource,
+      typeOwnershipContext: cloudflareTypeOwnershipProgramContext(),
+      workerSource: apiWorkerSource
+    }),
+    checkApiWorkerOperationalRecordPersistenceBoundary({
+      behaviorReport,
+      integrationTestSource: apiWorkerTestSource,
+      moduleSource: apiWorkerOperationalRecordPersistenceSource,
+      rootDir,
+      testSource: apiWorkerOperationalRecordPersistenceTestSource,
       typeOwnershipContext: cloudflareTypeOwnershipProgramContext(),
       workerSource: apiWorkerSource
     }),

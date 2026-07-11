@@ -83,11 +83,11 @@ const expectedIntegrationTestDigests = {
 };
 const printer = ts.createPrinter({ newLine: ts.NewLineKind.LineFeed, removeComments: true });
 
-function compareJson(left, right) {
+export function compareJson(left, right) {
   return JSON.stringify(left).localeCompare(JSON.stringify(right));
 }
 
-function recordsEqual(left, right) {
+export function recordsEqual(left, right) {
   return JSON.stringify(Object.entries(left).sort(compareJson)) ===
     JSON.stringify(Object.entries(right).sort(compareJson));
 }
@@ -96,15 +96,15 @@ function sha256(value) {
   return createHash("sha256").update(value).digest("hex");
 }
 
-function ast(source, filePath, rootDir) {
+export function ast(source, filePath, rootDir) {
   return ts.createSourceFile(path.resolve(rootDir, filePath), source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
 }
 
-function nodeDigest(node, sourceFile) {
+export function nodeDigest(node, sourceFile) {
   return node ? sha256(printer.printNode(ts.EmitHint.Unspecified, node, sourceFile)) : undefined;
 }
 
-function fileDigest(sourceFile) {
+export function fileDigest(sourceFile) {
   return sha256(printer.printFile(sourceFile));
 }
 
@@ -283,7 +283,15 @@ function sourceEvidence({ moduleSource, rootDir, workerSource }) {
   };
 }
 
-function testDigestEvidence({ expectedDigests, expectedExpectCounts, rootDir, source, sourcePath, suiteTitle }) {
+export function testDigestEvidence({
+  enforceUnconditionalAssertions = true,
+  expectedDigests,
+  expectedExpectCounts,
+  rootDir,
+  source,
+  sourcePath,
+  suiteTitle
+}) {
   const fileName = path.resolve(rootDir, sourcePath);
   const compilerOptions = { module: ts.ModuleKind.ESNext, noLib: true, noResolve: true, target: ts.ScriptTarget.Latest };
   const host = ts.createCompilerHost(compilerOptions, true);
@@ -346,9 +354,48 @@ function testDigestEvidence({ expectedDigests, expectedExpectCounts, rootDir, so
     }
   }
   function isControlFlow(node) {
-    return ts.isIfStatement(node) || ts.isSwitchStatement(node) || ts.isForStatement(node) ||
-      ts.isForInStatement(node) || ts.isForOfStatement(node) || ts.isWhileStatement(node) ||
-      ts.isDoStatement(node) || ts.isTryStatement(node) || ts.isConditionalExpression(node);
+    return ts.isIfStatement(node) || ts.isSwitchStatement(node) ||
+      ts.isTryStatement(node) || ts.isConditionalExpression(node) ||
+      ts.isForStatement(node) || ts.isForInStatement(node) ||
+      ts.isWhileStatement(node) || ts.isDoStatement(node) ||
+      (ts.isForOfStatement(node) && !provablyNonEmptyForOf(node));
+  }
+  function staticallyNonEmpty(node, seen = new Set()) {
+    if (ts.isArrayLiteralExpression(node)) return node.elements.length > 0;
+    if (!ts.isIdentifier(node)) return false;
+    const symbol = checker.getSymbolAtLocation(node);
+    if (!symbol || seen.has(symbol)) return false;
+    const next = new Set([...seen, symbol]);
+    return (symbol.declarations ?? []).some((declaration) =>
+      ts.isVariableDeclaration(declaration) && declaration.initializer &&
+      staticallyNonEmpty(declaration.initializer, next));
+  }
+  function hasPositiveLengthAssertion(loop) {
+    if (!ts.isBlock(loop.parent)) return false;
+    const loopIndex = loop.parent.statements.indexOf(loop);
+    if (loopIndex < 0) return false;
+    const iterableText = loop.expression.getText(sourceFile);
+    return loop.parent.statements.slice(0, loopIndex).some((statement) => {
+      let proven = false;
+      function inspect(node) {
+        if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
+            node.expression.name.text === "toHaveLength" && node.arguments.length === 1 &&
+            ts.isNumericLiteral(node.arguments[0]) && Number(node.arguments[0].text) > 0 &&
+            ts.isCallExpression(node.expression.expression) &&
+            ts.isIdentifier(node.expression.expression.expression) &&
+            node.expression.expression.expression.text === "expect" &&
+            same(node.expression.expression.expression) &&
+            node.expression.expression.arguments[0]?.getText(sourceFile) === iterableText) {
+          proven = true;
+        }
+        ts.forEachChild(node, inspect);
+      }
+      inspect(statement);
+      return proven;
+    });
+  }
+  function provablyNonEmptyForOf(node) {
+    return staticallyNonEmpty(node.expression) || hasPositiveLengthAssertion(node);
   }
   function recordUnreachableAssertions(block, title) {
     let unreachable = false;
@@ -389,7 +436,9 @@ function testDigestEvidence({ expectedDigests, expectedExpectCounts, rootDir, so
       calls.get(node.arguments[0].text).push(node);
       const callback = node.arguments[1];
       if (callback && (ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)) && ts.isBlock(callback.body)) {
-        recordUnreachableAssertions(callback.body, node.arguments[0].text);
+        if (enforceUnconditionalAssertions) {
+          recordUnreachableAssertions(callback.body, node.arguments[0].text);
+        }
         visit(callback.body, suites, node.arguments[0].text, 0);
         return;
       }
@@ -397,7 +446,9 @@ function testDigestEvidence({ expectedDigests, expectedExpectCounts, rootDir, so
     if (activeTitle && ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "expect") {
       expectCounts[activeTitle] += 1;
       if (!same(node.expression)) mismatches.push(`expect:${activeTitle}`);
-      if (controlDepth > 0) placementFailures.push(`conditional_expect:${activeTitle}`);
+      if (enforceUnconditionalAssertions && controlDepth > 0) {
+        placementFailures.push(`conditional_expect:${activeTitle}`);
+      }
     }
     const nextControlDepth = controlDepth + (isControlFlow(node) ? 1 : 0);
     ts.forEachChild(node, (child) => visit(child, suites, activeTitle, nextControlDepth));
@@ -419,7 +470,7 @@ function testDigestEvidence({ expectedDigests, expectedExpectCounts, rootDir, so
   };
 }
 
-function executionEvidence(report, filePath, titles) {
+export function executionEvidence(report, filePath, titles) {
   const files = report?.testFileResults?.filter((file) => file.path === filePath) ?? [];
   const assertions = files.length === 1 ? files[0].assertions : [];
   const matches = titles.map((title) => assertions.filter((assertion) => assertion.title === title));
@@ -529,12 +580,12 @@ function ownershipEvidence({ rootDir, typeOwnershipContext }) {
   }
 }
 
-function fixture(label, target, source, from, to, expectedFailureCodes) {
+export function fixture(label, target, source, from, to, expectedFailureCodes) {
   const mutated = source.replace(from, to);
   return { changed: mutated !== source, expectedFailureCodes, label, mutated, target };
 }
 
-function mutateTest(source, rootDir, sourcePath, title, from, to) {
+export function mutateTest(source, rootDir, sourcePath, title, from, to) {
   const sourceFile = ast(source, sourcePath, rootDir);
   let target;
   function visit(node) {
