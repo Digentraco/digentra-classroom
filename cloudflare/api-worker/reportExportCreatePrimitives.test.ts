@@ -141,6 +141,16 @@ describe("reportExportCreatePrimitives", () => {
     }
   });
 
+  it("fails closed when the request clock is invalid", async () => {
+    await expect(reportExportCreateInputFromRequest(requestFor(validBody({
+      periodEnd: "2050-01-02T00:00:00.000Z",
+      periodStart: "2050-01-01T00:00:00.000Z"
+    })), new Date(Number.NaN))).rejects.toMatchObject({
+      code: "invalid_request_body",
+      status: 400
+    });
+  });
+
   it("rejects invalid content types, malformed JSON, and non-object or empty roots", async () => {
     for (const request of [
       requestFor(validBody(), { contentType: "text/plain" }),
