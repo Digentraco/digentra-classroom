@@ -32,6 +32,16 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-11: Commit `36a3cef9` recorded Slice S44bj continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger. The record
+  binds runtime commit `84faf899` to missing-module RED, exact declaration and
+  behavior parity, canonical type ownership, direct and retained production-app
+  tests, 17 route-wiring negative fixtures, the closed independent-review P3,
+  the 25,785/25,800 line ratchet, and the full local verification matrix. It
+  explicitly preserves the boundary between local/static refactor evidence and
+  pending managed PostgreSQL or live production evidence.
+
 - 2026-07-11: Commit `84faf899` completed Slice S44bj by moving the
   curriculum-standard create/update request parser, canonical
   `WorkerCurriculumStandardInput`, private bounded-text helper, shared code
