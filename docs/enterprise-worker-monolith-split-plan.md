@@ -2153,7 +2153,8 @@ The private `lmsSyncRunStatus` and `positiveInteger` helpers move with those
 exports and remain private. Canonical `LmsSyncRunStatus`, `LmsSyncRun`,
 `LmsSyncRunRow`, and `OperationalRecordDigestRow` ownership stays in
 `lmsSyncWriteModel.ts`; the shell and new module must type-import those owners
-instead of retaining duplicate declarations. Query-row ownership stays in
+instead of retaining duplicate declarations. `QueryResultRow` ownership stays
+with the `pg` type surface, while Worker client/transaction ownership stays in
 `postgresTransaction.ts`. SQL, the operational-record digest assertion,
 secret-field rejection, retry eligibility, authorization-error construction,
 tenant/RLS transaction orchestration, persistence, audit, route, and response
