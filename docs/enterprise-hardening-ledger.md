@@ -32,6 +32,49 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-11: Commit `006625bd` completed Slice S44bh by moving the
+  generated-resource history `limit` parser into
+  `cloudflare/api-worker/generatedResourceHistoryQueryPrimitives.ts` (7 lines).
+  The shell imports the parser for the existing instructional-read registrar;
+  generated-resource SQL, `resource.generate` permission enforcement,
+  PostgreSQL session authority, tenant GUC/RLS, row projection, transaction,
+  response, evidence, and audit ownership remain unchanged. The provider-
+  credential parser was not selected because its provider/modality vocabulary
+  is shared with another inline read boundary; the smaller single-owner query
+  avoided duplicate policy and mixed ownership.
+
+  The test first captured a missing-module RED state, then added six direct
+  cases for the default 50 limit, exact 1/100 bounds, whitespace and leading-
+  zero normalization, duplicates, blank/signed/decimal/exponent/non-numeric
+  values, unsafe/out-of-range values, and unrelated identity-shaped query
+  parameters. The declaration digest (`2088e7f4...ddf0`) matches the pre-split
+  shell. The gate pins primitive (`1f3b9eb5...bd5b`) and test
+  (`dee2f05b...d060`) semantic digests, one exact bounded-integer helper call,
+  parser/helper binding-write safety, one exact route wiring, one reachable
+  registrar, 17 negative wiring fixtures, and executed six-test evidence. It
+  also pins and executes two retained true app-integration tests: tenant-scoped
+  PostgreSQL limit propagation and invalid-query rejection before DB client
+  creation. The older query-primitives gate was advanced to the new real helper
+  consumer rather than weakened.
+
+  Local verification passed: focused primitive/query/route tests 18/18, the two
+  retained app-integration tests 2/2, typecheck, Worker verification 135/135
+  with 239 files / 3,449 tests, full `npm test` with 670 files / 6,115 tests,
+  full lint, route-auth 138/138, object-auth 55/55, side-effect policy 13/13,
+  SAST/SARIF with zero findings or warnings, dependency audit with zero
+  vulnerabilities, SecOps provenance 30/30, Cloudflare deployment contract
+  8/8, staged Gitleaks, post-commit Semgrep/Gitleaks/OSV Scanner, and a local
+  production-config Wrangler dry-run. Scanner output retains ten explicit non-
+  fatal pre-existing TSX partial-parse warnings.
+
+  The shell is 25,988 lines under the unchanged monotonic 26,000-line ratchet,
+  with 589 functions, 257 type aliases, zero dead aliases, and zero classes.
+  Route/response behavior, production feature flags, SQL, identity/session,
+  tenant/RLS, object authorization, transaction/mutation/evidence/audit
+  ownership, credentials, Cloudflare remote state, managed PostgreSQL, and
+  production deployment did not change. Managed PostgreSQL and live production
+  evidence remain pending; this local/static result is not production approval.
+
 - 2026-07-11: Commit `2943f32f` recorded Slice S44bg continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger. The record
