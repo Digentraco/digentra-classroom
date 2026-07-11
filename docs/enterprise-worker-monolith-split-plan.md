@@ -2005,6 +2005,93 @@ production deployment did not change. Managed PostgreSQL and live production
 evidence remain pending; this is local/static refactor evidence, not production
 readiness approval.
 
+### S44bm pre-implementation acceptance matrix — LMS sync run runtime primitives
+
+S44bm owns the complete deterministic LMS sync-run, audit-metadata, and actor-
+scope boundary shared by the existing LMS write model and inline readiness
+transaction helpers. The private
+`workerHasTenantWideAssignmentLmsSyncRole` helper and these seven functions
+move together into `lmsSyncRunRuntimePrimitives.ts`:
+
+- `assertAssignmentLmsSyncActorScope`;
+- `createWorkerAssignmentLmsSyncRun`;
+- `assignmentLmsSyncedAuditMetadata`;
+- `applyWorkerRetriedLmsSyncRun`;
+- `assignmentLmsSyncRetryAuditMetadata`;
+- `defaultWorkerLmsReadinessNote`;
+- `lmsReadinessHardenedAuditMetadata`.
+
+Canonical session authority stays owned by `sessionAuthority.ts`; assignment,
+classroom, and LMS-integration records stay owned by `assignmentWriteModel.ts`;
+the sync-run contract stays owned by `lmsSyncWriteModel.ts`; and the canonical
+authorization error factory stays owned by `assignmentDeliveryPrimitives.ts`.
+S44bm may type-import those owners but must not duplicate their shapes. The
+shared assignment-state projections `applyAssignmentLmsSync` and
+`assignmentLmsSyncSettings`, their delivery-readiness/rubric dependencies, all
+SQL, PostgreSQL row mappers, integration lookup, transaction orchestration,
+operational-record persistence, audit append calls, route wiring, and response
+assembly explicitly remain outside this slice.
+
+The consumer graph is fixed before extraction. Actor scope is called once in
+each inline retry/sync transaction helper and injected once into
+`createLmsSyncWriteModel`; sync-run creation is called once by the inline sync
+helper and injected once; retry projection is called once by the inline retry
+helper and injected once; the two per-action audit metadata functions are each
+called once inline and injected once; the default note and readiness summary
+are each called once inside `hardenLmsReadinessInTransaction`. The private role
+predicate is called only by the canonical actor-scope assertion. No alias,
+callback wrapper, imported-binding write, alternate module loader, detached
+result, duplicate call, or second persistence/response sink is permitted.
+
+Enterprise control classification for this behavior-preserving slice:
+
+- auth/session and object authorization: applicable because the moved assertion
+  preserves tenant-wide owner/school-admin/curriculum-lead access, permits a
+  teacher only for their own classroom, and keeps the exact controlled 403
+  denial for every other teacher; session creation and permission lookup stay;
+- tenant GUC/RLS, SQL, SERIALIZABLE transaction, operational-record integrity,
+  persistence, audit append order, and response envelope: no owner moves;
+  retained Worker tests must still prove tenant context, COMMIT, rollback, and
+  sealed audit/queue records;
+- idempotency and external side effects: route policy and existing write-model
+  transaction boundaries stay unchanged; the moved functions perform no
+  network/provider call and must not create a second effect path;
+- webhook replay and AI governance: not applicable because these authenticated
+  LMS commands consume no provider webhook and produce no AI generation;
+- observability and privacy: the functions emit no logs; established authority,
+  integration, assignment, and classroom identifiers/names remain limited to
+  the same run and audit payload fields;
+- feature flags and fail-closed production posture: disabled routes must still
+  stop before PostgreSQL, disconnected/not-owned resources must still deny,
+  and persistence failures must still roll back with redacted responses.
+
+Direct tests must cover all three tenant-wide roles, same-teacher access,
+cross-teacher denial, exact first-attempt run construction with a controlled UUID
+suffix, exact retry projection including removal of stale error/retry fields,
+source immutability, per-sync/retry/readiness audit metadata, and default-note
+identity. Retained Worker integration must cover cross-classroom denial, normal
+assignment sync, normal retry, readiness disabled in production, serializable
+readiness success, and rollback/redaction on persistence failure.
+
+The 140th verifier boundary must use TypeScript AST/TypeChecker ownership for
+the seven exports, private predicate, one exact static shell import, all inline
+calls, and all five `createLmsSyncWriteModel` injections. It must pin semantic
+module/direct-test digests and the complete inline retry, sync, hardening, and
+factory consumer AST digests; execute the direct and retained tests; and require
+structural failure codes for deliberately invalid fixtures covering missing/
+extra/aliased exports and imports, duplicate declarations, namespace/dynamic/
+CommonJS access, canonical type-owner drift, imported-binding writes, role or
+teacher-scope drift, wrong run fields/attempt/UUID result, stale retry-field
+retention, wrong audit/note fields, missing/extra calls, detached results,
+factory injection drift, consumer drift, and comment-only evidence. The measured
+shell reduction must lower the 25,700 ratchet to the next valid hundred-line
+ceiling without raising it.
+
+Route behavior, SQL, session/tenant/RLS, transaction, idempotency, operational-
+record integrity, persistence/audit ordering, response shape, credentials,
+Cloudflare remote state, managed PostgreSQL, and production deployment must not
+change. This remains local/static refactor evidence, not production approval.
+
 ## 11. Line-count ratchet gate (added in Slice S1, tightened every wave)
 
 `scripts/verify/cloudflare-api-worker-contract.mjs` has a check
