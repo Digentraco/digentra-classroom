@@ -100,7 +100,20 @@ const allowedHistoricalFixtureFingerprints = new Set([
   "21725f9cf8a490f3b1afdc891bf647f2d1da8ca2:cloudflare/api-worker/aiSafetyHardeningWriteModel.test.ts:generic-api-key:333",
   "21725f9cf8a490f3b1afdc891bf647f2d1da8ca2:cloudflare/api-worker/aiSafetyHardeningWriteModel.test.ts:generic-api-key:350",
   "7b5ff6238989d18b580628d2cee0e18a06232559:cloudflare/api-worker/aiJobSubmissionWriteModel.test.ts:generic-api-key:273",
-  "7b5ff6238989d18b580628d2cee0e18a06232559:cloudflare/api-worker/aiJobSubmissionWriteModel.test.ts:generic-api-key:349"
+  "7b5ff6238989d18b580628d2cee0e18a06232559:cloudflare/api-worker/aiJobSubmissionWriteModel.test.ts:generic-api-key:349",
+  // Exact SHA-256 verifier-manifest false positives introduced by Slice S44bo.
+  ["ca596e7cb82dd20a1efcb98f522e08eb603bc4ce",
+    "scripts/verify/cloudflare-api-worker/checks/operational-record-persistence.mjs",
+    "generic-api-key", "45"].join(":"),
+  ["ca596e7cb82dd20a1efcb98f522e08eb603bc4ce",
+    "scripts/verify/cloudflare-api-worker/checks/operational-record-persistence.mjs",
+    "generic-api-key", "87"].join(":"),
+  ["ca596e7cb82dd20a1efcb98f522e08eb603bc4ce",
+    "scripts/verify/cloudflare-api-worker/checks/operational-record-persistence.mjs",
+    "generic-api-key", "157"].join(":"),
+  ["ca596e7cb82dd20a1efcb98f522e08eb603bc4ce",
+    "scripts/verify/cloudflare-api-worker/checks/operational-record-persistence.mjs",
+    "generic-api-key", "181"].join(":")
 ]);
 
 const allowedLedgerSecretLines = new Set([75, 4419, 5529, 13520]);
