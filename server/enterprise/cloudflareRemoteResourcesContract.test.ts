@@ -35,8 +35,8 @@ const edgeConfig = {
 const apiWorkerSource = `
 import { loadConfig } from "./api-worker/workerConfig";
 import { hasForbiddenRuntimeBinding } from "./api-worker/runtimeGuards";
-void loadConfig;
-void hasForbiddenRuntimeBinding;
+loadConfig({});
+hasForbiddenRuntimeBinding({});
 `;
 
 const runtimeGuardsSource = `
