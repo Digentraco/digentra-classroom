@@ -8,12 +8,20 @@ import type {
   WorkerAssignmentRubricInput
 } from "./assignmentRubricPrimitives";
 import type { WorkerTemplateAssignmentInput } from "./templateAssignmentPrimitives";
+import type {
+  TemplateGovernanceStatus,
+  TemplateLifecycleStatus
+} from "./templateGovernancePrimitives";
 
 export type {
   WorkerAssignmentRubricCriterionInput,
   WorkerAssignmentRubricInput
 } from "./assignmentRubricPrimitives";
 export type { WorkerTemplateAssignmentInput } from "./templateAssignmentPrimitives";
+export type {
+  TemplateGovernanceStatus,
+  TemplateLifecycleStatus
+} from "./templateGovernancePrimitives";
 
 /**
  * Slice S17 (`assignmentWriteModel.ts`) extracts three functions that were
@@ -146,8 +154,6 @@ export type PolicyDecision = {
 };
 
 export type TemplateVisibility = "private" | "school" | "district";
-export type TemplateLifecycleStatus = "published" | "needs_review" | "archived";
-export type TemplateGovernanceStatus = "school_safe" | "needs_review" | "blocked";
 
 export type WorkerTemplateVersionSnapshot = {
   approvalId?: string;

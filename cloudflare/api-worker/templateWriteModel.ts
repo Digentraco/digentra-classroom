@@ -8,6 +8,11 @@ import type {
   TemplateVisibility,
   WorkerTemplatePublishInput
 } from "./templatePublishPrimitives";
+import type {
+  TemplateGovernanceStatus,
+  TemplateLifecycleStatus,
+  WorkerTemplateGovernanceInput
+} from "./templateGovernancePrimitives";
 import type { WorkerTemplateUseInput } from "./templateUsePrimitives";
 import type {
   WorkerTemplateRollbackInput,
@@ -19,6 +24,11 @@ export type {
   TemplateVisibility,
   WorkerTemplatePublishInput
 } from "./templatePublishPrimitives";
+export type {
+  TemplateGovernanceStatus,
+  TemplateLifecycleStatus,
+  WorkerTemplateGovernanceInput
+} from "./templateGovernancePrimitives";
 export type {
   TemplateUseContext,
   WorkerTemplateUseInput
@@ -221,8 +231,6 @@ export type ReviewTask = {
   title: string;
 };
 
-export type TemplateLifecycleStatus = "published" | "needs_review" | "archived";
-export type TemplateGovernanceStatus = "school_safe" | "needs_review" | "blocked";
 export type WorkerTemplateVersionSnapshot = {
   approvalId?: string;
   approvalStatus?: string;
@@ -303,16 +311,6 @@ export type WorkerTemplateLibraryItem = {
   versionCreatedByName?: string;
   versionHistory?: WorkerTemplateVersionSnapshot[];
   visibility: TemplateVisibility;
-};
-
-export type WorkerTemplateGovernanceInput = {
-  governanceNote?: string;
-  governanceStatus?: TemplateGovernanceStatus;
-  lifecycleStatus?: TemplateLifecycleStatus;
-  organizationUnitId?: string;
-  reviewDueAt?: string;
-  tags?: string[];
-  visibility?: TemplateVisibility;
 };
 
 /**

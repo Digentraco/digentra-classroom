@@ -98,16 +98,28 @@ describe("templateGovernancePrimitives", () => {
       governanceStatus: "school_safe",
       tags: []
     });
+
+    for (const body of [
+      { governanceNote: null, governanceStatus: "school_safe" },
+      { governanceNote: "", governanceStatus: "school_safe" },
+      { governanceStatus: "school_safe", organizationUnitId: null },
+      { governanceStatus: "school_safe", reviewDueAt: "" },
+      { governanceStatus: "school_safe", tags: null }
+    ]) {
+      await expect(templateGovernanceInputFromRequest(requestFor(body))).resolves.toEqual({
+        governanceStatus: "school_safe"
+      });
+    }
   });
 
   it("enforces declared and actual 4096 byte ceilings with exact error identity", async () => {
     const declared = templateGovernanceInputFromRequest(requestFor({ governanceStatus: "school_safe" }, {
       contentLength: "4097"
     }));
-    const actual = templateGovernanceInputFromRequest(requestFor({}, {
-      rawBody: "x".repeat(4097)
-    }));
     const exactBody = JSON.stringify({ governanceStatus: "school_safe" });
+    const actual = templateGovernanceInputFromRequest(requestFor({}, {
+      rawBody: exactBody.padEnd(4097, " ")
+    }));
     const exactActual = templateGovernanceInputFromRequest(requestFor({}, {
       contentLength: "4096",
       contentType: null,

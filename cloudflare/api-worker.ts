@@ -251,6 +251,13 @@ import { registerWorkerTenantPlanWriteRoutes } from "./api-worker/tenantPlanWrit
 import { registerWorkerTenantSecurityPolicyWriteRoutes } from "./api-worker/tenantSecurityPolicyWriteRoutes";
 import { registerWorkerTemplateAssignmentWriteRoutes } from "./api-worker/templateAssignmentWriteRoutes";
 import { registerWorkerTemplateGovernanceWriteRoutes } from "./api-worker/templateGovernanceWriteRoutes";
+import {
+  templateGovernanceInputFromRequest,
+  templateGovernanceStatuses,
+  templateLifecycleStatuses,
+  type TemplateGovernanceStatus,
+  type TemplateLifecycleStatus
+} from "./api-worker/templateGovernancePrimitives";
 import { registerWorkerTemplatePublishWriteRoutes } from "./api-worker/templatePublishWriteRoutes";
 import { registerWorkerTemplateRollbackWriteRoutes } from "./api-worker/templateRollbackWriteRoutes";
 import { registerWorkerTemplateUseWriteRoutes } from "./api-worker/templateUseWriteRoutes";
@@ -485,7 +492,6 @@ import { aiProviderCredentialFromRow } from "./api-worker/aiProviderCredentialPr
 import {
   approvalSubmissionInputFromRequest as approvalSubmissionInputFromRequestPrimitive,
   approvalSubmissionResourceTypes,
-  approvalSubmissionSafeTextPattern,
   approvalSubmissionSubjects,
   type GeneratedResource,
   type WorkerApprovalSubmissionInput
@@ -584,8 +590,6 @@ type EnterprisePermission =
   | "student.access";
 type EnterpriseSessionStatus = "active" | "revoked" | "expired";
 type EnterpriseDeviceTrustLevel = "managed" | "trusted" | "untrusted";
-type TemplateLifecycleStatus = "published" | "needs_review" | "archived";
-type TemplateGovernanceStatus = "school_safe" | "needs_review" | "blocked";
 type AssignmentStatus = "draft" | "assigned" | "in_progress" | "submitted" | "reviewed" | "closed";
 type AssignmentDeliveryStatus = "not_ready" | "ready" | "delivered" | "closed" | "blocked";
 type AssignmentLmsSyncStatus = "not_synced" | "synced" | "failed";
@@ -2785,16 +2789,6 @@ type WorkerReportExport = {
   tenantId: string;
 };
 
-type WorkerTemplateGovernanceInput = {
-  governanceNote?: string;
-  governanceStatus?: TemplateGovernanceStatus;
-  lifecycleStatus?: TemplateLifecycleStatus;
-  organizationUnitId?: string;
-  reviewDueAt?: string;
-  tags?: string[];
-  visibility?: TemplateVisibility;
-};
-
 type WorkerAssignmentCreationInput = {
   approvalId?: string;
   classroomId: string;
@@ -2901,16 +2895,6 @@ const tenantWideTemplateRoles = new Set<EnterpriseRole>([
   "owner",
   "school_admin",
   "curriculum_lead"
-]);
-const templateLifecycleStatuses = new Set<TemplateLifecycleStatus>([
-  "published",
-  "needs_review",
-  "archived"
-]);
-const templateGovernanceStatuses = new Set<TemplateGovernanceStatus>([
-  "school_safe",
-  "needs_review",
-  "blocked"
 ]);
 const assignmentStatuses = new Set<AssignmentStatus>([
   "draft",
@@ -5078,171 +5062,6 @@ async function reportExportCreateInputFromRequest(
     ...(periodStart ? { periodStart } : {}),
     reportType: parsed.reportType as EnterpriseReportType
   };
-}
-
-function optionalTemplateGovernanceText(value: unknown, maxLength: number): string | undefined {
-  if (value === undefined || value === null || value === "") {
-    return undefined;
-  }
-
-  if (
-    typeof value !== "string" ||
-    value.trim().length > maxLength ||
-    !approvalSubmissionSafeTextPattern.test(value)
-  ) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  return value.trim();
-}
-
-function optionalTemplateGovernanceIdentifier(value: unknown): string | undefined {
-  if (value === undefined || value === null || value === "") {
-    return undefined;
-  }
-
-  if (typeof value !== "string" || !workerPathParamPattern.test(value.trim())) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  return value.trim();
-}
-
-function optionalTemplateGovernanceTags(value: unknown): string[] | undefined {
-  if (value === undefined || value === null) {
-    return undefined;
-  }
-
-  if (!Array.isArray(value) || value.length > 12) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  return value.map((tag) => {
-    if (
-      typeof tag !== "string" ||
-      !tag.trim() ||
-      tag.trim().length > 40 ||
-      !approvalSubmissionSafeTextPattern.test(tag)
-    ) {
-      throw new WorkerAuthorizationError(400, "invalid_request_body");
-    }
-
-    return tag.trim();
-  });
-}
-
-function optionalTemplateGovernanceReviewDueAt(value: unknown): string | undefined {
-  if (value === undefined || value === null || value === "") {
-    return undefined;
-  }
-
-  if (typeof value !== "string") {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const parsed = isoTimestamp(value.trim());
-
-  if (!parsed) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  return parsed;
-}
-
-async function templateGovernanceInputFromRequest(
-  request: Request
-): Promise<WorkerTemplateGovernanceInput> {
-  const contentLength = request.headers.get("Content-Length");
-
-  if (contentLength && Number(contentLength) > 4096) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
-
-  if (contentType && !contentType.includes("application/json")) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const rawBody = await request.text();
-
-  if (rawBody.length > 4096) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  let parsed: unknown;
-
-  try {
-    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
-  } catch {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (!isRecord(parsed)) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const allowedKeys = [
-    "governanceNote",
-    "governanceStatus",
-    "lifecycleStatus",
-    "organizationUnitId",
-    "reviewDueAt",
-    "tags",
-    "visibility"
-  ];
-  const keys = Object.keys(parsed);
-
-  if (keys.some((key) => !allowedKeys.includes(key))) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const input: WorkerTemplateGovernanceInput = {
-    ...(templateGovernanceStatuses.has(parsed.governanceStatus as TemplateGovernanceStatus)
-      ? { governanceStatus: parsed.governanceStatus as TemplateGovernanceStatus }
-      : {}),
-    ...(templateLifecycleStatuses.has(parsed.lifecycleStatus as TemplateLifecycleStatus)
-      ? { lifecycleStatus: parsed.lifecycleStatus as TemplateLifecycleStatus }
-      : {}),
-    ...(templateVisibilities.has(parsed.visibility as TemplateVisibility)
-      ? { visibility: parsed.visibility as TemplateVisibility }
-      : {}),
-    ...(optionalTemplateGovernanceIdentifier(parsed.organizationUnitId)
-      ? { organizationUnitId: optionalTemplateGovernanceIdentifier(parsed.organizationUnitId) }
-      : {}),
-    ...(optionalTemplateGovernanceText(parsed.governanceNote, 500)
-      ? { governanceNote: optionalTemplateGovernanceText(parsed.governanceNote, 500) }
-      : {}),
-    ...(optionalTemplateGovernanceReviewDueAt(parsed.reviewDueAt)
-      ? { reviewDueAt: optionalTemplateGovernanceReviewDueAt(parsed.reviewDueAt) }
-      : {}),
-    ...(optionalTemplateGovernanceTags(parsed.tags)
-      ? { tags: optionalTemplateGovernanceTags(parsed.tags) }
-      : {})
-  };
-
-  if (
-    (parsed.governanceStatus !== undefined && !input.governanceStatus) ||
-    (parsed.lifecycleStatus !== undefined && !input.lifecycleStatus) ||
-    (parsed.visibility !== undefined && !input.visibility)
-  ) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const hasGovernanceChange =
-    input.visibility !== undefined ||
-    input.lifecycleStatus !== undefined ||
-    input.governanceStatus !== undefined ||
-    input.organizationUnitId !== undefined ||
-    Boolean(input.governanceNote?.trim()) ||
-    Boolean(input.tags?.length) ||
-    input.reviewDueAt !== undefined;
-
-  if (!hasGovernanceChange) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  return input;
 }
 
 function assignmentCreationPayloadError(

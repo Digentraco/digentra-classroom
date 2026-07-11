@@ -90,10 +90,10 @@ describe("templatePublishPrimitives", () => {
     const declared = templatePublishInputFromRequest(requestFor(validBody(), {
       contentLength: "4097"
     }));
-    const actual = templatePublishInputFromRequest(requestFor({}, {
-      rawBody: "x".repeat(4097)
-    }));
     const exactBody = JSON.stringify(validBody());
+    const actual = templatePublishInputFromRequest(requestFor({}, {
+      rawBody: exactBody.padEnd(4097, " ")
+    }));
     const exactActual = templatePublishInputFromRequest(requestFor({}, {
       rawBody: exactBody.padEnd(4096, " ")
     }));

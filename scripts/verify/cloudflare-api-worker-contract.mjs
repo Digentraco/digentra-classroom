@@ -6,6 +6,7 @@ import ts from "typescript";
 import { checkApiWorkerLmsSyncRunHydrationPrimitivesBoundary } from "./cloudflare-api-worker/checks/lms-sync-run-hydration.mjs";
 import { checkApiWorkerLmsSyncRunRuntimePrimitivesBoundary } from "./cloudflare-api-worker/checks/lms-sync-run-runtime.mjs";
 import { checkApiWorkerOperationalRecordPersistenceBoundary } from "./cloudflare-api-worker/checks/operational-record-persistence.mjs";
+import { checkApiWorkerTemplateGovernancePrimitivesBoundary } from "./cloudflare-api-worker/checks/template-governance-primitives.mjs";
 import { checkApiWorkerTemplatePublishPrimitivesBoundary } from "./cloudflare-api-worker/checks/template-publish-primitives.mjs";
 
 const rootDir = process.cwd();
@@ -20,8 +21,8 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Revalidated at Slice S44bp (2026-07-11): verifier count 25,199 lines.
-const apiWorkerMaxLines = 25200;
+// Revalidated at Slice S44bq (2026-07-11): verifier count 25,018 lines.
+const apiWorkerMaxLines = 25100;
 const enterpriseApiContractPath = path.join(
   rootDir,
   "src",
@@ -1992,6 +1993,18 @@ const apiWorkerTemplatePublishPrimitivesTestPath = path.join(
   "api-worker",
   "templatePublishPrimitives.test.ts"
 );
+const apiWorkerTemplateGovernancePrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "templateGovernancePrimitives.ts"
+);
+const apiWorkerTemplateGovernancePrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "templateGovernancePrimitives.test.ts"
+);
 const apiWorkerSnapshotReadModelPath = path.join(
   rootDir,
   "cloudflare",
@@ -2383,6 +2396,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "lmsSyncRunHydrationPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "operationalRecordPersistence.test.ts"),
   path.join("cloudflare", "api-worker", "templatePublishPrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "templateGovernancePrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "generateResourceWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "aiMediaLifecycleWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "aiProviderConfigWriteModel.test.ts"),
@@ -36222,6 +36236,8 @@ async function main() {
     apiWorkerOperationalRecordPersistenceTestSource,
     apiWorkerTemplatePublishPrimitivesSource,
     apiWorkerTemplatePublishPrimitivesTestSource,
+    apiWorkerTemplateGovernancePrimitivesSource,
+    apiWorkerTemplateGovernancePrimitivesTestSource,
     apiWorkerSnapshotReadModelSource,
     apiWorkerSnapshotReadModelTestSource,
     apiWorkerOperationalSummaryReadModelSource,
@@ -36584,6 +36600,8 @@ async function main() {
       fs.readFile(apiWorkerOperationalRecordPersistenceTestPath, "utf8"),
       fs.readFile(apiWorkerTemplatePublishPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerTemplatePublishPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerTemplateGovernancePrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerTemplateGovernancePrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerSnapshotReadModelPath, "utf8"),
       fs.readFile(apiWorkerSnapshotReadModelTestPath, "utf8"),
       fs.readFile(apiWorkerOperationalSummaryReadModelPath, "utf8"),
@@ -37310,6 +37328,17 @@ async function main() {
       moduleSource: apiWorkerTemplatePublishPrimitivesSource,
       rootDir,
       testSource: apiWorkerTemplatePublishPrimitivesTestSource,
+      typeOwnershipContext: cloudflareTypeOwnershipProgramContext(),
+      workerSource: apiWorkerSource,
+      writeModelSource: apiWorkerTemplateWriteModelSource
+    }),
+    checkApiWorkerTemplateGovernancePrimitivesBoundary({
+      assignmentModelSource: apiWorkerAssignmentWriteModelSource,
+      behaviorReport,
+      integrationTestSource: apiWorkerTestSource,
+      moduleSource: apiWorkerTemplateGovernancePrimitivesSource,
+      rootDir,
+      testSource: apiWorkerTemplateGovernancePrimitivesTestSource,
       typeOwnershipContext: cloudflareTypeOwnershipProgramContext(),
       workerSource: apiWorkerSource,
       writeModelSource: apiWorkerTemplateWriteModelSource

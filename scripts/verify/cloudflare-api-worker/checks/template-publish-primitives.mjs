@@ -19,6 +19,7 @@ const testFilePath = "cloudflare/api-worker/templatePublishPrimitives.test.ts";
 const workerFilePath = "cloudflare/api-worker.ts";
 const writeModelFilePath = "cloudflare/api-worker/templateWriteModel.ts";
 const integrationTestFilePath = "cloudflare/api-worker.test.ts";
+const governanceModuleFilePath = "cloudflare/api-worker/templateGovernancePrimitives.ts";
 const moduleSpecifier = "./api-worker/templatePublishPrimitives";
 const writeModelModuleSpecifier = "./templatePublishPrimitives";
 const valueExports = ["templatePublishInputFromRequest", "templateVisibilities"].sort();
@@ -67,7 +68,6 @@ const expectedDeclarationDigests = {
 };
 const expectedModuleSemanticDigest = "7fae6adfb64696ba1773ae11ce304ea43f826cfca9373ce03ce9a0ce38a0a140";
 const expectedConsumerDigests = {
-  templateGovernanceInputFromRequest: "0fed745be4f8d170b05d4c9140435b46415545afc1b2fb28ade5a7e590d451d0",
   templateLineageTemplateFromRow: "8919d95159fda497a305f54c3c84d5666ce5753163036ef96d03e32901d68321",
   templateVersionSnapshotFromRecord: "8127cae662d5462caece6118c0d9d2f7b3eb9941cde3719abb42283a100a0d60",
   tenantSecurityPolicyFromRow: "77fff24f2d049f66a2540a902de04239d39081c96a34a1af1a7fd34783c59eb2",
@@ -82,14 +82,14 @@ const expectedResolvedCounts = {
   TemplateVisibility: 23,
   WorkerTemplatePublishInput: 9,
   templatePublishInputFromRequest: 3,
-  templateVisibilities: 8
+  templateVisibilities: 9
 };
 const expectedDirectTestDigests = {
   "accepts every visibility and omits absent or blank optional organization units": "9a73d4a41bcf02d0c2d1c5c5d8ebad341142f395e0aef6509426cb0c8497fb86",
   "enforces exact text and id safety boundaries": "4b8e13d99062010af61c9faadabe78a83834701b119a6cb664fc15f15dc1e363",
   "exposes the exact template visibility vocabulary": "9f035289c539f366942bbede882969878c45da20d1b0fde0ea51cb3ca0ae0785",
   "parses the full publish input with trimmed fields and no source mutation": "13f6ab4abbfe556cbfc4d143253e39cf4c012146e35d425e7f51f97eff8fc124",
-  "rejects declared and actual bodies over 4096 bytes with the Worker error identity": "03f4698464a692c72c5123cda73120d84ee03791a3f28dbfe8e245b3eaa07094",
+  "rejects declared and actual bodies over 4096 bytes with the Worker error identity": "42902ba05d17da9631714a8de19104d728dbbb44cad72a9a4abde4ce02b0539b",
   "rejects invalid content types, malformed JSON, and non-object roots": "5c91139912b52e948efad214841cbb6d9789644babe57d1405c2d4c30df2fc1a",
   "rejects missing required fields, invalid ids, and unknown visibility": "eb632e9a659550d4c66d121ebeb347bf5fa68b2a917d926c03deb4bcabe4055f",
   "rejects unknown, secret-shaped, and identity-shaped fields":
@@ -106,7 +106,7 @@ const expectedDirectExpectCounts = {
   "rejects unknown, secret-shaped, and identity-shaped fields": 1
 };
 const expectedTestSemanticDigest =
-  "77e0a28c19b97fabdfd7fd22b73a4fa92754f13d22cc160a7e3d81729cd5a116";
+  "d3ab9d7732d0c78b9f384f29f9b41a12151aee34869a458251d9cc50b4c65c76";
 const expectedIntegrationTestDigests = {
   "blocks Worker template publish when an open policy violation covers the approval": "a728aa8f2fc5a0332cbb01da49f8780d773d9d0ee9a0b0b064364d019a4f6328",
   "keeps Worker template publish writes disabled by default": "8541127cbf44c1669ac4ef1b8ee2f9c6e83e1b7a8b4b2186dc27e24c7cb4d695",
@@ -241,6 +241,28 @@ function namedCallDigest(sourceFile, name) {
   }
   visit(sourceFile);
   return matches.length === 1 ? nodeDigest(matches[0], sourceFile) : undefined;
+}
+
+function isNodeModuleLoaderFactoryImport(node) {
+  if (!ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier) ||
+      !["module", "node:module"].includes(node.moduleSpecifier.text) ||
+      !node.importClause) return false;
+  if (node.importClause.name) return true;
+  if (node.importClause.namedBindings && ts.isNamespaceImport(node.importClause.namedBindings)) {
+    return true;
+  }
+  return Boolean(node.importClause.namedBindings &&
+    ts.isNamedImports(node.importClause.namedBindings) &&
+    node.importClause.namedBindings.elements.some((element) =>
+      (element.propertyName?.text ?? element.name.text) === "createRequire"));
+}
+
+function isNodeModuleImportEquals(node) {
+  return ts.isImportEqualsDeclaration(node) &&
+    ts.isExternalModuleReference(node.moduleReference) &&
+    node.moduleReference.expression &&
+    ts.isStringLiteral(node.moduleReference.expression) &&
+    ["module", "node:module"].includes(node.moduleReference.expression.text);
 }
 
 function moduleAccesses(sourceFile, fragment) {
@@ -384,12 +406,11 @@ function moduleAccesses(sourceFile, fragment) {
         ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text.includes(fragment)) {
       accesses.push({ kind: ts.isImportDeclaration(node) ? "static_import" : "export", value: node.moduleSpecifier.text });
     }
-    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier) &&
-        ["module", "node:module"].includes(node.moduleSpecifier.text) &&
-        node.importClause?.namedBindings && ts.isNamedImports(node.importClause.namedBindings) &&
-        node.importClause.namedBindings.elements.some((element) =>
-          (element.propertyName?.text ?? element.name.text) === "createRequire")) {
-      accesses.push({ kind: "loader_factory", value: node.moduleSpecifier.text });
+    if (isNodeModuleLoaderFactoryImport(node) || isNodeModuleImportEquals(node)) {
+      const value = ts.isImportDeclaration(node)
+        ? node.moduleSpecifier.text
+        : node.moduleReference.expression.text;
+      accesses.push({ kind: "loader_factory", value });
     }
     if (ts.isCallExpression(node) &&
         (node.expression.kind === ts.SyntaxKind.ImportKeyword || loader(node.expression))) {
@@ -533,6 +554,7 @@ function ownershipEvidence({ rootDir, typeOwnershipContext }) {
     const locations = Object.fromEntries([...valueExports, ...typeExports].map((name) => [name, []]));
     const references = [];
     const dynamicAccesses = [];
+    const semanticCloneFailures = [];
     const ownedDeclarations = Object.fromEntries(
       Object.keys(expectedOwnedDeclarationManifest).map((name) => [name, []])
     );
@@ -679,10 +701,143 @@ function ownershipEvidence({ rootDir, typeOwnershipContext }) {
       if (ts.isVariableDeclaration(node)) return bindingIdentifiers(node.name);
       return [];
     }
+    const publishFields = [
+      "approvalId",
+      "gradeBand",
+      "organizationUnitId",
+      "title",
+      "visibility"
+    ];
+    const visibilityVocabulary = ["district", "private", "school"];
+    const allowedVisibilityTypeOwners = new Set([
+      "cloudflare/api-worker/assignmentWriteModel.ts:TemplateVisibility",
+      "cloudflare/api-worker/idpDirectoryWriteModel.ts:TemplateVisibility",
+      "cloudflare/api-worker/templatePublishPrimitives.ts:TemplateVisibility",
+      "cloudflare/api-worker/tenantSettingsWriteModel.ts:TemplateVisibility"
+    ]);
+    function collectionStringValues(input, seen = new Set()) {
+      const candidate = unwrap(input);
+      if (!candidate) return [];
+      if (ts.isStringLiteral(candidate) || ts.isNoSubstitutionTemplateLiteral(candidate)) {
+        return [candidate.text];
+      }
+      if (ts.isArrayLiteralExpression(candidate)) {
+        return [...new Set(candidate.elements.flatMap((element) =>
+          ts.isSpreadElement(element)
+            ? collectionStringValues(element.expression, seen)
+            : collectionStringValues(element, seen)))].sort();
+      }
+      if (ts.isNewExpression(candidate) && ts.isIdentifier(candidate.expression) &&
+          candidate.expression.text === "Set" && candidate.arguments?.length === 1) {
+        return collectionStringValues(candidate.arguments[0], seen);
+      }
+      if (!ts.isIdentifier(candidate)) return [];
+      const observed = checker.getSymbolAtLocation(candidate);
+      const symbol = unalias(observed);
+      if (!symbol || seen.has(symbol)) return [];
+      const next = new Set([...seen, symbol]);
+      return [...new Set([
+        ...(assignedExpressions.get(observed) ?? []).flatMap((expression) =>
+          collectionStringValues(expression, next)),
+        ...(assignedExpressions.get(symbol) ?? []).flatMap((expression) =>
+          collectionStringValues(expression, next)),
+        ...(symbol.declarations ?? []).flatMap((declaration) =>
+          ts.isVariableDeclaration(declaration) && declaration.initializer
+            ? collectionStringValues(declaration.initializer, next)
+            : [])
+      ])].sort();
+    }
+    function syntaxPropertyNames(node) {
+      const names = [];
+      function visit(current) {
+        if (current !== node && (ts.isFunctionDeclaration(current) ||
+            ts.isFunctionExpression(current) || ts.isArrowFunction(current) ||
+            ts.isMethodDeclaration(current))) return;
+        if (ts.isPropertyAccessExpression(current)) names.push(current.name.text);
+        if (ts.isElementAccessExpression(current) && current.argumentExpression &&
+            (ts.isStringLiteral(current.argumentExpression) ||
+              ts.isNoSubstitutionTemplateLiteral(current.argumentExpression))) {
+          names.push(current.argumentExpression.text);
+        }
+        ts.forEachChild(current, visit);
+      }
+      visit(node);
+      return new Set(names);
+    }
+    function declaredProperties(node) {
+      const members = ts.isInterfaceDeclaration(node)
+        ? node.members
+        : ts.isTypeAliasDeclaration(node) && ts.isTypeLiteralNode(node.type)
+          ? node.type.members
+          : [];
+      return members.flatMap((member) => {
+        const name = member.name;
+        return name && (ts.isIdentifier(name) || ts.isStringLiteral(name) ||
+          ts.isNoSubstitutionTemplateLiteral(name)) ? [name.text] : [];
+      }).sort();
+    }
+    function unionVocabulary(node) {
+      if (!ts.isTypeAliasDeclaration(node) || !ts.isUnionTypeNode(node.type)) return [];
+      return node.type.types.flatMap((type) =>
+        ts.isLiteralTypeNode(type) && ts.isStringLiteral(type.literal)
+          ? [type.literal.text] : []).sort();
+    }
+    function sameStrings(left, right) {
+      return JSON.stringify(left) === JSON.stringify([...right].sort());
+    }
+    function declarationOwner(relative, node) {
+      const names = contractOwnerIdentifiers(node);
+      return names.length === 1 ? `${relative}:${names[0].text}` : undefined;
+    }
+    function inspectSemanticClone(relative, node) {
+      if (ts.isVariableDeclaration(node) && node.initializer) {
+        const values = collectionStringValues(node.initializer);
+        const identifier = ts.isIdentifier(node.name) ? node.name.text : undefined;
+        if (sameStrings(values, publishFields) &&
+            !(relative === moduleFilePath && identifier === "templatePublishBodyKeys")) {
+          semanticCloneFailures.push(`${relative}:${node.getStart()}:publish_body_keys`);
+        }
+        if (values.length === 3 && values.includes("private") && values.includes("school") &&
+            !(relative === moduleFilePath && identifier === "templateVisibilities") &&
+            !(relative === "cloudflare/api-worker/snapshotReadModel.ts" &&
+              identifier === "templateVisibilities")) {
+          semanticCloneFailures.push(`${relative}:${node.getStart()}:visibility_vocabulary`);
+        }
+      }
+      if (ts.isTypeAliasDeclaration(node) || ts.isInterfaceDeclaration(node)) {
+        const properties = declaredProperties(node);
+        if (sameStrings(properties, publishFields) &&
+            declarationOwner(relative, node) !==
+              `${moduleFilePath}:WorkerTemplatePublishInput`) {
+          semanticCloneFailures.push(`${relative}:${node.getStart()}:publish_input_contract`);
+        }
+        const vocabulary = unionVocabulary(node);
+        if (sameStrings(vocabulary, visibilityVocabulary) &&
+            !allowedVisibilityTypeOwners.has(declarationOwner(relative, node))) {
+          semanticCloneFailures.push(`${relative}:${node.getStart()}:visibility_type`);
+        }
+      }
+      if (ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) ||
+          ts.isArrowFunction(node) || ts.isMethodDeclaration(node)) {
+        const names = syntaxPropertyNames(node);
+        const publishFieldCount = publishFields.filter((name) => names.has(name)).length;
+        const hasRequestParameter = node.parameters.some((parameter) =>
+          parameter.type?.getText(parameter.getSourceFile()) === "Request" ||
+          checker.typeToString(checker.getTypeAtLocation(parameter)) === "Request");
+        const hasRequestBodySink = ["arrayBuffer", "blob", "formData", "json", "text"]
+          .some((name) => names.has(name));
+        if (publishFieldCount >= 4 && (hasRequestParameter || hasRequestBodySink) &&
+            declarationOwner(relative, node) !==
+              `${moduleFilePath}:templatePublishInputFromRequest`) {
+          semanticCloneFailures.push(`${relative}:${node.getStart()}:publish_request_parser`);
+        }
+      }
+    }
     for (const sourceFile of program.getSourceFiles()) {
       const relative = path.relative(rootDir, sourceFile.fileName);
       if (!relative.startsWith(`cloudflare${path.sep}`) || relative.endsWith(".test.ts") || relative.endsWith(".d.ts")) continue;
       function visit(node) {
+        inspectSemanticClone(relative, node);
         for (const owner of contractOwnerIdentifiers(node)) {
           if (!Object.hasOwn(ownedDeclarations, owner.text)) continue;
           const ownerKey = `${relative}:${ts.SyntaxKind[node.kind]}`;
@@ -696,11 +851,7 @@ function ownershipEvidence({ rootDir, typeOwnershipContext }) {
             ts.isStringLiteral(node.moduleSpecifier) && resolves(node.moduleSpecifier.text, sourceFile.fileName)) {
           references.push(`${relative}:${ts.SyntaxKind[node.kind]}:${node.moduleSpecifier.text}`);
         }
-        if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier) &&
-            ["module", "node:module"].includes(node.moduleSpecifier.text) &&
-            node.importClause?.namedBindings && ts.isNamedImports(node.importClause.namedBindings) &&
-            node.importClause.namedBindings.elements.some((element) =>
-              (element.propertyName?.text ?? element.name.text) === "createRequire")) {
+        if (isNodeModuleLoaderFactoryImport(node) || isNodeModuleImportEquals(node)) {
           dynamicAccesses.push(`${relative}:${node.getStart(sourceFile)}:createRequire`);
         }
         if (ts.isCallExpression(node) &&
@@ -757,8 +908,10 @@ function ownershipEvidence({ rootDir, typeOwnershipContext }) {
     }
     references.sort();
     dynamicAccesses.sort();
+    semanticCloneFailures.sort();
     for (const owners of Object.values(ownedDeclarations)) owners.sort();
     const expectedReferences = [
+      `${governanceModuleFilePath}:ImportDeclaration:./templatePublishPrimitives`,
       `${workerFilePath}:ImportDeclaration:${moduleSpecifier}`,
       `${writeModelFilePath}:ExportDeclaration:${writeModelModuleSpecifier}`,
       `${writeModelFilePath}:ImportDeclaration:${writeModelModuleSpecifier}`
@@ -771,8 +924,10 @@ function ownershipEvidence({ rootDir, typeOwnershipContext }) {
       locations,
       ownedDeclarations,
       references,
+      semanticCloneFailures,
       valid: recordsEqual(counts, expectedResolvedCounts) && dynamicAccesses.length === 0 &&
-        alternateExportFailures.length === 0 && importOwnerFailures.length === 0 &&
+        semanticCloneFailures.length === 0 && alternateExportFailures.length === 0 &&
+        importOwnerFailures.length === 0 &&
         recordsEqual(ownedDeclarations, expectedOwnedDeclarationManifest) &&
         JSON.stringify(references) === JSON.stringify(expectedReferences)
     };
@@ -792,9 +947,13 @@ function wholeProgramNegativeFixtureEvidence({ rootDir, typeOwnershipContext }) 
     const alternatePath = path.resolve(rootDir, "cloudflare/api-worker/template-publish-alternate-owner-negative-fixture.ts");
     const destructuredPath = path.resolve(rootDir, "cloudflare/api-worker/template-publish-destructured-owner-negative-fixture.ts");
     const aliasedExportPath = path.resolve(rootDir, "cloudflare/api-worker/template-publish-aliased-export-negative-fixture.ts");
+    const renamedClonePath = path.resolve(rootDir, "cloudflare/api-worker/template-publish-renamed-clone-negative-fixture.ts");
+    const composedClonePath = path.resolve(rootDir, "cloudflare/api-worker/template-publish-composed-clone-negative-fixture.ts");
+    const unrelatedFormatterPath = path.resolve(rootDir, "cloudflare/api-worker/template-publish-unrelated-formatter-stability-fixture.ts");
     const virtualSources = new Map([
       [loaderPath, `
 import { createRequire as createHiddenTemplateRequire } from "node:module";
+import * as hiddenNodeModule from "node:module";
 export {};
 const loadPublish = require;
 const publishPrefix = "./templatePublish";
@@ -814,12 +973,14 @@ const hiddenPropertyTemplateLoad = { load: (value: string) => require(value) };
 let hiddenAssignedTemplateLoad: (value: string) => unknown;
 hiddenAssignedTemplateLoad = (value: string) => require(value);
 const hiddenCreatedTemplateRequire = createHiddenTemplateRequire(import.meta.url);
+const hiddenNamespaceTemplateRequire = hiddenNodeModule.createRequire(import.meta.url);
 hiddenArrowTemplateLoad(publishPath);
 hiddenExpressionTemplateLoad(publishPath);
 hiddenMethodTemplateLoad.load(publishPath);
 hiddenPropertyTemplateLoad.load(publishPath);
 hiddenAssignedTemplateLoad(publishPath);
 hiddenCreatedTemplateRequire(publishPath);
+hiddenNamespaceTemplateRequire(publishPath);
 const recursiveTemplateLoader: { load(value: string): unknown } = {
   load(value: string): unknown { return recursiveTemplateLoader.load(value); }
 };
@@ -850,6 +1011,53 @@ export {
   alternateParser as templatePublishInputFromRequest,
   alternateVisibilities as templateVisibilities
 };
+`],
+      [renamedClonePath, `
+const renamedPublishBodyKeys = new Set([
+  "approvalId",
+  "gradeBand",
+  "organizationUnitId",
+  "title",
+  "visibility"
+]);
+const renamedVisibilities = new Set(["private", "school", "public"]);
+async function parseRenamedPublishRequest(request: Request) {
+  const body = await request.json() as Record<string, unknown>;
+  void renamedPublishBodyKeys;
+  void renamedVisibilities;
+  return {
+    approvalId: body.approvalId,
+    gradeBand: body.gradeBand,
+    organizationUnitId: body.organizationUnitId,
+    title: body.title,
+    visibility: body.visibility
+  };
+}
+void parseRenamedPublishRequest;
+`],
+      [composedClonePath, `
+const publishBodyKeysA = ["approvalId", "gradeBand"] as const;
+const publishBodyKeysB = ["organizationUnitId", "title", "visibility"] as const;
+const composedPublishBodyKeys = new Set([...publishBodyKeysA, ...publishBodyKeysB]);
+const visibilityA = ["private"] as const;
+const composedVisibilities = new Set([...visibilityA, "school", "public"]);
+void composedPublishBodyKeys;
+void composedVisibilities;
+`],
+      [unrelatedFormatterPath, `
+function unrelatedPublishFormatter(request: string) {
+  function format(body: Record<string, unknown>) {
+    return {
+      approvalId: body.approvalId,
+      gradeBand: body.gradeBand,
+      organizationUnitId: body.organizationUnitId,
+      title: body.title,
+      visibility: body.visibility
+    };
+  }
+  return request + String(format({}));
+}
+void unrelatedPublishFormatter;
 `]
     ]);
     const host = ts.createCompilerHost(options, true);
@@ -877,6 +1085,9 @@ export {
     const alternateRelative = path.relative(rootDir, alternatePath);
     const destructuredRelative = path.relative(rootDir, destructuredPath);
     const aliasedExportRelative = path.relative(rootDir, aliasedExportPath);
+    const renamedCloneRelative = path.relative(rootDir, renamedClonePath);
+    const composedCloneRelative = path.relative(rootDir, composedClonePath);
+    const unrelatedFormatterRelative = path.relative(rootDir, unrelatedFormatterPath);
     const alternateOwners = {
       TemplateVisibility: `${alternateRelative}:TypeAliasDeclaration`,
       templatePublishBodyKeys: `${alternateRelative}:VariableDeclaration`,
@@ -890,9 +1101,16 @@ export {
       dynamicAccesses: evidence.dynamicAccesses,
       alternateExportFailures: evidence.alternateExportFailures,
       ownedDeclarations: evidence.ownedDeclarations,
+      semanticCloneFailures: evidence.semanticCloneFailures,
       valid: evidence.valid === false && diagnosticCount === 0 &&
         evidence.dynamicAccesses?.length >= 12 &&
         evidence.dynamicAccesses.every((entry) => entry.startsWith(`${loaderRelative}:`)) &&
+        evidence.semanticCloneFailures?.filter((entry) =>
+          entry.startsWith(`${renamedCloneRelative}:`)).length >= 3 &&
+        evidence.semanticCloneFailures?.filter((entry) =>
+          entry.startsWith(`${composedCloneRelative}:`)).length >= 2 &&
+        !evidence.semanticCloneFailures?.some((entry) =>
+          entry.startsWith(`${unrelatedFormatterRelative}:`)) &&
         evidence.ownedDeclarations?.WorkerTemplatePublishInput?.includes(interfaceOwner) &&
         evidence.ownedDeclarations?.WorkerTemplatePublishInput?.includes(functionOwner) &&
         evidence.ownedDeclarations?.templatePublishInputFromRequest?.includes(
@@ -917,7 +1135,14 @@ export {
 
 function reportFreshnessEvidence(rootDir, report) {
   const generatedAtMs = Date.parse(report?.generatedAt ?? "");
-  const sourcePaths = [workerFilePath, moduleFilePath, testFilePath, writeModelFilePath, integrationTestFilePath];
+  const sourcePaths = [
+    governanceModuleFilePath,
+    integrationTestFilePath,
+    moduleFilePath,
+    testFilePath,
+    workerFilePath,
+    writeModelFilePath
+  ];
   try {
     const newestSourceMtimeMs = Math.max(...sourcePaths.map((filePath) =>
       fs.statSync(path.resolve(rootDir, filePath)).mtimeMs));
@@ -996,15 +1221,17 @@ export function checkApiWorkerTemplatePublishPrimitivesBoundary(input) {
     { changed: true, expectedFailureCodes: ["shell_module_access_invalid"], label: "object_property_require_wrapper", mutated: `${input.workerSource}\nconst hiddenPropertyTemplateLoad = { load: (path: string) => require(path) };\nhiddenPropertyTemplateLoad.load("${moduleSpecifier}");\n`, target: "worker" },
     { changed: true, expectedFailureCodes: ["shell_module_access_invalid"], label: "assigned_require_wrapper", mutated: `${input.workerSource}\nlet hiddenAssignedTemplateLoad: (path: string) => unknown;\nhiddenAssignedTemplateLoad = (path: string) => require(path);\nhiddenAssignedTemplateLoad("${moduleSpecifier}");\n`, target: "worker" },
     { changed: true, expectedFailureCodes: ["shell_module_access_invalid"], label: "node_create_require_loader", mutated: `${input.workerSource}\nimport { createRequire as createHiddenTemplateRequire } from "node:module";\nconst hiddenCreatedTemplateRequire = createHiddenTemplateRequire(import.meta.url);\nhiddenCreatedTemplateRequire("${moduleSpecifier}");\n`, target: "worker" },
+    { changed: true, expectedFailureCodes: ["shell_module_access_invalid"], label: "namespace_create_require_loader", mutated: `${input.workerSource}\nimport * as hiddenNodeModule from "node:module";\nconst hiddenCreatedTemplateRequire = hiddenNodeModule.createRequire(import.meta.url);\nhiddenCreatedTemplateRequire("${moduleSpecifier}");\n`, target: "worker" },
+    { changed: true, expectedFailureCodes: ["shell_module_access_invalid"], label: "default_create_require_loader", mutated: `${input.workerSource}\nimport hiddenNodeModule from "node:module";\nconst hiddenCreatedTemplateRequire = hiddenNodeModule.createRequire(import.meta.url);\nhiddenCreatedTemplateRequire("${moduleSpecifier}");\n`, target: "worker" },
+    { changed: true, expectedFailureCodes: ["shell_module_access_invalid"], label: "import_equals_module_loader", mutated: `${input.workerSource}\nimport hiddenNodeModule = require("node:module");\nconst hiddenCreatedTemplateRequire = hiddenNodeModule.createRequire(import.meta.url);\nhiddenCreatedTemplateRequire("${moduleSpecifier}");\n`, target: "worker" },
     { changed: true, expectedFailureCodes: ["shell_module_access_invalid"], label: "require_call_loader", mutated: `${input.workerSource}\nrequire.call(null, "${moduleSpecifier}");\n`, target: "worker" },
     { changed: true, expectedFailureCodes: ["shell_module_access_invalid"], label: "computed_require_bind", mutated: `${input.workerSource}\nrequire["bind"](null)("${moduleSpecifier}");\n`, target: "worker" },
     { changed: true, expectedFailureCodes: ["binding_write_invalid"], label: "imported_binding_write", mutated: `${input.workerSource}\ntemplateVisibilities = new Set();\n`, target: "worker" },
     { changed: true, expectedFailureCodes: ["binding_write_invalid"], label: "imported_binding_increment", mutated: `${input.workerSource}\ntemplatePublishInputFromRequest++;\n`, target: "worker" },
-    fixture("consumer_semantic_drift", "worker", input.workerSource, "templateVisibilities.has(parsed.visibility as TemplateVisibility)", "templateVisibilities.has(parsed.visibility as TemplateVisibility) && false", ["consumer_declaration_manifest_invalid"]),
     fixture("route_wiring_drift", "worker", input.workerSource, "  inputFromRequest: templatePublishInputFromRequest,", "  inputFromRequest: async () => { throw new Error(\"drift\"); },", ["route_call_manifest_invalid"]),
     fixture("write_model_import_removed", "writeModel", input.writeModelSource, 'import type {\n  TemplateVisibility,\n  WorkerTemplatePublishInput\n} from "./templatePublishPrimitives";\n', "", ["write_model_module_access_invalid", "write_model_type_bridge_invalid"]),
     fixture("write_model_export_removed", "writeModel", input.writeModelSource, 'export type {\n  TemplateVisibility,\n  WorkerTemplatePublishInput\n} from "./templatePublishPrimitives";\n', "", ["write_model_module_access_invalid", "write_model_type_bridge_invalid"]),
-    fixture("write_model_local_type_duplicate", "writeModel", input.writeModelSource, "export type TemplateLifecycleStatus", 'type WorkerTemplatePublishInput = { drift: true };\n\nexport type TemplateLifecycleStatus', ["duplicate_write_model_type_owner"])
+    fixture("write_model_local_type_duplicate", "writeModel", input.writeModelSource, "export type WorkerTemplateVersionSnapshot", 'type WorkerTemplatePublishInput = { drift: true };\n\nexport type WorkerTemplateVersionSnapshot', ["duplicate_write_model_type_owner"])
   ];
   const fixtureFailures = fixtures.flatMap((item) => {
     if (!item.changed) return [`${item.label}:not_changed`];
