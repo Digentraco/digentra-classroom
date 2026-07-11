@@ -2556,6 +2556,117 @@ classes. No credentials, Cloudflare remote state, managed PostgreSQL,
 production deployment, or live production evidence changed; this is
 local/static refactor evidence, not production approval.
 
+### S44bq pre-implementation acceptance matrix — template governance request boundary
+
+S44bq owns one complete HTTP-request-to-domain-input boundary for template
+governance updates. The exact seven-key body allowlist, lifecycle and
+governance status vocabularies, canonical `TemplateLifecycleStatus`,
+`TemplateGovernanceStatus`, and `WorkerTemplateGovernanceInput` contracts,
+four optional-field validators, private Worker authorization-error factory,
+and `templateGovernanceInputFromRequest` move together into
+`templateGovernancePrimitives.ts`. The body-key set, error factory, and
+optional text/identifier/tag/review-date validators remain private. The module
+exports only the three canonical types, `templateLifecycleStatuses`,
+`templateGovernanceStatuses`, and `templateGovernanceInputFromRequest`.
+
+The new module must reuse `TemplateVisibility` and `templateVisibilities` from
+the S44bp canonical owner, `templatePublishPrimitives.ts`; safe-text policy
+from `approvalSubmissionPrimitives.ts`; record/timestamp/path validation from
+`requestPrimitives.ts`; and exact `WorkerAuthorizationError` identity from
+`workerErrors.ts`. It may not copy those contracts, regular expressions, or
+helpers. `templateWriteModel.ts` must type-import and re-export all three
+governance contracts. `assignmentWriteModel.ts` must type-import and re-export
+the two canonical status types instead of retaining duplicate Worker
+declarations. Its separate visibility declaration is not broadened into this
+slice. `snapshotReadModel.ts` continues to consume the frontend enterprise
+snapshot types and its private hydration vocabularies; that separate read-
+model contract must be explicitly classified by the ownership gate rather
+than mistaken for a second Worker request-contract owner.
+
+The shell must import the parser, both status sets, and all three canonical
+types, then remove its duplicate status/input type declarations, both local
+sets, all four optional validators, and the parser. The complete value
+consumer graph is fixed before extraction: the governance route registrar
+receives the one imported parser; `templateVersionSnapshotFromRecord` and
+`templateLineageTemplateFromRow` retain their exact status-set arguments and
+fail-closed error codes; the parser alone consumes both status sets plus the
+canonical visibility set. Existing shell template projections retain their
+canonical status types and exact fallbacks. No shell wrapper, duplicate body-
+key set, alternate status vocabulary, namespace or aliased access, computed/
+dynamic/CommonJS loader, imported-binding write, second parser, or second
+route/response sink is permitted.
+
+Enterprise control classification for this behavior-preserving slice:
+
+- auth/session and object authorization remain in
+  `templateGovernanceWriteRoutes.ts` and `templateWriteModel.ts`;
+  `template.publish`, DB-backed session authority, tenant-wide district
+  promotion checks, organization-unit scope validation, and live template
+  reauthorization do not move;
+- tenant GUC/RLS, SQL, row locking, SERIALIZABLE transaction, template
+  persistence, operational evidence, sealed audit, and rollback/redaction
+  remain in the established write model and dependencies;
+- app rate limiting, idempotency classification, and any external side-effect
+  ordering remain unchanged; the parser performs no DB, provider, queue,
+  webhook, or network side effect;
+- webhook replay and AI governance are outside this parser boundary and may
+  not be introduced, bypassed, or weakened;
+- privacy and observability preserve the strict seven-key allowlist, 4,096-
+  byte declared/actual body ceilings, JSON content-type rule, generic
+  `invalid_request_body` identity, safe-text/path validation, canonical ISO
+  timestamp normalization, and pre-PostgreSQL denial for secret- or identity-
+  shaped unknown fields;
+- production remains fail closed for oversized, malformed, non-object, empty,
+  unknown-key, invalid status/visibility/identifier/text/date/tag input and
+  for requests that contain no effective governance change. No permissive
+  default, seed identity, or file-backed fallback is allowed.
+
+Direct tests must cover both exact status vocabularies, every status and
+visibility value, full trimmed input without request/source mutation, omitted/
+null/blank optional fields, exact identifier/text/tag-count/tag-length/body
+ceilings, absent/accepted/invalid content types, malformed JSON, arrays/null/
+empty roots, unknown/secret/identity-shaped keys, invalid statuses,
+visibility, IDs, safe text, timestamps, tag elements, and the no-effective-
+change rejection. They must also prove exact
+`WorkerAuthorizationError(400, "invalid_request_body")`, canonical timestamp
+output, tag order/duplicates, and one `Request.text()` read. The seven retained
+Worker integrations must bind default-disabled and invalid-body pre-DB denial,
+DB-session and `template.publish` authorization, district promotion denial,
+tenant-scoped Hyperdrive success with sealed audit, and persistence rollback
+with redacted output. Existing route-module tests remain an additional guard
+for Hyperdrive/config/tenant/path order and error redaction.
+
+The 144th verifier boundary must live in a dedicated check module. It must pin
+module/private-helper/type/vocabulary/parser declarations, imports/exports,
+both shell status-set consumers, route registration, both write-model type
+bridges, direct tests, retained integrations, and the handoff from the S44bp
+visibility gate with normalized semantic digests. A whole-program TypeScript
+TypeChecker pass across every non-test Cloudflare source must prove exact
+canonical symbols, reference counts, type-only declaration/export owners,
+allowed separate snapshot ownership, static module access, and binding
+immutability. It must prove the shell copies are absent and bind real Vitest
+symbols, exact assertion counts, top-level suites, reachable assertions,
+executed evidence, and a report newer than every source/test input.
+
+Parse-clean negative fixtures must cover export/import/type/set/body-key,
+size/content-type/JSON/root/key/status/visibility/identifier/text/date/tag/
+effective-change/error drift; helper export or duplicate owner; route/consumer/
+type-bridge drift; permissive fallback; aliases, wrappers, dynamic import,
+CommonJS, `module.require`, `createRequire`, binding mutation, fake/commented/
+mocked/skipped/conditional/loop/unreachable test evidence, retained-
+integration drift, recursive analysis, and genuinely stale reports. The S44bp
+gate may transfer the governance parser's consumer digest to this new owner
+and update exact visibility reference evidence, but must not drop its
+canonical visibility, loader, ownership, or mutation protections.
+
+The shell reduction must lower the current 25,200 ratchet to the next valid
+hundred-line ceiling when the measured entrypoint permits it and may never
+raise the gate. Route/response behavior, feature flags, auth/session,
+tenant/RLS, object authorization, transaction/mutation/audit order,
+idempotency, rate limiting, credentials, Cloudflare remote state, managed
+PostgreSQL, and production deployment must not change. This remains local/
+static refactor evidence, not production approval.
+
 ## 11. Line-count ratchet gate (added in Slice S1, tightened every wave)
 
 `scripts/verify/cloudflare-api-worker-contract.mjs` has a check
