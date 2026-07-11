@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import ts from "typescript";
+import { checkApiWorkerLmsSyncRunRuntimePrimitivesBoundary } from "./cloudflare-api-worker/checks/lms-sync-run-runtime.mjs";
 
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "cloudflare-api-worker-contract-report.json");
@@ -16,8 +17,8 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Revalidated at Slice S44bl (2026-07-11): verifier count 25,659 lines.
-const apiWorkerMaxLines = 25700;
+// Revalidated at Slice S44bm (2026-07-11): verifier count 25,542 lines.
+const apiWorkerMaxLines = 25600;
 const enterpriseApiContractPath = path.join(
   rootDir,
   "src",
@@ -1940,6 +1941,18 @@ const apiWorkerAdoptionReadinessRuntimePrimitivesTestPath = path.join(
   "api-worker",
   "adoptionReadinessRuntimePrimitives.test.ts"
 );
+const apiWorkerLmsSyncRunRuntimePrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "lmsSyncRunRuntimePrimitives.ts"
+);
+const apiWorkerLmsSyncRunRuntimePrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "lmsSyncRunRuntimePrimitives.test.ts"
+);
 const apiWorkerSnapshotReadModelPath = path.join(
   rootDir,
   "cloudflare",
@@ -2327,6 +2340,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "generatedResourceHistoryQueryPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "procurementStorageServicePrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "adoptionReadinessRuntimePrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "lmsSyncRunRuntimePrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "generateResourceWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "aiMediaLifecycleWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "aiProviderConfigWriteModel.test.ts"),
@@ -36156,6 +36170,8 @@ async function main() {
     apiWorkerProcurementStorageServicePrimitivesTestSource,
     apiWorkerAdoptionReadinessRuntimePrimitivesSource,
     apiWorkerAdoptionReadinessRuntimePrimitivesTestSource,
+    apiWorkerLmsSyncRunRuntimePrimitivesSource,
+    apiWorkerLmsSyncRunRuntimePrimitivesTestSource,
     apiWorkerSnapshotReadModelSource,
     apiWorkerSnapshotReadModelTestSource,
     apiWorkerOperationalSummaryReadModelSource,
@@ -36510,6 +36526,8 @@ async function main() {
       fs.readFile(apiWorkerProcurementStorageServicePrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAdoptionReadinessRuntimePrimitivesPath, "utf8"),
       fs.readFile(apiWorkerAdoptionReadinessRuntimePrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerLmsSyncRunRuntimePrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerLmsSyncRunRuntimePrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerSnapshotReadModelPath, "utf8"),
       fs.readFile(apiWorkerSnapshotReadModelTestPath, "utf8"),
       fs.readFile(apiWorkerOperationalSummaryReadModelPath, "utf8"),
@@ -37203,6 +37221,15 @@ async function main() {
       apiWorkerTestSource,
       behaviorReport
     ),
+    checkApiWorkerLmsSyncRunRuntimePrimitivesBoundary({
+      behaviorReport,
+      integrationTestSource: apiWorkerTestSource,
+      moduleSource: apiWorkerLmsSyncRunRuntimePrimitivesSource,
+      rootDir,
+      testSource: apiWorkerLmsSyncRunRuntimePrimitivesTestSource,
+      typeOwnershipContext: cloudflareTypeOwnershipProgramContext(),
+      workerSource: apiWorkerSource
+    }),
     checkApiWorkerGenerateResourceWriteModelBoundary(
       apiWorkerSource,
       apiWorkerGenerateResourceWriteModelSource
