@@ -51,15 +51,22 @@ const edgeConfig = {
 };
 
 const apiWorkerSource = `
-import { loadConfig } from "./api-worker/workerConfig";
+import { loadConfig, type ApiWorkerConfig } from "./api-worker/workerConfig";
 import { hasForbiddenRuntimeBinding } from "./api-worker/runtimeGuards";
 declare const app: { use: (...input: unknown[]) => void };
 declare function retryQueueBatch(...input: unknown[]): void;
+declare function finalizedEarlyResponse(...input: unknown[]): Response;
+declare function safeJson(...input: unknown[]): Response;
 async function handleAiOutboxDispatchQueueBatch(input) {
-  let config;
+  let config: ApiWorkerConfig;
   try {
     config = loadConfig(input.env);
   } catch {
+    retryQueueBatch(
+      input.batch,
+      300,
+      "ai_outbox_dispatch_queue_consumer_config_invalid"
+    );
     return;
   }
   if (hasForbiddenRuntimeBinding(input.env)) {
@@ -70,7 +77,13 @@ async function handleAiOutboxDispatchQueueBatch(input) {
 app.use("*", async (c, next) => {
   const config = loadConfig(c.env);
   if (hasForbiddenRuntimeBinding(c.env)) {
-    return { config, error: "forbidden_worker_secret_binding" };
+    return finalizedEarlyResponse(
+      safeJson(
+        { error: "forbidden_worker_secret_binding", success: false },
+        503
+      ),
+      { config }
+    );
   }
   await next();
 });
@@ -78,16 +91,18 @@ app.use("*", async (c, next) => {
 
 const runtimeGuardsSource = `
 const forbiddenRuntimeBindings = ${JSON.stringify(forbiddenSecretNames)};
-export function hasForbiddenRuntimeBinding(env) {
-  const runtimeEnv = env;
+export function hasForbiddenRuntimeBinding(env: object): boolean {
+  const runtimeEnv = env as Record<string, unknown>;
   return forbiddenRuntimeBindings.some((key) => runtimeEnv[key] !== undefined);
 }
 `;
 
 const workerConfigSource = `
+import { nonEmptyString } from "./requestPrimitives";
 export type ApiWorkerBindings = { ENTERPRISE_METRICS_ACCESS_TOKEN?: string };
-export function loadConfig(env) {
-  return { metricsAccessToken: env.ENTERPRISE_METRICS_ACCESS_TOKEN };
+export type ApiWorkerConfig = { metricsAccessToken?: string };
+export function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
+  return { metricsAccessToken: nonEmptyString(env.ENTERPRISE_METRICS_ACCESS_TOKEN) };
 }
 `;
 
