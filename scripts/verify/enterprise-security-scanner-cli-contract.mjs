@@ -113,7 +113,11 @@ const allowedHistoricalFixtureFingerprints = new Set([
     "generic-api-key", "157"].join(":"),
   ["ca596e7cb82dd20a1efcb98f522e08eb603bc4ce",
     "scripts/verify/cloudflare-api-worker/checks/operational-record-persistence.mjs",
-    "generic-api-key", "181"].join(":")
+    "generic-api-key", "181"].join(":"),
+  // Exact SHA-256 verifier-manifest false positive introduced by Slice S44bq.
+  ["5dd56c6cf4f17954b85d1218beccaf14ca45278d",
+    "scripts/verify/cloudflare-api-worker/checks/template-governance-primitives.mjs",
+    "generic-api-key", "93"].join(":")
 ]);
 
 const allowedLedgerSecretLines = new Set([75, 4419, 5529, 13520]);
