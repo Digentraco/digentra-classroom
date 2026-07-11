@@ -1874,6 +1874,18 @@ const apiWorkerGenerateResourcePrimitivesTestPath = path.join(
   "api-worker",
   "generateResourcePrimitives.test.ts"
 );
+const apiWorkerGeneratedResourceHistoryQueryPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "generatedResourceHistoryQueryPrimitives.ts"
+);
+const apiWorkerGeneratedResourceHistoryQueryPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "generatedResourceHistoryQueryPrimitives.test.ts"
+);
 const apiWorkerSnapshotReadModelPath = path.join(
   rootDir,
   "cloudflare",
@@ -2249,6 +2261,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "templateVersionPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "falWebhookPayloadPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "generateResourcePrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "generatedResourceHistoryQueryPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "generateResourceWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "aiMediaLifecycleWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "aiProviderConfigWriteModel.test.ts"),
@@ -4830,6 +4843,387 @@ function checkApiWorkerGenerateResourcePrimitivesBoundary(
     module: path.relative(rootDir, apiWorkerGenerateResourcePrimitivesPath),
     tests: path.relative(rootDir, apiWorkerGenerateResourcePrimitivesTestPath)
   });
+}
+
+function checkApiWorkerGeneratedResourceHistoryQueryPrimitivesBoundary(
+  apiWorkerSource,
+  generatedResourceHistoryQueryPrimitivesSource,
+  generatedResourceHistoryQueryPrimitivesTestSource,
+  apiWorkerTestSource,
+  behaviorReport
+) {
+  const parserName = "generatedResourceHistoryLimitFromRequest";
+  const parserModulePath = "./api-worker/generatedResourceHistoryQueryPrimitives";
+  const forbiddenWorkerFragments = [
+    "function generatedResourceHistoryLimitFromRequest("
+  ];
+  const requiredWorkerFragments = [
+    parserModulePath,
+    "historyLimitFromRequest: generatedResourceHistoryLimitFromRequest"
+  ];
+  const requiredPrimitivesFragments = [
+    "import { boundedIntegerQueryParam } from \"./queryPrimitives\";",
+    "export function generatedResourceHistoryLimitFromRequest(",
+    "const params = new URL(request.url).searchParams;",
+    "boundedIntegerQueryParam(params, \"limit\", 1, 100) ?? 50"
+  ];
+  const testSuiteTitle = "Worker generated resource history query primitives";
+  const requiredTestTitles = [
+    "defaults generated resource history limits to 50",
+    "accepts normalized limits and exact boundaries",
+    "rejects duplicate limit parameters",
+    "rejects blank, signed, decimal, exponent, and non-numeric limits",
+    "rejects out-of-range and unsafe limits",
+    "ignores unrelated and identity-shaped query parameters"
+  ];
+  const testFilePath = path.join(
+    "cloudflare",
+    "api-worker",
+    "generatedResourceHistoryQueryPrimitives.test.ts"
+  );
+  const testDeclarationEvidence = executableVitestTestDeclarationEvidence({
+    expectedSemanticDigest:
+      "dee2f05b3cf8e94e299f2db3cf8cf9ce57f57f14dc5d45b0ecd45d7836f6d060",
+    parserModulePath: "./generatedResourceHistoryQueryPrimitives",
+    parserName,
+    suiteTitle: testSuiteTitle,
+    testFilePath,
+    testSource: generatedResourceHistoryQueryPrimitivesTestSource,
+    testTitles: requiredTestTitles
+  });
+  const testExecutionEvidence = executedVitestTestCaseEvidence(behaviorReport, {
+    suiteTitle: testSuiteTitle,
+    testFilePath,
+    testTitles: requiredTestTitles
+  });
+  const integrationTestTitles = [
+    "reads generated resources through Hyperdrive with tenant RLS and PostgreSQL session authority",
+    "rejects invalid generated resource limits before opening PostgreSQL"
+  ];
+  const integrationTestExecutionEvidence = executedVitestTestCaseEvidence(
+    behaviorReport,
+    {
+      suiteTitle: "Cloudflare API Worker",
+      testFilePath: path.join("cloudflare", "api-worker.test.ts"),
+      testTitles: integrationTestTitles
+    }
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingPrimitivesFragments = requiredPrimitivesFragments.filter(
+    (fragment) => !generatedResourceHistoryQueryPrimitivesSource.includes(fragment)
+  );
+  const workerAst = ts.createSourceFile(
+    "cloudflare/api-worker.ts",
+    apiWorkerSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const primitivesAst = ts.createSourceFile(
+    "cloudflare/api-worker/generatedResourceHistoryQueryPrimitives.ts",
+    generatedResourceHistoryQueryPrimitivesSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const workerTestAst = ts.createSourceFile(
+    "cloudflare/api-worker.test.ts",
+    apiWorkerTestSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const moduleSemanticDigest = semanticTypescriptSourceDigest(
+    generatedResourceHistoryQueryPrimitivesSource,
+    "cloudflare/api-worker/generatedResourceHistoryQueryPrimitives.ts"
+  );
+  const localBindingWriteReferences = bindingWriteReferences(primitivesAst, parserName);
+  const importedBindingWriteReferences = bindingWriteReferences(
+    primitivesAst,
+    "boundedIntegerQueryParam"
+  );
+  const workerParserBindingWriteReferences = bindingWriteReferences(workerAst, parserName);
+  const helperCallSites = [];
+
+  function callSiteIdentity(call) {
+    let current = call.parent;
+    while (current && !ts.isSourceFile(current)) {
+      if (ts.isFunctionDeclaration(current) && current.name) {
+        return `${current.name.text}:CallExpression`;
+      }
+      current = current.parent;
+    }
+    return "top_level:CallExpression";
+  }
+
+  function collectHelperCallSites(node) {
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === "boundedIntegerQueryParam"
+    ) helperCallSites.push(callSiteIdentity(node));
+    ts.forEachChild(node, collectHelperCallSites);
+  }
+  collectHelperCallSites(primitivesAst);
+
+  const printer = ts.createPrinter({
+    newLine: ts.NewLineKind.LineFeed,
+    removeComments: true
+  });
+  const parserDeclaration = primitivesAst.statements.find(
+    (statement) =>
+      ts.isFunctionDeclaration(statement) && statement.name?.text === parserName
+  );
+  const declarationDigest = parserDeclaration
+    ? createHash("sha256")
+        .update(
+          printer
+            .printNode(ts.EmitHint.Unspecified, parserDeclaration, primitivesAst)
+            .replace(/^export /, "")
+        )
+        .digest("hex")
+    : undefined;
+  const integrationTestCalls = new Map();
+
+  function collectIntegrationTestCalls(node) {
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === "it" &&
+      node.arguments[0] &&
+      ts.isStringLiteral(node.arguments[0]) &&
+      integrationTestTitles.includes(node.arguments[0].text)
+    ) {
+      const entries = integrationTestCalls.get(node.arguments[0].text) ?? [];
+      entries.push(node);
+      integrationTestCalls.set(node.arguments[0].text, entries);
+    }
+    ts.forEachChild(node, collectIntegrationTestCalls);
+  }
+  collectIntegrationTestCalls(workerTestAst);
+  const integrationTestSemanticDigests = Object.fromEntries(
+    integrationTestTitles.map((title) => {
+      const calls = integrationTestCalls.get(title) ?? [];
+      return [
+        title,
+        calls.length === 1
+          ? createHash("sha256")
+              .update(
+                printer.printNode(
+                  ts.EmitHint.Unspecified,
+                  calls[0],
+                  workerTestAst
+                )
+              )
+              .digest("hex")
+          : undefined
+      ];
+    })
+  );
+  const expectedIntegrationTestSemanticDigests = {
+    "reads generated resources through Hyperdrive with tenant RLS and PostgreSQL session authority":
+      "465da40b6f574961e963b1e1a324b0b6eeb733e6ce8e73654a17f80317af68da",
+    "rejects invalid generated resource limits before opening PostgreSQL":
+      "2107cf6e82541e5363ef12b459489fb7ed0dbbe33e3d71168af8a81ecaa1787f"
+  };
+  const astFailures = [];
+
+  if (workerAst.parseDiagnostics.length) astFailures.push("worker_parse_diagnostics");
+  if (primitivesAst.parseDiagnostics.length) astFailures.push("primitives_parse_diagnostics");
+  if (workerTestAst.parseDiagnostics.length) astFailures.push("worker_test_parse_diagnostics");
+  if (
+    moduleSemanticDigest !==
+    "1f3b9eb5c8993248967e972c0873f9fbd9097a48460caad9a756a0d832acbd5b"
+  ) astFailures.push("primitive_module_semantic_digest_mismatch");
+  if (
+    declarationDigest !==
+    "2088e7f4279be01e7bc3a81d8d39b011ae74ba110120ea4bf066b4e448a5ddf0"
+  ) astFailures.push("declaration_digest_mismatch");
+  if (localBindingWriteReferences.length) {
+    astFailures.push("local_parser_binding_write_detected");
+  }
+  if (importedBindingWriteReferences.length) {
+    astFailures.push("imported_helper_binding_write_detected");
+  }
+  if (workerParserBindingWriteReferences.length) {
+    astFailures.push("worker_parser_binding_write_detected");
+  }
+  if (!bindingWriteReferencesSelfTest()) {
+    astFailures.push("binding_write_reference_self_test_failed");
+  }
+  if (
+    JSON.stringify(helperCallSites) !==
+    JSON.stringify(["generatedResourceHistoryLimitFromRequest:CallExpression"])
+  ) astFailures.push("helper_call_sites_invalid");
+  if (
+    JSON.stringify(integrationTestSemanticDigests) !==
+    JSON.stringify(expectedIntegrationTestSemanticDigests)
+  ) astFailures.push("integration_test_semantic_digests_invalid");
+  if (!vitestTestCaseEvidenceSelfTest()) {
+    astFailures.push("vitest_test_case_evidence_self_test_failed");
+  }
+
+  const routeWiringInput = {
+    optionName: "historyLimitFromRequest",
+    parserImportBindings: [parserName],
+    parserModulePath,
+    parserName,
+    registrarModulePath: "./api-worker/instructionalReadRoutes",
+    registrarName: "registerWorkerInstructionalReadRoutes"
+  };
+  if (!hasExactWorkerRouteParserWiring(apiWorkerSource, routeWiringInput)) {
+    astFailures.push("route_wiring_missing");
+  }
+  const fixtureImports = `import { registerWorkerInstructionalReadRoutes } from "./api-worker/instructionalReadRoutes";
+import { generatedResourceHistoryLimitFromRequest } from "./api-worker/generatedResourceHistoryQueryPrimitives";`;
+  const validProperty =
+    "historyLimitFromRequest: generatedResourceHistoryLimitFromRequest";
+  const invalidRouteFixtures = [
+    [
+      "wrong_parser",
+      `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerInstructionalReadRoutes(app, { historyLimitFromRequest: wrongParser }); return app; }`
+    ],
+    [
+      "conditional_parser",
+      `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerInstructionalReadRoutes(app, { historyLimitFromRequest: condition ? generatedResourceHistoryLimitFromRequest : wrongParser }); return app; }`
+    ],
+    [
+      "duplicate_registration",
+      `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerInstructionalReadRoutes(app, { ${validProperty} }); registerWorkerInstructionalReadRoutes(app, { ${validProperty} }); return app; }`
+    ],
+    [
+      "spread_override",
+      `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerInstructionalReadRoutes(app, { ${validProperty}, ...{ historyLimitFromRequest: wrongParser } }); return app; }`
+    ],
+    [
+      "computed_override",
+      `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerInstructionalReadRoutes(app, { ${validProperty}, ["historyLimitFrom" + "Request"]: wrongParser }); return app; }`
+    ],
+    [
+      "duplicate_property",
+      `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerInstructionalReadRoutes(app, { ${validProperty}, "historyLimitFromRequest": wrongParser }); return app; }`
+    ],
+    [
+      "shorthand_property",
+      `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; const historyLimitFromRequest = generatedResourceHistoryLimitFromRequest; registerWorkerInstructionalReadRoutes(app, { historyLimitFromRequest }); return app; }`
+    ],
+    [
+      "method_property",
+      `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerInstructionalReadRoutes(app, { historyLimitFromRequest(request) { return generatedResourceHistoryLimitFromRequest(request); } }); return app; }`
+    ],
+    [
+      "dead_block",
+      `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; if (false) { registerWorkerInstructionalReadRoutes(app, { ${validProperty} }); } return app; }`
+    ],
+    [
+      "unreachable_after_return",
+      `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; return app; registerWorkerInstructionalReadRoutes(app, { ${validProperty} }); }`
+    ],
+    [
+      "extra_parser_use",
+      `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; generatedResourceHistoryLimitFromRequest(new Request("https://example.test")); registerWorkerInstructionalReadRoutes(app, { ${validProperty} }); return app; }`
+    ],
+    [
+      "namespace_import",
+      `import * as routes from "./api-worker/instructionalReadRoutes";\nimport * as parsers from "./api-worker/generatedResourceHistoryQueryPrimitives";\nfunction createApiWorkerApp() { const app = {}; routes.registerWorkerInstructionalReadRoutes(app, { historyLimitFromRequest: parsers.generatedResourceHistoryLimitFromRequest }); return app; }`
+    ],
+    [
+      "dynamic_import",
+      `async function createApiWorkerApp() { const app = {}; const routes = await import("./api-worker/instructionalReadRoutes"); const parsers = await import("./api-worker/generatedResourceHistoryQueryPrimitives"); routes.registerWorkerInstructionalReadRoutes(app, { historyLimitFromRequest: parsers.generatedResourceHistoryLimitFromRequest }); return app; }`
+    ],
+    [
+      "aliased_imports",
+      `import { registerWorkerInstructionalReadRoutes as register } from "./api-worker/instructionalReadRoutes";\nimport { generatedResourceHistoryLimitFromRequest as parser } from "./api-worker/generatedResourceHistoryQueryPrimitives";\nfunction createApiWorkerApp() { const app = {}; register(app, { historyLimitFromRequest: parser }); return app; }`
+    ],
+    [
+      "alternate_import_path",
+      `import { registerWorkerInstructionalReadRoutes } from "./api-worker/../api-worker/instructionalReadRoutes";\nimport { generatedResourceHistoryLimitFromRequest } from "./api-worker/../api-worker/generatedResourceHistoryQueryPrimitives";\nfunction createApiWorkerApp() { const app = {}; registerWorkerInstructionalReadRoutes(app, { ${validProperty} }); return app; }`
+    ],
+    [
+      "throw_before_route",
+      `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; throw new Error("blocked"); registerWorkerInstructionalReadRoutes(app, { ${validProperty} }); return app; }`
+    ],
+    [
+      "throw_after_route",
+      `${fixtureImports}\nfunction createApiWorkerApp() { const app = {}; registerWorkerInstructionalReadRoutes(app, { ${validProperty} }); throw new Error("blocked"); return app; }`
+    ]
+  ];
+  for (const [name, source] of invalidRouteFixtures) {
+    if (hasExactWorkerRouteParserWiring(source, routeWiringInput)) {
+      astFailures.push(`route_wiring_${name}_false_positive`);
+    }
+  }
+
+  const registrarCallGraph = routeRegistrarCallGraphEvidence({
+    registrarExportName: "registerWorkerInstructionalReadRoutes",
+    registrarModuleFileName: "instructionalReadRoutes.ts"
+  });
+  if (!registrarCallGraph.valid) {
+    astFailures.push(
+      `registrar_call_graph_invalid:${registrarCallGraph.callSites.length}:${registrarCallGraph.valueReferences.length}:${registrarCallGraph.moduleReferences.length}:${registrarCallGraph.unexpectedModuleReferences.length}:${registrarCallGraph.dynamicModuleAccesses.length}:${registrarCallGraph.forbiddenRequireReferences.length}`
+    );
+  }
+
+  if (
+    astFailures.length ||
+    missingPrimitivesFragments.length ||
+    missingWorkerFragments.length ||
+    !testDeclarationEvidence.valid ||
+    !testExecutionEvidence.valid ||
+    !integrationTestExecutionEvidence.valid ||
+    unsafeWorkerFragments.length
+  ) {
+    return failed(
+      "cloudflare-api-worker-generated-resource-history-query-primitives-boundary",
+      {
+        astFailures,
+        declarationDigest,
+        helperCallSites,
+        importedBindingWriteReferences,
+        integrationTestExecutionEvidence,
+        integrationTestSemanticDigests,
+        localBindingWriteReferences,
+        missingPrimitivesFragments,
+        missingWorkerFragments,
+        moduleSemanticDigest,
+        registrarCallGraph,
+        testDeclarationEvidence,
+        testExecutionEvidence,
+        unsafeWorkerFragments,
+        workerParserBindingWriteReferences
+      }
+    );
+  }
+
+  return passed(
+    "cloudflare-api-worker-generated-resource-history-query-primitives-boundary",
+    {
+      astValidated: true,
+      bindingWriteSelfTestValidated: bindingWriteReferencesSelfTest(),
+      declarationDigest,
+      dynamicModuleClassifierValidated: registrarCallGraph.dynamicModuleClassifierValidated,
+      esmOnlyRequirePolicyValidated: registrarCallGraph.esmOnlyRequirePolicyValidated,
+      helperCallSitesValidated: helperCallSites.length,
+      integrationTestsValidated: integrationTestExecutionEvidence.executedTestCount,
+      moduleSemanticDigest,
+      registrarCallSites: registrarCallGraph.callSites.length,
+      registrarModuleReferences: registrarCallGraph.moduleReferences.length,
+      registrarValueReferences: registrarCallGraph.valueReferences.length,
+      routeWiringNegativeFixtures: invalidRouteFixtures.length,
+      testCasesValidated: testExecutionEvidence.executedTestCount,
+      testEvidenceSelfTestValidated: vitestTestCaseEvidenceSelfTest(),
+      module: path.relative(rootDir, apiWorkerGeneratedResourceHistoryQueryPrimitivesPath),
+      tests: path.relative(
+        rootDir,
+        apiWorkerGeneratedResourceHistoryQueryPrimitivesTestPath
+      )
+    }
+  );
 }
 
 function checkApiWorkerGenerateResourceWriteModelBoundary(
@@ -30213,6 +30607,8 @@ async function main() {
     apiWorkerFalWebhookPayloadPrimitivesTestSource,
     apiWorkerGenerateResourcePrimitivesSource,
     apiWorkerGenerateResourcePrimitivesTestSource,
+    apiWorkerGeneratedResourceHistoryQueryPrimitivesSource,
+    apiWorkerGeneratedResourceHistoryQueryPrimitivesTestSource,
     apiWorkerSnapshotReadModelSource,
     apiWorkerOperationalSummaryReadModelSource,
     apiWorkerOperationalSummaryReadModelTestSource,
@@ -30555,6 +30951,8 @@ async function main() {
       fs.readFile(apiWorkerFalWebhookPayloadPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerGenerateResourcePrimitivesPath, "utf8"),
       fs.readFile(apiWorkerGenerateResourcePrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerGeneratedResourceHistoryQueryPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerGeneratedResourceHistoryQueryPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerSnapshotReadModelPath, "utf8"),
       fs.readFile(apiWorkerOperationalSummaryReadModelPath, "utf8"),
       fs.readFile(apiWorkerOperationalSummaryReadModelTestPath, "utf8"),
@@ -30853,7 +31251,7 @@ async function main() {
       apiWorkerWorkerErrorsTestSource
     ),
     checkApiWorkerQueryPrimitivesBoundary(
-      apiWorkerSource,
+      [apiWorkerSource, apiWorkerGeneratedResourceHistoryQueryPrimitivesSource].join("\n"),
       apiWorkerQueryPrimitivesSource,
       apiWorkerQueryPrimitivesTestSource
     ),
@@ -31223,6 +31621,13 @@ async function main() {
       apiWorkerGenerateResourcePrimitivesSource,
       apiWorkerGenerateResourcePrimitivesTestSource,
       apiWorkerGenerateResourceWriteModelSource
+    ),
+    checkApiWorkerGeneratedResourceHistoryQueryPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerGeneratedResourceHistoryQueryPrimitivesSource,
+      apiWorkerGeneratedResourceHistoryQueryPrimitivesTestSource,
+      apiWorkerTestSource,
+      behaviorReport
     ),
     checkApiWorkerGenerateResourceWriteModelBoundary(
       apiWorkerSource,

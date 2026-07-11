@@ -158,6 +158,7 @@ import {
 import { createIdempotency } from "./api-worker/idempotency";
 import { createOutboxEnqueue } from "./api-worker/outboxEnqueue";
 import { generateResourceInputFromRequest } from "./api-worker/generateResourcePrimitives";
+import { generatedResourceHistoryLimitFromRequest } from "./api-worker/generatedResourceHistoryQueryPrimitives";
 import { registerWorkerCompliancePolicyWriteRoutes } from "./api-worker/compliancePolicyWriteRoutes";
 import { registerWorkerCurriculumStandardWriteRoutes } from "./api-worker/curriculumStandardWriteRoutes";
 import { registerWorkerCustomerSuccessMilestoneWriteRoutes } from "./api-worker/customerSuccessMilestoneWriteRoutes";
@@ -15042,12 +15043,6 @@ function usageOperationalRecordRowFromQueryRow(
       ? row.updated_at
       : null
   };
-}
-
-function generatedResourceHistoryLimitFromRequest(request: Request): number {
-  const params = new URL(request.url).searchParams;
-
-  return boundedIntegerQueryParam(params, "limit", 1, 100) ?? 50;
 }
 
 function resourceRecordArray(value: unknown): Record<string, unknown>[] {
