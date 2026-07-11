@@ -101,6 +101,19 @@ describe("cloudflare remote-resource secret ownership", () => {
     );
   });
 
+  it("rejects comment-only token padding inside the claimed owner module", () => {
+    const result = checkSecretConfigContract(
+      apiConfig,
+      edgeConfig,
+      apiWorkerSource,
+      `// forbiddenRuntimeBindings hasForbiddenRuntimeBinding ${forbiddenSecretNames.join(" ")}`,
+      workerConfigSource
+    );
+
+    expect(result.status).toBe("failed");
+    expect(result.details.runtimeGuardOwnershipValid).toBe(false);
+  });
+
   it("rejects a shell that no longer wires both modular owners", () => {
     const result = checkSecretConfigContract(
       apiConfig,
