@@ -117,7 +117,11 @@ const allowedHistoricalFixtureFingerprints = new Set([
   // Exact SHA-256 verifier-manifest false positive introduced by Slice S44bq.
   ["5dd56c6cf4f17954b85d1218beccaf14ca45278d",
     "scripts/verify/cloudflare-api-worker/checks/template-governance-primitives.mjs",
-    "generic-api-key", "93"].join(":")
+    "generic-api-key", "93"].join(":"),
+  // Exact SHA-256 verifier-manifest false positive introduced by Slice S44br.
+  ["c88adea2d4d10196a0a41b277075e7fb74f66e8e",
+    "scripts/verify/cloudflare-api-worker/checks/data-export-create-primitives.mjs",
+    "generic-api-key", "75"].join(":")
 ]);
 
 const allowedLedgerSecretLines = new Set([75, 4419, 5529, 13520]);
