@@ -446,16 +446,27 @@ function bundleSourcesFor(
 
 describe("cloudflare remote-resource secret ownership", () => {
   it("accepts the canonical modular secret contract", () => {
-    expect(checkSecretOwnership(
+    const result = checkSecretOwnership(
       apiConfig,
       edgeConfig,
       apiWorkerSource,
       runtimeGuardsSource,
       workerConfigSource
-    )).toMatchObject({
+    );
+
+    expect(result).toMatchObject({
       name: "cloudflare-worker-secret-config-contract",
       status: "passed"
     });
+    expect(wiringDetail(result, "bundleImportGraphSourceCount")).toBe(6);
+    expect(wiringDetail(result, "bundleImportGraphSourcePaths")).toEqual([
+      "cloudflare/api-worker.ts",
+      "cloudflare/api-worker/configPrimitives.ts",
+      "cloudflare/api-worker/requestPrimitives.ts",
+      "cloudflare/api-worker/responsePrimitives.ts",
+      "cloudflare/api-worker/runtimeGuards.ts",
+      "cloudflare/api-worker/workerConfig.ts"
+    ]);
   });
 
   it("rejects monolith token padding when runtime guards do not own forbidden bindings", () => {
@@ -561,12 +572,17 @@ export function loadConfig() {
       "./api-worker/responsePrimitives",
       "./api-worker/runtimeGuards",
       "./api-worker/workerConfig",
+      "bundle:importGraphCoverage",
+      "createApiWorkerApp:binding",
       "createApiWorkerApp:construction",
+      "createApiWorkerApp:fetchMutationFree",
       "createApiWorkerApp:return",
+      "createApiWorkerApp:singleReturn",
       "createApiWorkerEntrypoint",
       "finalizedEarlyResponse",
       "hasForbiddenRuntimeBinding",
       "http:middlewarePriority",
+      "http:secureHeadersArguments",
       "http:secureHeadersOwner",
       "loadConfig",
       "retryQueueBatch",
