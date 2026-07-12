@@ -69,14 +69,27 @@ describe("Worker runtime guards", () => {
   });
 
   it("does not depend on mutable Array iteration helpers for secret rejection", () => {
-    const originalSome = Array.prototype.some;
+    const arrayPrototype = Array.prototype;
+    const originalSomeDescriptor = Object.getOwnPropertyDescriptor(
+      arrayPrototype,
+      "some"
+    );
+
+    expect(originalSomeDescriptor).toBeDefined();
 
     try {
-      Array.prototype.some = (() => false) as typeof Array.prototype.some;
+      expect(Reflect.defineProperty(arrayPrototype, "some", {
+        ...originalSomeDescriptor,
+        value: (() => false) as typeof Array.prototype.some
+      })).toBe(true);
 
       expect(hasForbiddenRuntimeBinding({ CLERK_SECRET_KEY: "server-secret" })).toBe(true);
     } finally {
-      Array.prototype.some = originalSome;
+      expect(Reflect.defineProperty(
+        arrayPrototype,
+        "some",
+        originalSomeDescriptor!
+      )).toBe(true);
     }
   });
 });
