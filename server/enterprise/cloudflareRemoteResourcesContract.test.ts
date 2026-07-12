@@ -13,6 +13,8 @@ type SecretContractResult = {
     runtimeGuardOwnershipValid: boolean;
     responsePrimitivesOwnershipValid: boolean;
     workerConfigEvidence?: {
+      configPrimitivesCollisionDiagnosticsValid: boolean;
+      configPrimitivesSyntaxValid: boolean;
       environmentReferencesValid: boolean;
       helperOwnershipValid: boolean;
     };
@@ -24,10 +26,33 @@ type SecretContractResult = {
   status: "failed" | "passed";
 };
 
+type BundleRuntimeSource = {
+  path: string;
+  source: string;
+};
+
 function checkSecretOwnership(
-  ...input: [unknown, unknown, string, string, string, string?, string?]
+  ...input: [
+    unknown,
+    unknown,
+    string,
+    string,
+    string,
+    string?,
+    string?,
+    BundleRuntimeSource[]?
+  ]
 ): SecretContractResult {
-  const [api, edge, worker, guards, config, response, configPrimitives] = input;
+  const [
+    api,
+    edge,
+    worker,
+    guards,
+    config,
+    response,
+    configPrimitives,
+    bundleRuntimeSources
+  ] = input;
   return (checkSecretConfigContract as unknown as (
     ...args: unknown[]
   ) => SecretContractResult)(
@@ -37,7 +62,20 @@ function checkSecretOwnership(
     guards,
     config,
     response ?? responsePrimitivesSource,
-    configPrimitives ?? configPrimitivesSource
+    configPrimitives ?? configPrimitivesSource,
+    bundleRuntimeSources ?? [
+      { path: "cloudflare/api-worker.ts", source: worker },
+      { path: "cloudflare/api-worker/runtimeGuards.ts", source: guards },
+      { path: "cloudflare/api-worker/workerConfig.ts", source: config },
+      {
+        path: "cloudflare/api-worker/responsePrimitives.ts",
+        source: response ?? responsePrimitivesSource
+      },
+      {
+        path: "cloudflare/api-worker/configPrimitives.ts",
+        source: configPrimitives ?? configPrimitivesSource
+      }
+    ]
   );
 }
 
@@ -103,15 +141,16 @@ const edgeConfig = {
 };
 
 const apiWorkerSource = `
+import { Hono } from "hono";
+import { secureHeaders } from "hono/secure-headers";
 import { loadConfig, type ApiWorkerConfig } from "./api-worker/workerConfig";
 import { hasForbiddenRuntimeBinding, isAllowedHost } from "./api-worker/runtimeGuards";
 import { applyEnterpriseHeaders, safeJson } from "./api-worker/responsePrimitives";
 declare const aiOutboxDispatchDeadLetterQueueName: string;
 declare const aiOutboxDispatchQueueName: string;
 declare const defaultApiWorkerDependencies: object;
-declare const serviceName: string;
+const serviceName = "digentra-classroom-api";
 declare function requestIdFor(...input: unknown[]): string;
-declare function secureHeaders(...input: unknown[]): unknown;
 function scheduleRequestObservation(input) {
   input.context.waitUntil(
     Promise.resolve().then(() => {
@@ -194,10 +233,7 @@ async function handleAiOutboxDispatchQueueBatch(input) {
   }
 }
 function createApiWorkerApp(dependencies = defaultApiWorkerDependencies) {
-  const app = {
-    fetch(...input: unknown[]) { return input; },
-    use(...input: unknown[]) { void input; }
-  };
+  const app = new Hono();
   app.use("*", secureHeaders({}));
   app.use("*", async (c, next) => {
     const config = loadConfig(c.env);
@@ -378,6 +414,20 @@ export function workerAppRateLimitStoreFor(env: object, isProduction: boolean): 
   return store || "disabled";
 }
 `;
+
+function bundleSourcesFor(
+  extraSources: BundleRuntimeSource[] = [],
+  workerSource = apiWorkerSource
+): BundleRuntimeSource[] {
+  return [
+    { path: "cloudflare/api-worker.ts", source: workerSource },
+    { path: "cloudflare/api-worker/runtimeGuards.ts", source: runtimeGuardsSource },
+    { path: "cloudflare/api-worker/workerConfig.ts", source: workerConfigSource },
+    { path: "cloudflare/api-worker/responsePrimitives.ts", source: responsePrimitivesSource },
+    { path: "cloudflare/api-worker/configPrimitives.ts", source: configPrimitivesSource },
+    ...extraSources
+  ];
+}
 
 describe("cloudflare remote-resource secret ownership", () => {
   it("accepts the canonical modular secret contract", () => {
@@ -1422,6 +1472,178 @@ export function loadConfig() {
 
     expect(result.status).toBe("failed");
     expect(result.details.workerConfigEvidence?.helperOwnershipValid).toBe(false);
+  });
+
+  it("rejects an app factory that returns a different unguarded app", () => {
+    const substitutedWorkerSource = replaceAfter(
+      apiWorkerSource,
+      "function createApiWorkerApp",
+      "  return app;\n}\nfunction createApiWorkerEntrypoint",
+      "  return new Hono();\n}\nfunction createApiWorkerEntrypoint"
+    );
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      substitutedWorkerSource,
+      runtimeGuardsSource,
+      workerConfigSource
+    );
+
+    expect(result.status).toBe("failed");
+    expect(wiringFlag(result, "appFactoryReturnValid")).toBe(false);
+  });
+
+  it.each([
+    [
+      "mutable entrypoint declaration",
+      apiWorkerSource.replace(
+        "const workerEntrypoint = createApiWorkerEntrypoint();",
+        "let workerEntrypoint = createApiWorkerEntrypoint();"
+      )
+    ],
+    [
+      "fetch member replacement",
+      apiWorkerSource.replace(
+        "export { createApiWorkerApp, createApiWorkerEntrypoint };",
+        "workerEntrypoint.fetch = () => new Response(null, { status: 200 });\n" +
+          "export { createApiWorkerApp, createApiWorkerEntrypoint };"
+      )
+    ],
+    [
+      "queue member replacement",
+      apiWorkerSource.replace(
+        "export { createApiWorkerApp, createApiWorkerEntrypoint };",
+        "workerEntrypoint.queue = () => Promise.resolve();\n" +
+          "export { createApiWorkerApp, createApiWorkerEntrypoint };"
+      )
+    ]
+  ])("rejects %s", (_surface, worker) => {
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      worker,
+      runtimeGuardsSource,
+      workerConfigSource
+    );
+
+    expect(result.status).toBe("failed");
+    expect(wiringFlag(result, "entrypointBindingValid")).toBe(false);
+  });
+
+  it("rejects an app factory built from a preconfigured app", () => {
+    const substitutedWorkerSource = apiWorkerSource.replace(
+      "const app = new Hono();",
+      "const app = createPreconfiguredApp();"
+    );
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      substitutedWorkerSource,
+      runtimeGuardsSource,
+      workerConfigSource
+    );
+
+    expect(result.status).toBe("failed");
+    expect(wiringFlag(result, "httpAppConstructionValid")).toBe(false);
+  });
+
+  it("rejects secureHeaders rewired away from the trusted Hono module", () => {
+    const rewiredWorkerSource = apiWorkerSource.replace(
+      "from \"hono/secure-headers\"",
+      "from \"./api-worker/responsePrimitives\""
+    );
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      rewiredWorkerSource,
+      runtimeGuardsSource,
+      workerConfigSource
+    );
+
+    expect(result.status).toBe("failed");
+    expect(wiringFlag(result, "httpSecureHeadersOwnerValid")).toBe(false);
+  });
+
+  it.each([
+    ["JSON method replacement", "JSON.stringify = () => \"{}\";"],
+    [
+      "Response descriptor replacement",
+      "Object.defineProperty(globalThis, \"Response\", { value: class Response {} });"
+    ],
+    [
+      "console replacement through reflection",
+      "Reflect.set(globalThis, \"console\", { info() {}, error() {} });"
+    ]
+  ])("rejects bundle global mutation through %s", (_surface, mutation) => {
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      apiWorkerSource,
+      runtimeGuardsSource,
+      workerConfigSource,
+      responsePrimitivesSource,
+      configPrimitivesSource,
+      bundleSourcesFor([
+        { path: "cloudflare/api-worker/untrustedRuntime.ts", source: mutation }
+      ])
+    );
+
+    expect(result.status).toBe("failed");
+    expect(wiringFlag(result, "globalRuntimeIntegrityValid")).toBe(false);
+  });
+
+  it.each([
+    ["mutable service owner", "const serviceName", "let serviceName"],
+    [
+      "substituted service identity",
+      "\"digentra-classroom-api\"",
+      "\"untrusted-service\""
+    ]
+  ])("rejects %s in observation metadata", (_surface, target, replacement) => {
+    const worker = apiWorkerSource.replace(target, replacement);
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      worker,
+      runtimeGuardsSource,
+      workerConfigSource
+    );
+
+    expect(result.status).toBe("failed");
+    expect(wiringFlag(result, "serviceNameOwnerValid")).toBe(false);
+  });
+
+  it("reports config primitive syntax rejection independently", () => {
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      apiWorkerSource,
+      runtimeGuardsSource,
+      workerConfigSource,
+      responsePrimitivesSource,
+      `${configPrimitivesSource}\nconst broken = ;`
+    );
+
+    expect(result.status).toBe("failed");
+    expect(result.details.workerConfigEvidence?.configPrimitivesSyntaxValid).toBe(false);
+  });
+
+  it("reports config primitive collision rejection independently", () => {
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      apiWorkerSource,
+      runtimeGuardsSource,
+      workerConfigSource,
+      responsePrimitivesSource,
+      `${configPrimitivesSource}\n` +
+        "export function boundedIntegerEnv() { return 0; }"
+    );
+
+    expect(result.status).toBe("failed");
+    expect(
+      result.details.workerConfigEvidence?.configPrimitivesCollisionDiagnosticsValid
+    ).toBe(false);
   });
 
   it.each([
