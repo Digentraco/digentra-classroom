@@ -67,4 +67,16 @@ describe("Worker runtime guards", () => {
     ).toBe(false);
     expect(hasForbiddenRuntimeBinding({ CLERK_SECRET_KEY: undefined })).toBe(false);
   });
+
+  it("does not depend on mutable Array iteration helpers for secret rejection", () => {
+    const originalSome = Array.prototype.some;
+
+    try {
+      Array.prototype.some = (() => false) as typeof Array.prototype.some;
+
+      expect(hasForbiddenRuntimeBinding({ CLERK_SECRET_KEY: "server-secret" })).toBe(true);
+    } finally {
+      Array.prototype.some = originalSome;
+    }
+  });
 });

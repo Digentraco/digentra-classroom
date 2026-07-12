@@ -6,8 +6,18 @@ type SecretContractResult = {
     missingRuntimeGuardSourceTokens: string[];
     missingWorkerConfigSourceTokens: string[];
     missingWorkerWiringTokens: string[];
+    runtimeGuardEvidence?: {
+      functionShapeValid: boolean;
+      moduleShapeValid: boolean;
+    };
     runtimeGuardOwnershipValid: boolean;
+    responsePrimitivesOwnershipValid: boolean;
+    workerConfigEvidence?: {
+      environmentReferencesValid: boolean;
+      helperOwnershipValid: boolean;
+    };
     workerConfigOwnershipValid: boolean;
+    workerWiringEvidence?: Record<string, boolean | object>;
     violations?: string[];
   };
   name: string;
@@ -15,14 +25,20 @@ type SecretContractResult = {
 };
 
 function checkSecretOwnership(
-  ...input: [unknown, unknown, string, string, string, string?]
+  ...input: [unknown, unknown, string, string, string, string?, string?]
 ): SecretContractResult {
-  const args = input.length === 5
-    ? [...input, responsePrimitivesSource]
-    : input;
+  const [api, edge, worker, guards, config, response, configPrimitives] = input;
   return (checkSecretConfigContract as unknown as (
     ...args: unknown[]
-  ) => SecretContractResult)(...args);
+  ) => SecretContractResult)(
+    api,
+    edge,
+    worker,
+    guards,
+    config,
+    response ?? responsePrimitivesSource,
+    configPrimitives ?? configPrimitivesSource
+  );
 }
 
 function replaceAfter(
@@ -49,6 +65,11 @@ function replaceBetween(
   expect(startIndex).toBeGreaterThanOrEqual(0);
   expect(endIndex).toBeGreaterThan(startIndex);
   return source.slice(0, startIndex) + replacement + source.slice(endIndex);
+}
+
+function wiringFlag(result: SecretContractResult, name: string): boolean | undefined {
+  const value = result.details.workerWiringEvidence?.[name];
+  return typeof value === "boolean" ? value : undefined;
 }
 
 const forbiddenSecretNames = [
@@ -83,19 +104,45 @@ const edgeConfig = {
 
 const apiWorkerSource = `
 import { loadConfig, type ApiWorkerConfig } from "./api-worker/workerConfig";
-import { hasForbiddenRuntimeBinding } from "./api-worker/runtimeGuards";
-import { safeJson } from "./api-worker/responsePrimitives";
+import { hasForbiddenRuntimeBinding, isAllowedHost } from "./api-worker/runtimeGuards";
+import { applyEnterpriseHeaders, safeJson } from "./api-worker/responsePrimitives";
+declare const aiOutboxDispatchDeadLetterQueueName: string;
 declare const aiOutboxDispatchQueueName: string;
-declare function applyEnterpriseHeaders(...input: unknown[]): void;
-declare function isAllowedHost(...input: unknown[]): boolean;
+declare const defaultApiWorkerDependencies: object;
+declare const serviceName: string;
 declare function requestIdFor(...input: unknown[]): string;
-declare function retryQueueMessage(...input: unknown[]): void;
-declare function scheduleRequestObservation(...input: unknown[]): void;
+declare function secureHeaders(...input: unknown[]): unknown;
+function scheduleRequestObservation(input) {
+  input.context.waitUntil(
+    Promise.resolve().then(() => {
+      console.info(
+        JSON.stringify({
+          durationMs: Math.max(0, Date.now() - input.startedAt),
+          path: input.path,
+          releaseChannel: input.config.releaseChannel,
+          requestId: input.requestId,
+          service: serviceName,
+          status: input.status
+        })
+      );
+    })
+  );
+}
+function retryQueueMessage(message, delaySeconds) {
+  message.retry({ delaySeconds });
+}
 function retryQueueBatch(batch, delaySeconds, reason) {
   for (const message of batch.messages) {
     retryQueueMessage(message, delaySeconds);
   }
-  console.error(JSON.stringify({ error: reason, queue: batch.queue }));
+  console.error(
+    JSON.stringify({
+      deadLetterQueue: aiOutboxDispatchDeadLetterQueueName,
+      error: reason,
+      queue: batch.queue,
+      service: serviceName
+    })
+  );
 }
 function finalizedEarlyResponse(response, input) {
   applyEnterpriseHeaders(response, input.config, input.requestId);
@@ -146,8 +193,13 @@ async function handleAiOutboxDispatchQueueBatch(input) {
     return;
   }
 }
-function createApiWorkerApp() {
-  const app = { use(...input: unknown[]) { void input; } };
+function createApiWorkerApp(dependencies = defaultApiWorkerDependencies) {
+  void dependencies;
+  const app = {
+    fetch(...input: unknown[]) { return input; },
+    use(...input: unknown[]) { void input; }
+  };
+  app.use("*", secureHeaders({}));
   app.use("*", async (c, next) => {
     const config = loadConfig(c.env);
     const requestId = requestIdFor(c.req.raw);
@@ -186,6 +238,21 @@ function createApiWorkerApp() {
   });
   return app;
 }
+function createApiWorkerEntrypoint(dependencies = defaultApiWorkerDependencies) {
+  const app = createApiWorkerApp(dependencies);
+  return {
+    fetch(request, env, context) {
+      return app.fetch(request, env, context);
+    },
+    queue(batch, env, context) {
+      void context;
+      return handleAiOutboxDispatchQueueBatch({ batch, dependencies, env });
+    }
+  };
+}
+const workerEntrypoint = createApiWorkerEntrypoint();
+export { createApiWorkerApp, createApiWorkerEntrypoint };
+export default workerEntrypoint;
 `;
 
 const runtimeGuardsSource = `
@@ -202,21 +269,67 @@ export function isAllowedHost(request: Request, config: WorkerHostGuardConfig): 
 }
 export function hasForbiddenRuntimeBinding(env: object): boolean {
   const runtimeEnv = env as Record<string, unknown>;
-  return forbiddenRuntimeBindings.some((key) => runtimeEnv[key] !== undefined);
+  for (let index = 0; index < forbiddenRuntimeBindings.length; index += 1) {
+    const key = forbiddenRuntimeBindings[index];
+    if (runtimeEnv[key] !== undefined) {
+      return true;
+    }
+  }
+  return false;
 }
 `;
 
 const workerConfigSource = `
+import { boundedIntegerEnv } from "./configPrimitives";
 import { nonEmptyString } from "./requestPrimitives";
-export type ApiWorkerBindings = { ENTERPRISE_METRICS_ACCESS_TOKEN?: string };
-export type ApiWorkerConfig = { metricsAccessToken?: string };
+export type ApiWorkerBindings = {
+  ENTERPRISE_METRICS_ACCESS_TOKEN?: string;
+  WORKER_RETRY_DELAY_SECONDS?: string;
+};
+export type ApiWorkerConfig = { metricsAccessToken?: string; retryDelaySeconds: number };
 export function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
-  return { metricsAccessToken: nonEmptyString(env.ENTERPRISE_METRICS_ACCESS_TOKEN) };
+  return {
+    metricsAccessToken: nonEmptyString(env.ENTERPRISE_METRICS_ACCESS_TOKEN),
+    retryDelaySeconds: boundedIntegerEnv(env, "WORKER_RETRY_DELAY_SECONDS", 300, 30, 86_400)
+  };
 }
 `;
 
 const responsePrimitivesSource = `
+export type WorkerEnterpriseHeaderConfig = {
+  deploymentId: string;
+  frameAncestors: string;
+  hstsMaxAge: string;
+  isProduction: boolean;
+  releaseChannel: string;
+  securityPolicyId: string;
+};
 export type WorkerSafeJsonStatus = 200 | 400 | 404 | 421 | 500 | 503;
+export const defaultCorsHeaders = ["Authorization", "Content-Type"];
+export function applyEnterpriseHeaders(
+  response: Response,
+  config: WorkerEnterpriseHeaderConfig,
+  requestId: string
+): void {
+  response.headers.set("Cache-Control", "no-store");
+  response.headers.set("Content-Security-Policy", \`frame-ancestors \${config.frameAncestors}\`);
+  response.headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  response.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+  response.headers.set("X-Content-Type-Options", "nosniff");
+  response.headers.set("X-Digentra-Edge", "cloudflare-workers");
+  response.headers.set("X-Digentra-Edge-Deployment", config.deploymentId);
+  response.headers.set("X-Digentra-Edge-Release-Channel", config.releaseChannel);
+  response.headers.set("X-Digentra-Edge-Security-Policy", config.securityPolicyId);
+  response.headers.set("X-Digentra-Request-Id", requestId);
+  response.headers.set("X-Frame-Options", "DENY");
+  response.headers.set("X-Permitted-Cross-Domain-Policies", "none");
+  if (config.isProduction) {
+    response.headers.set(
+      "Strict-Transport-Security",
+      \`max-age=\${config.hstsMaxAge}; includeSubDomains; preload\`
+    );
+  }
+}
 export function safeJson(
   body: Record<string, unknown>,
   status: WorkerSafeJsonStatus
@@ -225,6 +338,45 @@ export function safeJson(
     headers: { "Content-Type": "application/json; charset=utf-8" },
     status
   });
+}
+`;
+
+const configPrimitivesSource = `
+export function boundedIntegerEnv(
+  env: object,
+  key: string,
+  fallback: number,
+  min: number,
+  max: number
+): number {
+  const value = env[key];
+  if (typeof value !== "string" || !value.trim()) {
+    return fallback;
+  }
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < min || parsed > max) {
+    throw new Error("bounded integer required");
+  }
+  return parsed;
+}
+export function generateResourceTextProviderFromEnv(env: object): "google" | "openai" {
+  return env.WORKER_GENERATE_RESOURCE_TEXT_PROVIDER?.trim() === "openai" ? "openai" : "google";
+}
+export function generateResourceTextModelFromEnv(env: object): string {
+  const configured = env.WORKER_GENERATE_RESOURCE_TEXT_MODEL?.trim();
+  return configured || (generateResourceTextProviderFromEnv(env) === "google"
+    ? "gemini-3.5-flash"
+    : "gpt-5.4");
+}
+export function sessionTokenAudienceFor(env: object, isProduction: boolean): string {
+  const audience = env.ENTERPRISE_SESSION_TOKEN_AUDIENCE?.trim();
+  if (!audience && isProduction) throw new Error("audience required");
+  return audience || "digentra-classroom-api";
+}
+export function workerAppRateLimitStoreFor(env: object, isProduction: boolean): string {
+  const store = env.WORKER_APP_RATE_LIMIT_STORE?.trim().toLowerCase();
+  if (isProduction && store !== "postgres") throw new Error("postgres required");
+  return store || "disabled";
 }
 `;
 
@@ -400,8 +552,8 @@ export function loadConfig() {
       edgeConfig,
       apiWorkerSource,
       runtimeGuardsSource.replace(
-        "  return forbiddenRuntimeBindings.some",
-        "  forbiddenRuntimeBindings.length = 0;\n  return forbiddenRuntimeBindings.some"
+        "  for (let index = 0;",
+        "  forbiddenRuntimeBindings.length = 0;\n  for (let index = 0;"
       ),
       workerConfigSource
     );
@@ -460,12 +612,14 @@ export function loadConfig() {
         "import type { loadConfig, ApiWorkerConfig }"
       )
       .replace(
-        "import { hasForbiddenRuntimeBinding }",
-        "import type { hasForbiddenRuntimeBinding }"
+        "import { hasForbiddenRuntimeBinding, isAllowedHost }",
+        "import type { hasForbiddenRuntimeBinding, isAllowedHost }"
       )
       .replace(
-        "declare function retryQueueMessage",
-        "function loadConfig() { return {}; }\nfunction hasForbiddenRuntimeBinding() { return false; }\ndeclare function retryQueueMessage"
+        "function scheduleRequestObservation",
+        "function loadConfig() { return {}; }\n" +
+          "function hasForbiddenRuntimeBinding() { return false; }\n" +
+          "function scheduleRequestObservation"
       );
     expect(fakeWorkerSource).toContain("import type { loadConfig, ApiWorkerConfig }");
     expect(fakeWorkerSource).toContain("function loadConfig() { return {}; }");
@@ -498,20 +652,23 @@ export function loadConfig() {
     expect(result.status).toBe("failed");
   });
 
-  it("rejects callback parameters that shadow the captured runtime environment", () => {
-    const shadowedGuardSource = runtimeGuardsSource.replace(
-      ".some((key) => runtimeEnv[key] !== undefined)",
-      ".some((runtimeEnv) => runtimeEnv[runtimeEnv] !== undefined)"
-    );
-    expect(shadowedGuardSource).toContain("(runtimeEnv) =>");
-
-    expect(checkSecretOwnership(
+  it("rejects loop bindings that shadow the captured runtime environment", () => {
+    const shadowedGuardSource = runtimeGuardsSource
+      .replace(
+        "const key = forbiddenRuntimeBindings[index];",
+        "const runtimeEnv = forbiddenRuntimeBindings[index];"
+      )
+      .replace("if (runtimeEnv[key] !== undefined)", "if (runtimeEnv[runtimeEnv] !== undefined)");
+    const result = checkSecretOwnership(
       apiConfig,
       edgeConfig,
       apiWorkerSource,
       shadowedGuardSource,
       workerConfigSource
-    ).status).toBe("failed");
+    );
+
+    expect(result.status).toBe("failed");
+    expect(result.details.runtimeGuardEvidence?.functionShapeValid).toBe(false);
   });
 
   it("rejects function parameters that shadow the forbidden-binding owner", () => {
@@ -526,45 +683,53 @@ export function loadConfig() {
       );
     expect(shadowedGuardSource).toContain("forbiddenRuntimeBindings: object");
 
-    expect(checkSecretOwnership(
+    const result = checkSecretOwnership(
       apiConfig,
       edgeConfig,
       apiWorkerSource,
       shadowedGuardSource,
       workerConfigSource
-    ).status).toBe("failed");
+    );
+
+    expect(result.status).toBe("failed");
+    expect(result.details.runtimeGuardEvidence?.functionShapeValid).toBe(false);
   });
 
-  it("rejects async forbidden-binding callbacks whose Promise result is always truthy", () => {
-    const asyncGuardSource = runtimeGuardsSource.replace(
-      ".some((key) =>",
-      ".some(async (key) =>"
+  it("rejects iteration that reintroduces mutable Array iterator behavior", () => {
+    const iteratorGuardSource = runtimeGuardsSource.replace(
+      "for (let index = 0; index < forbiddenRuntimeBindings.length; index += 1) {\n" +
+        "    const key = forbiddenRuntimeBindings[index];",
+      "for (const key of forbiddenRuntimeBindings) {"
     );
-    expect(asyncGuardSource).toContain(".some(async (key)");
+    expect(iteratorGuardSource).toContain("for (const key of forbiddenRuntimeBindings)");
 
     expect(checkSecretOwnership(
       apiConfig,
       edgeConfig,
       apiWorkerSource,
-      asyncGuardSource,
+      iteratorGuardSource,
       workerConfigSource
     ).status).toBe("failed");
   });
 
   it("rejects a local undefined binding that changes guard comparison semantics", () => {
-    const shadowedUndefinedSource = runtimeGuardsSource.replace(
-      ".some((key) => runtimeEnv[key] !== undefined)",
-      ".some((undefined) => runtimeEnv[undefined] !== undefined)"
-    );
-    expect(shadowedUndefinedSource).toContain(".some((undefined) =>");
+    const shadowedUndefinedSource = runtimeGuardsSource
+      .replace("let index = 0", "let undefined = 0")
+      .replaceAll("index < forbiddenRuntimeBindings.length", "undefined < forbiddenRuntimeBindings.length")
+      .replaceAll("index += 1", "undefined += 1")
+      .replaceAll("forbiddenRuntimeBindings[index]", "forbiddenRuntimeBindings[undefined]");
+    expect(shadowedUndefinedSource).toContain("let undefined = 0");
 
-    expect(checkSecretOwnership(
+    const result = checkSecretOwnership(
       apiConfig,
       edgeConfig,
       apiWorkerSource,
       shadowedUndefinedSource,
       workerConfigSource
-    ).status).toBe("failed");
+    );
+
+    expect(result.status).toBe("failed");
+    expect(result.details.runtimeGuardEvidence?.functionShapeValid).toBe(false);
   });
 
   it("rejects import aliases instead of the canonical owner bindings", () => {
@@ -574,8 +739,8 @@ export function loadConfig() {
         "import { loadConfig as configuredLoadConfig, type ApiWorkerConfig }"
       )
       .replace(
-        "import { hasForbiddenRuntimeBinding }",
-        "import { hasForbiddenRuntimeBinding as rejectsForbiddenRuntimeBinding }"
+        "import { hasForbiddenRuntimeBinding, isAllowedHost }",
+        "import { hasForbiddenRuntimeBinding as rejectsForbiddenRuntimeBinding, isAllowedHost }"
       )
       .replaceAll("loadConfig(", "configuredLoadConfig(")
       .replaceAll("hasForbiddenRuntimeBinding(", "rejectsForbiddenRuntimeBinding(");
@@ -594,8 +759,9 @@ export function loadConfig() {
     const paddedWorkerSource = apiWorkerSource
       .replace("if (hasForbiddenRuntimeBinding(input.env))", "if (false)")
       .replace(
-        "}\nfunction createApiWorkerApp()",
-        "  if (false) { hasForbiddenRuntimeBinding(input.env); }\n}\nfunction createApiWorkerApp()"
+        "}\nfunction createApiWorkerApp(dependencies",
+        "  if (false) { hasForbiddenRuntimeBinding(input.env); }\n" +
+          "}\nfunction createApiWorkerApp(dependencies"
       );
     expect(paddedWorkerSource).toContain("if (false) { hasForbiddenRuntimeBinding(input.env); }");
 
@@ -612,8 +778,9 @@ export function loadConfig() {
     const paddedWorkerSource = apiWorkerSource
       .replace("config = loadConfig(input.env);", "config = {};")
       .replace(
-        "}\nfunction createApiWorkerApp()",
-        "  if (false) { loadConfig(input.env); }\n}\nfunction createApiWorkerApp()"
+        "}\nfunction createApiWorkerApp(dependencies",
+        "  if (false) { loadConfig(input.env); }\n" +
+          "}\nfunction createApiWorkerApp(dependencies"
       );
     expect(paddedWorkerSource).toContain("if (false) { loadConfig(input.env); }");
 
@@ -657,8 +824,8 @@ export function loadConfig() {
 
   it("rejects an early loadConfig return that bypasses the canonical mapping", () => {
     const bypassedConfigSource = workerConfigSource.replace(
-      "  return { metricsAccessToken:",
-      "  if (true) { return { metricsAccessToken: undefined }; }\n  return { metricsAccessToken:"
+      "  return {\n",
+      "  if (true) { return { metricsAccessToken: undefined }; }\n  return {\n"
     );
     expect(bypassedConfigSource).toContain("if (true) { return");
 
@@ -673,9 +840,9 @@ export function loadConfig() {
 
   it("rejects a spread that overrides the canonical metrics mapping", () => {
     const overriddenConfigSource = workerConfigSource.replace(
-      "nonEmptyString(env.ENTERPRISE_METRICS_ACCESS_TOKEN) }",
-      "nonEmptyString(env.ENTERPRISE_METRICS_ACCESS_TOKEN), " +
-        "...{ metricsAccessToken: undefined } }"
+      "metricsAccessToken: nonEmptyString(env.ENTERPRISE_METRICS_ACCESS_TOKEN),",
+      "metricsAccessToken: nonEmptyString(env.ENTERPRISE_METRICS_ACCESS_TOKEN),\n" +
+        "    ...{ metricsAccessToken: undefined },"
     );
     expect(overriddenConfigSource).toContain("...{ metricsAccessToken: undefined }");
 
@@ -690,8 +857,8 @@ export function loadConfig() {
 
   it("rejects deletion of the metrics secret before canonical mapping", () => {
     const mutatedConfigSource = workerConfigSource.replace(
-      "  return { metricsAccessToken:",
-      "  delete env.ENTERPRISE_METRICS_ACCESS_TOKEN;\n  return { metricsAccessToken:"
+      "  return {\n",
+      "  delete env.ENTERPRISE_METRICS_ACCESS_TOKEN;\n  return {\n"
     );
     expect(mutatedConfigSource).toContain("delete env.ENTERPRISE_METRICS_ACCESS_TOKEN");
 
@@ -844,10 +1011,10 @@ export function loadConfig() {
 
   it("rejects mutation through an alias of the Worker config environment", () => {
     const aliasedConfigSource = workerConfigSource.replace(
-      "  return { metricsAccessToken:",
+      "  return {\n",
       "  const alias = env;\n" +
         "  alias.ENTERPRISE_METRICS_ACCESS_TOKEN = \"public\";\n" +
-        "  return { metricsAccessToken:"
+        "  return {\n"
     );
 
     expect(checkSecretOwnership(
@@ -879,8 +1046,8 @@ export function loadConfig() {
     ]
   ])("rejects Worker config secret mutation through %s", (_surface, mutation) => {
     const mutatedConfigSource = workerConfigSource.replace(
-      "  return { metricsAccessToken:",
-      mutation + "  return { metricsAccessToken:"
+      "  return {\n",
+      mutation + "  return {\n"
     );
 
     expect(checkSecretOwnership(
@@ -988,41 +1155,328 @@ export function loadConfig() {
 
   it.each([
     [
+      "fetch delegation",
+      apiWorkerSource.replace(
+        "return app.fetch(request, env, context);",
+        "return new Response(null, { status: 200 });"
+      ),
+      "entrypointFetchValid"
+    ],
+    [
+      "queue delegation",
+      apiWorkerSource.replace(
+        "return handleAiOutboxDispatchQueueBatch({ batch, dependencies, env });",
+        "return Promise.resolve();"
+      ),
+      "entrypointQueueValid"
+    ],
+    [
+      "entrypoint construction",
+      apiWorkerSource.replace(
+        "const workerEntrypoint = createApiWorkerEntrypoint();",
+        "const workerEntrypoint = { fetch() {}, queue() {} };"
+      ),
+      "entrypointConstructionValid"
+    ],
+    [
+      "default export",
+      apiWorkerSource.replace(
+        "export default workerEntrypoint;",
+        "export default createApiWorkerApp();"
+      ),
+      "entrypointDefaultExportValid"
+    ]
+  ])("rejects Worker entrypoint ownership loss at %s", (_surface, worker, evidenceName) => {
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      worker,
+      runtimeGuardsSource,
+      workerConfigSource
+    );
+
+    expect(result.status).toBe("failed");
+    expect(wiringFlag(result, evidenceName)).toBe(false);
+  });
+
+  it.each([
+    ["route registration", "  app.get(\"*\", () => new Response(\"bypass\"));\n"],
+    [
+      "function middleware",
+      "  app.use(\"*\", function bypass(_c, next) { return next(); });\n"
+    ],
+    ["factory middleware", "  app.use(\"*\", makeMiddleware());\n"]
+  ])("rejects %s before the HTTP guard middleware", (_surface, registration) => {
+    const reorderedWorkerSource = apiWorkerSource.replace(
+      "  app.use(\"*\", async (c, next) => {",
+      registration + "  app.use(\"*\", async (c, next) => {"
+    );
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      reorderedWorkerSource,
+      runtimeGuardsSource,
+      workerConfigSource
+    );
+
+    expect(result.status).toBe("failed");
+    expect(wiringFlag(result, "httpMiddlewarePriorityValid")).toBe(false);
+  });
+
+  it.each([
+    ["post-definition reassignment", `${responsePrimitivesSource}\nsafeJson = () => new Response();`],
+    [
+      "module-local JSON shadow",
+      `const JSON = { stringify() { return \"{}\"; } };\n${responsePrimitivesSource}`
+    ],
+    [
+      "module-local Response shadow",
+      `class Response { constructor(..._input: unknown[]) {} }\n${responsePrimitivesSource}`
+    ]
+  ])("rejects safeJson runtime substitution through %s", (_surface, responseOwner) => {
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      apiWorkerSource,
+      runtimeGuardsSource,
+      workerConfigSource,
+      responseOwner
+    );
+
+    expect(result.status).toBe("failed");
+    expect(result.details.responsePrimitivesOwnershipValid).toBe(false);
+  });
+
+  it.each([
+    [
+      "no-op message retry",
+      "function retryQueueMessage(message, delaySeconds) { void message; void delaySeconds; }\n"
+    ],
+    [
+      "generator message retry",
+      apiWorkerSource.slice(
+        apiWorkerSource.indexOf("function retryQueueMessage"),
+        apiWorkerSource.indexOf("function retryQueueBatch")
+      ).replace("function retryQueueMessage", "function* retryQueueMessage")
+    ]
+  ])("rejects a %s transitive owner", (_surface, replacement) => {
+    const worker = replaceBetween(
+      apiWorkerSource,
+      "function retryQueueMessage",
+      "function retryQueueBatch",
+      replacement
+    );
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      worker,
+      runtimeGuardsSource,
+      workerConfigSource
+    );
+
+    expect(result.status).toBe("failed");
+    expect(wiringFlag(result, "queueMessageRetryOwnerValid")).toBe(false);
+  });
+
+  it.each([
+    [
+      "no-op request observation",
+      "function scheduleRequestObservation(input) { void input; }\n"
+    ],
+    [
+      "generator request observation",
+      apiWorkerSource.slice(
+        apiWorkerSource.indexOf("function scheduleRequestObservation"),
+        apiWorkerSource.indexOf("function retryQueueMessage")
+      ).replace("function scheduleRequestObservation", "function* scheduleRequestObservation")
+    ]
+  ])("rejects a %s transitive owner", (_surface, replacement) => {
+    const worker = replaceBetween(
+      apiWorkerSource,
+      "function scheduleRequestObservation",
+      "function retryQueueMessage",
+      replacement
+    );
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      worker,
+      runtimeGuardsSource,
+      workerConfigSource
+    );
+
+    expect(result.status).toBe("failed");
+    expect(wiringFlag(result, "httpObservationOwnerValid")).toBe(false);
+  });
+
+  it.each([
+    [
+      "no-op enterprise header owner",
+      replaceBetween(
+        responsePrimitivesSource,
+        "export function applyEnterpriseHeaders",
+        "export function safeJson",
+        "export function applyEnterpriseHeaders(..._input: unknown[]): void {}\n"
+      )
+    ],
+    [
+      "generator enterprise header owner",
+      responsePrimitivesSource.replace(
+        "export function applyEnterpriseHeaders",
+        "export function* applyEnterpriseHeaders"
+      )
+    ]
+  ])("rejects a %s", (_surface, responseOwner) => {
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      apiWorkerSource,
+      runtimeGuardsSource,
+      workerConfigSource,
+      responseOwner
+    );
+
+    expect(result.status).toBe("failed");
+    expect(wiringFlag(result, "httpHeaderOwnerValid")).toBe(false);
+  });
+
+  it.each([
+    [
+      "missing dead-letter queue metadata",
+      "      deadLetterQueue: aiOutboxDispatchDeadLetterQueueName,\n",
+      ""
+    ],
+    ["missing service metadata", "      service: serviceName\n", ""],
+    [
+      "substituted dead-letter queue metadata",
+      "deadLetterQueue: aiOutboxDispatchDeadLetterQueueName",
+      "deadLetterQueue: serviceName"
+    ]
+  ])("rejects queue denial observation with %s", (_surface, target, replacement) => {
+    const worker = apiWorkerSource.replace(target, replacement);
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      worker,
+      runtimeGuardsSource,
+      workerConfigSource
+    );
+
+    expect(result.status).toBe("failed");
+    expect(wiringFlag(result, "queueBatchObservationValid")).toBe(false);
+  });
+
+  it("rejects a local shadow of a trusted full-environment config reader", () => {
+    const shadowedConfigSource = workerConfigSource.replace(
+      "export function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {",
+      "export function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {\n" +
+        "  function boundedIntegerEnv() { return 300; }"
+    );
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      apiWorkerSource,
+      runtimeGuardsSource,
+      shadowedConfigSource
+    );
+
+    expect(result.status).toBe("failed");
+    expect(result.details.workerConfigEvidence?.helperOwnershipValid).toBe(false);
+  });
+
+  it("rejects rewiring a trusted config reader import to another module", () => {
+    const rewiredConfigSource = workerConfigSource.replace(
+      "from \"./configPrimitives\"",
+      "from \"./requestPrimitives\""
+    );
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      apiWorkerSource,
+      runtimeGuardsSource,
+      rewiredConfigSource
+    );
+
+    expect(result.status).toBe("failed");
+    expect(result.details.workerConfigEvidence?.helperOwnershipValid).toBe(false);
+  });
+
+  it("rejects aliasing the environment inside a trusted config reader", () => {
+    const mutatedConfigPrimitives = configPrimitivesSource.replace(
+      "  const value = env[key];",
+      "  const alias = env;\n  const value = alias[key];"
+    );
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      apiWorkerSource,
+      runtimeGuardsSource,
+      workerConfigSource,
+      responsePrimitivesSource,
+      mutatedConfigPrimitives
+    );
+
+    expect(result.status).toBe("failed");
+    expect(result.details.workerConfigEvidence?.helperOwnershipValid).toBe(false);
+  });
+
+  it.each([
+    [
       "Worker shell",
       `${apiWorkerSource}\nconst broken = ;`,
       runtimeGuardsSource,
       workerConfigSource,
-      responsePrimitivesSource
+      responsePrimitivesSource,
+      configPrimitivesSource
     ],
     [
       "runtime guard owner",
       apiWorkerSource,
       `${runtimeGuardsSource}\nconst broken = ;`,
       workerConfigSource,
-      responsePrimitivesSource
+      responsePrimitivesSource,
+      configPrimitivesSource
     ],
     [
       "Worker config owner",
       apiWorkerSource,
       runtimeGuardsSource,
       `${workerConfigSource}\nconst broken = ;`,
-      responsePrimitivesSource
+      responsePrimitivesSource,
+      configPrimitivesSource
     ],
     [
       "response primitive owner",
       apiWorkerSource,
       runtimeGuardsSource,
       workerConfigSource,
-      `${responsePrimitivesSource}\nconst broken = ;`
+      `${responsePrimitivesSource}\nconst broken = ;`,
+      configPrimitivesSource
+    ],
+    [
+      "config primitive owner",
+      apiWorkerSource,
+      runtimeGuardsSource,
+      workerConfigSource,
+      responsePrimitivesSource,
+      `${configPrimitivesSource}\nconst broken = ;`
     ]
-  ])("rejects syntax errors in the %s", (_surface, worker, guards, config, response) => {
+  ])("rejects syntax errors in the %s", (
+    _surface,
+    worker,
+    guards,
+    config,
+    response,
+    configPrimitives
+  ) => {
     expect(checkSecretOwnership(
       apiConfig,
       edgeConfig,
       worker,
       guards,
       config,
-      response
+      response,
+      configPrimitives
     ).status).toBe("failed");
   });
 });
