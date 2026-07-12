@@ -53,9 +53,9 @@ const edgeConfig = {
 const apiWorkerSource = `
 import { loadConfig, type ApiWorkerConfig } from "./api-worker/workerConfig";
 import { hasForbiddenRuntimeBinding } from "./api-worker/runtimeGuards";
+import { safeJson } from "./api-worker/responsePrimitives";
 declare function retryQueueBatch(...input: unknown[]): void;
 declare function finalizedEarlyResponse(...input: unknown[]): Response;
-declare function safeJson(...input: unknown[]): Response;
 async function handleAiOutboxDispatchQueueBatch(input) {
   let config: ApiWorkerConfig;
   try {
