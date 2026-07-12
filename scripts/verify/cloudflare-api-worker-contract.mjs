@@ -7,6 +7,7 @@ import { checkApiWorkerLmsSyncRunHydrationPrimitivesBoundary } from "./cloudflar
 import { checkApiWorkerLmsSyncRunRuntimePrimitivesBoundary } from "./cloudflare-api-worker/checks/lms-sync-run-runtime.mjs";
 import { checkApiWorkerOperationalRecordPersistenceBoundary } from "./cloudflare-api-worker/checks/operational-record-persistence.mjs";
 import { checkApiWorkerDataExportCreatePrimitivesBoundary } from "./cloudflare-api-worker/checks/data-export-create-primitives.mjs";
+import { checkApiWorkerClerkWebhookPrimitivesBoundary } from "./cloudflare-api-worker/checks/clerk-webhook-primitives.mjs";
 import { checkApiWorkerReportExportCreatePrimitivesBoundary } from "./cloudflare-api-worker/checks/report-export-create-primitives.mjs";
 import { checkApiWorkerLaunchWorkOrderUpdatePrimitivesBoundary } from "./cloudflare-api-worker/checks/launch-work-order-update-primitives.mjs";
 import { checkApiWorkerTemplateGovernancePrimitivesBoundary } from "./cloudflare-api-worker/checks/template-governance-primitives.mjs";
@@ -171,6 +172,18 @@ const apiWorkerClerkWebhookWriteModelPath = path.join(
   "cloudflare",
   "api-worker",
   "clerkWebhookWriteModel.ts"
+);
+const apiWorkerClerkWebhookPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "clerkWebhookPrimitives.ts"
+);
+const apiWorkerClerkWebhookPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "clerkWebhookPrimitives.test.ts"
 );
 const apiWorkerAiOutboxWriteModelPath = path.join(
   rootDir,
@@ -2242,6 +2255,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "falWebhookWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "clerkWebhookWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "clerkWebhookWriteModel.test.ts"),
+  path.join("cloudflare", "api-worker", "clerkWebhookPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "invitationAcceptWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "invitationCreateWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "invitationRevokeWriteRoutes.test.ts"),
@@ -36076,6 +36090,8 @@ async function main() {
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
+    apiWorkerClerkWebhookPrimitivesSource,
+    apiWorkerClerkWebhookPrimitivesTestSource,
     apiWorkerInvitationAcceptWriteRoutesSource,
     apiWorkerInvitationCreateWriteRoutesSource,
     apiWorkerInvitationRevokeWriteRoutesSource,
@@ -36446,6 +36462,8 @@ async function main() {
       fs.readFile(apiWorkerFalWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteModelPath, "utf8"),
+      fs.readFile(apiWorkerClerkWebhookPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerClerkWebhookPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerInvitationAcceptWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerInvitationCreateWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerInvitationRevokeWriteRoutesPath, "utf8"),
@@ -36948,6 +36966,12 @@ async function main() {
       apiWorkerSource,
       apiWorkerClerkWebhookWriteModelSource
     ),
+    checkApiWorkerClerkWebhookPrimitivesBoundary({
+      moduleSource: apiWorkerClerkWebhookPrimitivesSource,
+      testSource: apiWorkerClerkWebhookPrimitivesTestSource,
+      workerSource: apiWorkerSource,
+      writeModelSource: apiWorkerClerkWebhookWriteModelSource
+    }),
     checkApiWorkerAiOutboxWriteModelBoundary(
       apiWorkerSource,
       apiWorkerAiOutboxWriteModelSource
