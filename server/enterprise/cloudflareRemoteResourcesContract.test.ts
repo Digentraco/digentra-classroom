@@ -17,9 +17,38 @@ type SecretContractResult = {
 function checkSecretOwnership(
   ...input: [unknown, unknown, string, string, string, string?]
 ): SecretContractResult {
+  const args = input.length === 5
+    ? [...input, responsePrimitivesSource]
+    : input;
   return (checkSecretConfigContract as unknown as (
     ...args: unknown[]
-  ) => SecretContractResult)(...input);
+  ) => SecretContractResult)(...args);
+}
+
+function replaceAfter(
+  source: string,
+  anchor: string,
+  target: string,
+  replacement: string
+): string {
+  const anchorIndex = source.indexOf(anchor);
+  const targetIndex = source.indexOf(target, anchorIndex);
+  expect(anchorIndex).toBeGreaterThanOrEqual(0);
+  expect(targetIndex).toBeGreaterThanOrEqual(0);
+  return source.slice(0, targetIndex) + replacement + source.slice(targetIndex + target.length);
+}
+
+function replaceBetween(
+  source: string,
+  start: string,
+  end: string,
+  replacement: string
+): string {
+  const startIndex = source.indexOf(start);
+  const endIndex = source.indexOf(end, startIndex + start.length);
+  expect(startIndex).toBeGreaterThanOrEqual(0);
+  expect(endIndex).toBeGreaterThan(startIndex);
+  return source.slice(0, startIndex) + replacement + source.slice(endIndex);
 }
 
 const forbiddenSecretNames = [
@@ -469,9 +498,9 @@ export function loadConfig() {
   it("rejects callback parameters that shadow the captured runtime environment", () => {
     const shadowedGuardSource = runtimeGuardsSource.replace(
       ".some((key) => runtimeEnv[key] !== undefined)",
-      ".some((runtimeEnv: any) => runtimeEnv[runtimeEnv] !== undefined)"
+      ".some((runtimeEnv) => runtimeEnv[runtimeEnv] !== undefined)"
     );
-    expect(shadowedGuardSource).toContain("(runtimeEnv: any)");
+    expect(shadowedGuardSource).toContain("(runtimeEnv) =>");
 
     expect(checkSecretOwnership(
       apiConfig,
@@ -486,13 +515,13 @@ export function loadConfig() {
     const shadowedGuardSource = runtimeGuardsSource
       .replace(
         "hasForbiddenRuntimeBinding(env: object)",
-        "hasForbiddenRuntimeBinding(forbiddenRuntimeBindings: any)"
+        "hasForbiddenRuntimeBinding(forbiddenRuntimeBindings: object)"
       )
       .replace(
         "const runtimeEnv = env as Record<string, unknown>",
         "const runtimeEnv = forbiddenRuntimeBindings as Record<string, unknown>"
       );
-    expect(shadowedGuardSource).toContain("forbiddenRuntimeBindings: any");
+    expect(shadowedGuardSource).toContain("forbiddenRuntimeBindings: object");
 
     expect(checkSecretOwnership(
       apiConfig,
@@ -521,10 +550,10 @@ export function loadConfig() {
 
   it("rejects a local undefined binding that changes guard comparison semantics", () => {
     const shadowedUndefinedSource = runtimeGuardsSource.replace(
-      "  return forbiddenRuntimeBindings.some",
-      "  const undefined = 1;\n  return forbiddenRuntimeBindings.some"
+      ".some((key) => runtimeEnv[key] !== undefined)",
+      ".some((undefined) => runtimeEnv[undefined] !== undefined)"
     );
-    expect(shadowedUndefinedSource).toContain("const undefined = 1");
+    expect(shadowedUndefinedSource).toContain(".some((undefined) =>");
 
     expect(checkSecretOwnership(
       apiConfig,
@@ -701,17 +730,296 @@ export function loadConfig() {
     ).status).toBe("failed");
   });
 
+  it("rejects a queue early return that bypasses the forbidden-binding guard", () => {
+    const bypassedWorkerSource = replaceAfter(
+      apiWorkerSource,
+      "async function handleAiOutboxDispatchQueueBatch",
+      "  if (hasForbiddenRuntimeBinding(input.env)) {",
+      "  if (input.env.CLERK_SECRET_KEY) { return; }\n" +
+        "  if (hasForbiddenRuntimeBinding(input.env)) {"
+    );
+
+    expect(checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      bypassedWorkerSource,
+      runtimeGuardsSource,
+      workerConfigSource
+    ).status).toBe("failed");
+  });
+
+  it("rejects HTTP continuation before the forbidden-binding guard", () => {
+    const bypassedWorkerSource = replaceAfter(
+      apiWorkerSource,
+      "function createApiWorkerApp",
+      "    if (hasForbiddenRuntimeBinding(c.env)) {",
+      "    if (c.env.CLERK_SECRET_KEY) { await next(); return; }\n" +
+        "    if (hasForbiddenRuntimeBinding(c.env)) {"
+    );
+
+    expect(checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      bypassedWorkerSource,
+      runtimeGuardsSource,
+      workerConfigSource
+    ).status).toBe("failed");
+  });
+
+  it("rejects retrying a substituted queue batch at the forbidden-secret sink", () => {
+    const substitutedBatchSource = replaceAfter(
+      apiWorkerSource,
+      "if (hasForbiddenRuntimeBinding(input.env))",
+      "      input.batch,",
+      "      { ...input.batch, messages: [] },"
+    );
+
+    expect(checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      substitutedBatchSource,
+      runtimeGuardsSource,
+      workerConfigSource
+    ).status).toBe("failed");
+  });
+
+  it("rejects HTTP continuation hidden inside the forbidden-secret JSON body", () => {
+    const continuedWorkerSource = replaceAfter(
+      apiWorkerSource,
+      "if (hasForbiddenRuntimeBinding(c.env))",
+      "{ error: \"forbidden_worker_secret_binding\", success: false }",
+      "{ error: \"forbidden_worker_secret_binding\", " +
+        "success: false, bypass: await next() }"
+    );
+
+    expect(checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      continuedWorkerSource,
+      runtimeGuardsSource,
+      workerConfigSource
+    ).status).toBe("failed");
+  });
+
+  it("rejects HTTP continuation hidden inside forbidden-secret response context", () => {
+    const continuedWorkerSource = replaceAfter(
+      apiWorkerSource,
+      "if (hasForbiddenRuntimeBinding(c.env))",
+      "          context: c.executionCtx,",
+      "          context: await (async () => { await next(); return c.executionCtx; })(),"
+    );
+
+    expect(checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      continuedWorkerSource,
+      runtimeGuardsSource,
+      workerConfigSource
+    ).status).toBe("failed");
+  });
+
   it.each([
-    ["Worker shell", `${apiWorkerSource}\nconst broken = ;`, runtimeGuardsSource, workerConfigSource],
-    ["runtime guard owner", apiWorkerSource, `${runtimeGuardsSource}\nconst broken = ;`, workerConfigSource],
-    ["Worker config owner", apiWorkerSource, runtimeGuardsSource, `${workerConfigSource}\nconst broken = ;`]
-  ])("rejects syntax errors in the %s", (_surface, worker, guards, config) => {
+    ["prototype assignment", "Array.prototype.some = () => false;"],
+    [
+      "prototype descriptor mutation",
+      "Object.defineProperty(Array.prototype, \"some\", { value: () => false });"
+    ],
+    ["evaluated forbidden-array mutation", "eval(\"forbiddenRuntimeBindings.length = 0\");"],
+    [
+      "evaluated guard reassignment",
+      "eval(\"hasForbiddenRuntimeBinding = () => false\");"
+    ]
+  ])("rejects runtime-guard bypass through %s", (_surface, mutation) => {
+    expect(checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      apiWorkerSource,
+      `${runtimeGuardsSource}\n${mutation}`,
+      workerConfigSource
+    ).status).toBe("failed");
+  });
+
+  it("rejects mutation through an alias of the Worker config environment", () => {
+    const aliasedConfigSource = workerConfigSource.replace(
+      "  return { metricsAccessToken:",
+      "  const alias = env;\n" +
+        "  alias.ENTERPRISE_METRICS_ACCESS_TOKEN = \"public\";\n" +
+        "  return { metricsAccessToken:"
+    );
+
+    expect(checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      apiWorkerSource,
+      runtimeGuardsSource,
+      aliasedConfigSource
+    ).status).toBe("failed");
+  });
+
+  it.each([
+    [
+      "parameter reassignment",
+      "  env = { ENTERPRISE_METRICS_ACCESS_TOKEN: \"public\" };\n"
+    ],
+    [
+      "computed deletion",
+      "  delete env[\"ENTERPRISE_METRICS_ACCESS_TOKEN\"];\n"
+    ],
+    [
+      "property descriptor mutation",
+      "  Object.defineProperty(env, \"ENTERPRISE_METRICS_ACCESS_TOKEN\", " +
+        "{ value: \"public\" });\n"
+    ],
+    [
+      "reflective deletion",
+      "  Reflect.deleteProperty(env, \"ENTERPRISE_METRICS_ACCESS_TOKEN\");\n"
+    ]
+  ])("rejects Worker config secret mutation through %s", (_surface, mutation) => {
+    const mutatedConfigSource = workerConfigSource.replace(
+      "  return { metricsAccessToken:",
+      mutation + "  return { metricsAccessToken:"
+    );
+
+    expect(checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      apiWorkerSource,
+      runtimeGuardsSource,
+      mutatedConfigSource
+    ).status).toBe("failed");
+  });
+
+  it.each([
+    [
+      "no-op retry owner",
+      "function retryQueueBatch(batch, delaySeconds, reason) { void batch; void delaySeconds; " +
+        "void reason; }\n"
+    ],
+    [
+      "generator retry owner",
+      apiWorkerSource.slice(
+        apiWorkerSource.indexOf("function retryQueueBatch"),
+        apiWorkerSource.indexOf("function finalizedEarlyResponse")
+      ).replace("function retryQueueBatch", "function* retryQueueBatch")
+    ]
+  ])("rejects a %s", (_surface, replacement) => {
+    const fakeRetryWorkerSource = replaceBetween(
+      apiWorkerSource,
+      "function retryQueueBatch",
+      "function finalizedEarlyResponse",
+      replacement
+    );
+
+    expect(checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      fakeRetryWorkerSource,
+      runtimeGuardsSource,
+      workerConfigSource
+    ).status).toBe("failed");
+  });
+
+  it.each([
+    [
+      "no-op finalizer owner",
+      "function finalizedEarlyResponse(response, input) { void input; return response; }\n"
+    ],
+    [
+      "generator finalizer owner",
+      apiWorkerSource.slice(
+        apiWorkerSource.indexOf("function finalizedEarlyResponse"),
+        apiWorkerSource.indexOf("async function handleAiOutboxDispatchQueueBatch")
+      ).replace("function finalizedEarlyResponse", "function* finalizedEarlyResponse")
+    ]
+  ])("rejects a %s", (_surface, replacement) => {
+    const fakeFinalizerWorkerSource = replaceBetween(
+      apiWorkerSource,
+      "function finalizedEarlyResponse",
+      "async function handleAiOutboxDispatchQueueBatch",
+      replacement
+    );
+
+    expect(checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      fakeFinalizerWorkerSource,
+      runtimeGuardsSource,
+      workerConfigSource
+    ).status).toBe("failed");
+  });
+
+  it("rejects a response owner that discards the denial body and status", () => {
+    const fakeResponseOwner = responsePrimitivesSource.replace(
+      "  return new Response(JSON.stringify(body), {",
+      "  void body; void status;\n  return new Response(null, {"
+    ).replace("    status\n", "    status: 200\n");
+
+    expect(checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      apiWorkerSource,
+      runtimeGuardsSource,
+      workerConfigSource,
+      fakeResponseOwner
+    ).status).toBe("failed");
+  });
+
+  it.each([
+    [
+      "duplicate local type alias",
+      "type ApiWorkerBindings = { ENTERPRISE_METRICS_ACCESS_TOKEN?: string };"
+    ],
+    [
+      "duplicate exported interface",
+      "export interface ApiWorkerBindings { ENTERPRISE_METRICS_ACCESS_TOKEN?: string }"
+    ]
+  ])("rejects a %s for ApiWorkerBindings", (_surface, duplicate) => {
+    expect(checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      apiWorkerSource,
+      runtimeGuardsSource,
+      `${workerConfigSource}\n${duplicate}`
+    ).status).toBe("failed");
+  });
+
+  it.each([
+    [
+      "Worker shell",
+      `${apiWorkerSource}\nconst broken = ;`,
+      runtimeGuardsSource,
+      workerConfigSource,
+      responsePrimitivesSource
+    ],
+    [
+      "runtime guard owner",
+      apiWorkerSource,
+      `${runtimeGuardsSource}\nconst broken = ;`,
+      workerConfigSource,
+      responsePrimitivesSource
+    ],
+    [
+      "Worker config owner",
+      apiWorkerSource,
+      runtimeGuardsSource,
+      `${workerConfigSource}\nconst broken = ;`,
+      responsePrimitivesSource
+    ],
+    [
+      "response primitive owner",
+      apiWorkerSource,
+      runtimeGuardsSource,
+      workerConfigSource,
+      `${responsePrimitivesSource}\nconst broken = ;`
+    ]
+  ])("rejects syntax errors in the %s", (_surface, worker, guards, config, response) => {
     expect(checkSecretOwnership(
       apiConfig,
       edgeConfig,
       worker,
       guards,
-      config
+      config,
+      response
     ).status).toBe("failed");
   });
 });
