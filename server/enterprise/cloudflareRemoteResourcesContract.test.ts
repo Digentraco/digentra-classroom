@@ -194,7 +194,6 @@ async function handleAiOutboxDispatchQueueBatch(input) {
   }
 }
 function createApiWorkerApp(dependencies = defaultApiWorkerDependencies) {
-  void dependencies;
   const app = {
     fetch(...input: unknown[]) { return input; },
     use(...input: unknown[]) { void input; }
@@ -497,10 +496,15 @@ export function loadConfig() {
       "./api-worker/responsePrimitives",
       "./api-worker/runtimeGuards",
       "./api-worker/workerConfig",
+      "createApiWorkerEntrypoint",
       "finalizedEarlyResponse",
       "hasForbiddenRuntimeBinding",
+      "http:middlewarePriority",
       "loadConfig",
-      "retryQueueBatch"
+      "retryQueueBatch",
+      "retryQueueBatch:observation",
+      "retryQueueMessage",
+      "scheduleRequestObservation"
     ]);
   });
 
