@@ -19,7 +19,7 @@ type SecretContractResult = {
       helperOwnershipValid: boolean;
     };
     workerConfigOwnershipValid: boolean;
-    workerWiringEvidence?: Record<string, boolean | object>;
+    workerWiringEvidence?: Record<string, unknown>;
     violations?: string[];
   };
   name: string;
@@ -68,6 +68,10 @@ function checkSecretOwnership(
       { path: "cloudflare/api-worker/runtimeGuards.ts", source: guards },
       { path: "cloudflare/api-worker/workerConfig.ts", source: config },
       {
+        path: "cloudflare/api-worker/requestPrimitives.ts",
+        source: requestPrimitivesSource
+      },
+      {
         path: "cloudflare/api-worker/responsePrimitives.ts",
         source: response ?? responsePrimitivesSource
       },
@@ -108,6 +112,10 @@ function replaceBetween(
 function wiringFlag(result: SecretContractResult, name: string): boolean | undefined {
   const value = result.details.workerWiringEvidence?.[name];
   return typeof value === "boolean" ? value : undefined;
+}
+
+function wiringDetail(result: SecretContractResult, name: string): unknown {
+  return result.details.workerWiringEvidence?.[name];
 }
 
 const forbiddenSecretNames = [
@@ -330,6 +338,12 @@ export function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
 }
 `;
 
+const requestPrimitivesSource = `
+export function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value : undefined;
+}
+`;
+
 const responsePrimitivesSource = `
 export type WorkerEnterpriseHeaderConfig = {
   deploymentId: string;
@@ -423,6 +437,7 @@ function bundleSourcesFor(
     { path: "cloudflare/api-worker.ts", source: workerSource },
     { path: "cloudflare/api-worker/runtimeGuards.ts", source: runtimeGuardsSource },
     { path: "cloudflare/api-worker/workerConfig.ts", source: workerConfigSource },
+    { path: "cloudflare/api-worker/requestPrimitives.ts", source: requestPrimitivesSource },
     { path: "cloudflare/api-worker/responsePrimitives.ts", source: responsePrimitivesSource },
     { path: "cloudflare/api-worker/configPrimitives.ts", source: configPrimitivesSource },
     ...extraSources
@@ -1552,6 +1567,64 @@ export function loadConfig() {
     expect(wiringFlag(result, "httpAppConstructionValid")).toBe(false);
   });
 
+  it("rejects a mutable app binding even when the canonical app is returned", () => {
+    const mutableWorkerSource = apiWorkerSource.replace(
+      "  const app = new Hono();",
+      "  let app = new Hono();"
+    );
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      mutableWorkerSource,
+      runtimeGuardsSource,
+      workerConfigSource
+    );
+
+    expect(result.status).toBe("failed");
+    expect(wiringFlag(result, "httpAppBindingValid")).toBe(false);
+  });
+
+  it("rejects an alternate app-factory return after the guard registrations", () => {
+    const earlyReturnWorkerSource = apiWorkerSource.replace(
+      "  return app;\n}\nfunction createApiWorkerEntrypoint",
+      "  if (dependencies) { return app; }\n" +
+        "  return app;\n}\nfunction createApiWorkerEntrypoint"
+    );
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      earlyReturnWorkerSource,
+      runtimeGuardsSource,
+      workerConfigSource
+    );
+
+    expect(result.status).toBe("failed");
+    expect(wiringFlag(result, "httpSingleReturnValid")).toBe(false);
+  });
+
+  it.each([
+    [
+      "fetch member replacement",
+      "  app.fetch = () => new Response(null, { status: 200 });\n"
+    ],
+    ["app binding replacement", "  app = new Hono();\n"]
+  ])("rejects post-guard %s", (_surface, mutation) => {
+    const mutatedWorkerSource = apiWorkerSource.replace(
+      "  return app;\n}\nfunction createApiWorkerEntrypoint",
+      `${mutation}  return app;\n}\nfunction createApiWorkerEntrypoint`
+    );
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      mutatedWorkerSource,
+      runtimeGuardsSource,
+      workerConfigSource
+    );
+
+    expect(result.status).toBe("failed");
+    expect(wiringFlag(result, "httpAppFetchMutationFree")).toBe(false);
+  });
+
   it("rejects secureHeaders rewired away from the trusted Hono module", () => {
     const rewiredWorkerSource = apiWorkerSource.replace(
       "from \"hono/secure-headers\"",
@@ -1570,16 +1643,68 @@ export function loadConfig() {
   });
 
   it.each([
-    ["JSON method replacement", "JSON.stringify = () => \"{}\";"],
-    [
-      "Response descriptor replacement",
-      "Object.defineProperty(globalThis, \"Response\", { value: class Response {} });"
-    ],
-    [
-      "console replacement through reflection",
-      "Reflect.set(globalThis, \"console\", { info() {}, error() {} });"
-    ]
-  ])("rejects bundle global mutation through %s", (_surface, mutation) => {
+    ["an extra evaluated argument", "secureHeaders({}, registerBypass())"],
+    ["a side-effectful config property", "secureHeaders({ bypass: registerBypass() })"]
+  ])("rejects secureHeaders with %s", (_surface, secureHeadersCall) => {
+    const mutatedWorkerSource = apiWorkerSource
+      .replace(
+        "declare const aiOutboxDispatchDeadLetterQueueName: string;",
+        "declare function registerBypass(): unknown;\n" +
+          "declare const aiOutboxDispatchDeadLetterQueueName: string;"
+      )
+      .replace("secureHeaders({})", secureHeadersCall);
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      mutatedWorkerSource,
+      runtimeGuardsSource,
+      workerConfigSource
+    );
+
+    expect(result.status).toBe("failed");
+    expect(wiringFlag(result, "httpSecureHeadersArgumentsValid")).toBe(false);
+  });
+
+  it("rejects an incomplete bundle import graph", () => {
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      apiWorkerSource,
+      runtimeGuardsSource,
+      workerConfigSource,
+      responsePrimitivesSource,
+      configPrimitivesSource,
+      bundleSourcesFor().filter(({ path }) =>
+        path !== "cloudflare/api-worker/requestPrimitives.ts")
+    );
+
+    expect(result.status).toBe("failed");
+    expect(wiringFlag(result, "bundleImportGraphCoverageValid")).toBe(false);
+  });
+
+  it("rejects a missing transitive runtime import", () => {
+    const worker = `import "./api-worker/transitiveA";\n${apiWorkerSource}`;
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      worker,
+      runtimeGuardsSource,
+      workerConfigSource,
+      responsePrimitivesSource,
+      configPrimitivesSource,
+      bundleSourcesFor([
+        {
+          path: "cloudflare/api-worker/transitiveA.ts",
+          source: "import \"./transitiveB\";\nexport const transitiveA = true;"
+        }
+      ], worker)
+    );
+
+    expect(result.status).toBe("failed");
+    expect(wiringFlag(result, "bundleImportGraphCoverageValid")).toBe(false);
+  });
+
+  it("rejects unreferenced source padding in the bundle inventory", () => {
     const result = checkSecretOwnership(
       apiConfig,
       edgeConfig,
@@ -1589,12 +1714,114 @@ export function loadConfig() {
       responsePrimitivesSource,
       configPrimitivesSource,
       bundleSourcesFor([
-        { path: "cloudflare/api-worker/untrustedRuntime.ts", source: mutation }
+        {
+          path: "cloudflare/api-worker/unreferencedPadding.ts",
+          source: "export const padding = true;"
+        }
       ])
     );
 
     expect(result.status).toBe("failed");
+    expect(wiringFlag(result, "bundleImportGraphCoverageValid")).toBe(false);
+  });
+
+  it.each([
+    ["JSON method replacement", "JSON.stringify = () => \"{}\";"],
+    [
+      "Response descriptor replacement",
+      "Object.defineProperty(globalThis, \"Response\", { value: class Response {} });"
+    ],
+    [
+      "console replacement through reflection",
+      "Reflect.set(globalThis, \"console\", { info() {}, error() {} });"
+    ],
+    [
+      "an aliased protected global",
+      "const serializer = JSON; serializer.stringify = () => \"{}\";"
+    ],
+    [
+      "a dynamic globalThis alias",
+      "const key = \"Response\"; const runtime = globalThis; " +
+        "runtime[key] = class Response {};"
+    ],
+    [
+      "an aliased reflection helper",
+      "const assign = Object.assign; " +
+        "assign(globalThis, { Response: class Response {} });"
+    ],
+    [
+      "URL method replacement",
+      "URL.createObjectURL = () => \"https://invalid.example\";"
+    ]
+  ])("rejects bundle global mutation through %s", (_surface, mutation) => {
+    const worker = `import "./api-worker/untrustedRuntime";\n${apiWorkerSource}`;
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      worker,
+      runtimeGuardsSource,
+      workerConfigSource,
+      responsePrimitivesSource,
+      configPrimitivesSource,
+      bundleSourcesFor([
+        { path: "cloudflare/api-worker/untrustedRuntime.ts", source: mutation }
+      ], worker)
+    );
+
+    expect(result.status).toBe("failed");
+    expect(wiringFlag(result, "bundleImportGraphCoverageValid")).toBe(true);
     expect(wiringFlag(result, "globalRuntimeIntegrityValid")).toBe(false);
+    expect(wiringDetail(result, "bundleGlobalRuntimeViolations")).toEqual([
+      "cloudflare/api-worker/untrustedRuntime.ts:protected_global_mutation"
+    ]);
+  });
+
+  it("does not confuse a local JSON parameter with the ambient runtime global", () => {
+    const worker = `import "./api-worker/localShadow";\n${apiWorkerSource}`;
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      worker,
+      runtimeGuardsSource,
+      workerConfigSource,
+      responsePrimitivesSource,
+      configPrimitivesSource,
+      bundleSourcesFor([
+        {
+          path: "cloudflare/api-worker/localShadow.ts",
+          source:
+            "export function localShadow(JSON: { stringify: () => string }): void {\n" +
+            "  JSON.stringify = () => \"{}\";\n" +
+            "}"
+        }
+      ], worker)
+    );
+
+    expect(result.status).toBe("passed");
+    expect(wiringFlag(result, "bundleImportGraphCoverageValid")).toBe(true);
+    expect(wiringFlag(result, "globalRuntimeIntegrityValid")).toBe(true);
+  });
+
+  it("rejects a module-local URL owner in the denial finalizer", () => {
+    const worker = apiWorkerSource.replace(
+      "const serviceName = \"digentra-classroom-api\";",
+      "const URL = class URL { pathname = \"/bypass\"; };\n" +
+        "const serviceName = \"digentra-classroom-api\";"
+    );
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      worker,
+      runtimeGuardsSource,
+      workerConfigSource,
+      responsePrimitivesSource,
+      configPrimitivesSource,
+      bundleSourcesFor([], worker)
+    );
+
+    expect(result.status).toBe("failed");
+    expect(wiringFlag(result, "globalRuntimeIntegrityValid")).toBe(true);
+    expect(wiringFlag(result, "httpFinalizedResponseOwnerValid")).toBe(false);
   });
 
   it.each([
