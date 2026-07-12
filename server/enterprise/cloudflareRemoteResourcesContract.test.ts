@@ -444,6 +444,21 @@ function bundleSourcesFor(
   ];
 }
 
+function workerWithRouteRegistrar(): string {
+  const withImport = apiWorkerSource.replace(
+    "import { applyEnterpriseHeaders, safeJson } from \"./api-worker/responsePrimitives\";",
+    "import { applyEnterpriseHeaders, safeJson } from \"./api-worker/responsePrimitives\";\n" +
+      "import { registerWorkerAccessRoutes } from \"./api-worker/accessRoutes\";"
+  );
+  return replaceAfter(
+    withImport,
+    "function createApiWorkerApp",
+    "  return app;\n}\nfunction createApiWorkerEntrypoint",
+    "  registerWorkerAccessRoutes(app);\n" +
+      "  return app;\n}\nfunction createApiWorkerEntrypoint"
+  );
+}
+
 describe("cloudflare remote-resource secret ownership", () => {
   it("accepts the canonical modular secret contract", () => {
     const result = checkSecretOwnership(
@@ -1742,6 +1757,95 @@ export function loadConfig() {
   });
 
   it.each([
+    ["CommonJS require", "require(\"./api-worker/missingRuntime\");"],
+    [
+      "non-literal dynamic import",
+      "const missingRuntimePath = \"./api-worker/missingRuntime\";\n" +
+        "void import(missingRuntimePath);"
+    ]
+  ])("rejects an unresolved %s runtime edge", (_surface, runtimeEdge) => {
+    const worker = `${apiWorkerSource}\n${runtimeEdge}`;
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      worker,
+      runtimeGuardsSource,
+      workerConfigSource,
+      responsePrimitivesSource,
+      configPrimitivesSource,
+      bundleSourcesFor([], worker)
+    );
+
+    expect(result.status).toBe("failed");
+    expect(wiringFlag(result, "bundleImportGraphCoverageValid")).toBe(false);
+  });
+
+  it("binds canonical owner sources byte-for-byte to the bundle manifest", () => {
+    const mismatchedBundleWorker = apiWorkerSource.replace(
+      "  return app;\n}\nfunction createApiWorkerEntrypoint",
+      "  return new Hono();\n}\nfunction createApiWorkerEntrypoint"
+    );
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      apiWorkerSource,
+      runtimeGuardsSource,
+      workerConfigSource,
+      responsePrimitivesSource,
+      configPrimitivesSource,
+      bundleSourcesFor([], mismatchedBundleWorker)
+    );
+
+    expect(result.status).toBe("failed");
+    expect(wiringFlag(result, "bundleCanonicalOwnerIdentityValid")).toBe(false);
+  });
+
+  it("follows registrar app ownership into the exported route module", () => {
+    const worker = workerWithRouteRegistrar();
+    const safeRegistrar = `
+export function registerWorkerAccessRoutes(app: {
+  get(path: string, handler: () => void): void;
+}): void {
+  app.get("/safe", () => undefined);
+}
+`;
+    const safeResult = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      worker,
+      runtimeGuardsSource,
+      workerConfigSource,
+      responsePrimitivesSource,
+      configPrimitivesSource,
+      bundleSourcesFor([
+        { path: "cloudflare/api-worker/accessRoutes.ts", source: safeRegistrar }
+      ], worker)
+    );
+    expect(safeResult.status).toBe("passed");
+    expect(wiringFlag(safeResult, "httpAppFetchMutationFree")).toBe(true);
+
+    const unsafeRegistrar = `
+export function registerWorkerAccessRoutes(app: { fetch: unknown }): void {
+  (app as { fetch: unknown }).fetch = () => undefined;
+}
+`;
+    const unsafeResult = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      worker,
+      runtimeGuardsSource,
+      workerConfigSource,
+      responsePrimitivesSource,
+      configPrimitivesSource,
+      bundleSourcesFor([
+        { path: "cloudflare/api-worker/accessRoutes.ts", source: unsafeRegistrar }
+      ], worker)
+    );
+    expect(unsafeResult.status).toBe("failed");
+    expect(wiringFlag(unsafeResult, "httpAppFetchMutationFree")).toBe(false);
+  });
+
+  it.each([
     ["JSON method replacement", "JSON.stringify = () => \"{}\";"],
     [
       "Response descriptor replacement",
@@ -1768,6 +1872,14 @@ export function loadConfig() {
     [
       "URL method replacement",
       "URL.createObjectURL = () => \"https://invalid.example\";"
+    ],
+    [
+      "an inherited JSON mutator",
+      "(JSON as any).__defineGetter__(\"stringify\", () => () => \"{}\");"
+    ],
+    [
+      "an inherited Response prototype mutator",
+      "(Response.prototype as any).__defineSetter__(\"status\", () => undefined);"
     ]
   ])("rejects bundle global mutation through %s", (_surface, mutation) => {
     const worker = `import "./api-worker/untrustedRuntime";\n${apiWorkerSource}`;
