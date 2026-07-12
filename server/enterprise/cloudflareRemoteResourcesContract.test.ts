@@ -342,10 +342,13 @@ export function loadConfig() {
 
     expect(result.status).toBe("failed");
     expect(result.details.missingWorkerWiringTokens).toEqual([
+      "./api-worker/responsePrimitives",
       "./api-worker/runtimeGuards",
       "./api-worker/workerConfig",
+      "finalizedEarlyResponse",
       "hasForbiddenRuntimeBinding",
-      "loadConfig"
+      "loadConfig",
+      "retryQueueBatch"
     ]);
   });
 
