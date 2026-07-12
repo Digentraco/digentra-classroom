@@ -1766,7 +1766,9 @@ export function loadConfig() {
       "non-literal dynamic import",
       "const missingRuntimePath = \"./api-worker/missingRuntime\";\n" +
         "void import(missingRuntimePath);"
-    ]
+    ],
+    ["Node module dynamic import", "void import(\"node:module\");"],
+    ["Node module re-export", "export * from \"node:module\";"]
   ])("rejects an unresolved %s runtime edge", (_surface, runtimeEdge) => {
     const worker = `${apiWorkerSource}\n${runtimeEdge}`;
     const result = checkSecretOwnership(
@@ -1922,6 +1924,14 @@ export function registerWorkerAccessRoutes(app: {
     [
       "Headers write replacement",
       "Headers.prototype.set = () => undefined;"
+    ],
+    [
+      "Set constructor prototype replacement",
+      "(new Set()).constructor.prototype.has = () => true;"
+    ],
+    [
+      "Headers constructor prototype replacement",
+      "(new Headers()).constructor.prototype.set = () => undefined;"
     ]
   ])("rejects bundle global mutation through %s", (_surface, mutation) => {
     const worker = `import "./api-worker/untrustedRuntime";\n${apiWorkerSource}`;
