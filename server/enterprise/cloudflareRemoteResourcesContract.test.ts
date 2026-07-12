@@ -1759,6 +1759,10 @@ export function loadConfig() {
   it.each([
     ["CommonJS require", "require(\"./api-worker/missingRuntime\");"],
     [
+      "parenthesized CommonJS require",
+      "(require)(\"./api-worker/missingRuntime\");"
+    ],
+    [
       "non-literal dynamic import",
       "const missingRuntimePath = \"./api-worker/missingRuntime\";\n" +
         "void import(missingRuntimePath);"
@@ -1845,6 +1849,36 @@ export function registerWorkerAccessRoutes(app: { fetch: unknown }): void {
     expect(wiringFlag(unsafeResult, "httpAppFetchMutationFree")).toBe(false);
   });
 
+  it("requires every route registrar call to be a direct unconditional app-factory statement", () => {
+    const worker = workerWithRouteRegistrar().replace(
+      "  registerWorkerAccessRoutes(app);",
+      "  if (false) { registerWorkerAccessRoutes(app); }"
+    );
+    const registrar = `
+export function registerWorkerAccessRoutes(app: {
+  get(path: string, handler: () => void): void;
+}): void {
+  app.get("/safe", () => undefined);
+}
+`;
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      worker,
+      runtimeGuardsSource,
+      workerConfigSource,
+      responsePrimitivesSource,
+      configPrimitivesSource,
+      bundleSourcesFor([
+        { path: "cloudflare/api-worker/accessRoutes.ts", source: registrar }
+      ], worker)
+    );
+
+    expect(result.status).toBe("failed");
+    expect(wiringFlag(result, "bundleRouteRegistrarOwnershipValid")).toBe(false);
+    expect(wiringFlag(result, "httpAppFetchMutationFree")).toBe(false);
+  });
+
   it.each([
     ["JSON method replacement", "JSON.stringify = () => \"{}\";"],
     [
@@ -1880,6 +1914,14 @@ export function registerWorkerAccessRoutes(app: { fetch: unknown }): void {
     [
       "an inherited Response prototype mutator",
       "(Response.prototype as any).__defineSetter__(\"status\", () => undefined);"
+    ],
+    [
+      "Set host-membership replacement",
+      "Set.prototype.has = () => true;"
+    ],
+    [
+      "Headers write replacement",
+      "Headers.prototype.set = () => undefined;"
     ]
   ])("rejects bundle global mutation through %s", (_surface, mutation) => {
     const worker = `import "./api-worker/untrustedRuntime";\n${apiWorkerSource}`;
