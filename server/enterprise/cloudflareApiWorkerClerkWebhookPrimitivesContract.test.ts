@@ -47,7 +47,7 @@ describe("Cloudflare Worker Clerk webhook primitives ownership contract", () => 
       directTestCases: 13,
       ownedDeclarations: 26,
       workerRuntimeImports: 6,
-      writeModelRuntimeImports: 5
+      writeModelRuntimeImports: 4
     });
   });
 
