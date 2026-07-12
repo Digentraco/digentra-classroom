@@ -45,7 +45,7 @@ describe("Cloudflare Worker Clerk webhook primitives ownership contract", () => 
     expect(result.violations).toEqual([]);
     expect(result.evidence).toMatchObject({
       directTestCases: 13,
-      ownedDeclarations: 25,
+      ownedDeclarations: 26,
       workerRuntimeImports: 6,
       writeModelRuntimeImports: 5
     });
