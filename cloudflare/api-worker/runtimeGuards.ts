@@ -28,5 +28,13 @@ export function isAllowedHost(request: Request, config: WorkerHostGuardConfig): 
 export function hasForbiddenRuntimeBinding(env: object): boolean {
   const runtimeEnv = env as Record<string, unknown>;
 
-  return forbiddenRuntimeBindings.some((key) => runtimeEnv[key] !== undefined);
+  for (let index = 0; index < forbiddenRuntimeBindings.length; index += 1) {
+    const key = forbiddenRuntimeBindings[index];
+
+    if (runtimeEnv[key] !== undefined) {
+      return true;
+    }
+  }
+
+  return false;
 }
