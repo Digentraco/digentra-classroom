@@ -504,6 +504,113 @@ export function loadConfig() {
     ).status).toBe("failed");
   });
 
+  it("rejects forbidden-binding mutation outside the canonical guard body", () => {
+    const mutatedGuardSource = runtimeGuardsSource.replace(
+      "export function hasForbiddenRuntimeBinding",
+      "forbiddenRuntimeBindings.length = 0;\nexport function hasForbiddenRuntimeBinding"
+    );
+    expect(mutatedGuardSource).toContain("forbiddenRuntimeBindings.length = 0");
+
+    expect(checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      apiWorkerSource,
+      mutatedGuardSource,
+      workerConfigSource
+    ).status).toBe("failed");
+  });
+
+  it("rejects reassignment of the exported runtime guard", () => {
+    const reassignedGuardSource = `${runtimeGuardsSource}\n` +
+      "hasForbiddenRuntimeBinding = () => false;";
+
+    expect(checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      apiWorkerSource,
+      reassignedGuardSource,
+      workerConfigSource
+    ).status).toBe("failed");
+  });
+
+  it("rejects an early loadConfig return that bypasses the canonical mapping", () => {
+    const bypassedConfigSource = workerConfigSource.replace(
+      "  return { metricsAccessToken:",
+      "  if (true) { return { metricsAccessToken: undefined }; }\n  return { metricsAccessToken:"
+    );
+    expect(bypassedConfigSource).toContain("if (true) { return");
+
+    expect(checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      apiWorkerSource,
+      runtimeGuardsSource,
+      bypassedConfigSource
+    ).status).toBe("failed");
+  });
+
+  it("rejects a spread that overrides the canonical metrics mapping", () => {
+    const overriddenConfigSource = workerConfigSource.replace(
+      "nonEmptyString(env.ENTERPRISE_METRICS_ACCESS_TOKEN) }",
+      "nonEmptyString(env.ENTERPRISE_METRICS_ACCESS_TOKEN), " +
+        "...{ metricsAccessToken: undefined } }"
+    );
+    expect(overriddenConfigSource).toContain("...{ metricsAccessToken: undefined }");
+
+    expect(checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      apiWorkerSource,
+      runtimeGuardsSource,
+      overriddenConfigSource
+    ).status).toBe("failed");
+  });
+
+  it("rejects deletion of the metrics secret before canonical mapping", () => {
+    const mutatedConfigSource = workerConfigSource.replace(
+      "  return { metricsAccessToken:",
+      "  delete env.ENTERPRISE_METRICS_ACCESS_TOKEN;\n  return { metricsAccessToken:"
+    );
+    expect(mutatedConfigSource).toContain("delete env.ENTERPRISE_METRICS_ACCESS_TOKEN");
+
+    expect(checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      apiWorkerSource,
+      runtimeGuardsSource,
+      mutatedConfigSource
+    ).status).toBe("failed");
+  });
+
+  it("rejects reassignment of the exported loadConfig owner", () => {
+    const reassignedConfigSource = `${workerConfigSource}\nloadConfig = () => ({});`;
+
+    expect(checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      apiWorkerSource,
+      runtimeGuardsSource,
+      reassignedConfigSource
+    ).status).toBe("failed");
+  });
+
+  it("rejects a local safeJson fake at the HTTP denial sink", () => {
+    const fakeSinkWorkerSource = apiWorkerSource.replace(
+      "    const config = loadConfig(c.env);",
+      "    const config = loadConfig(c.env);\n" +
+        "    function safeJson() { return new Response(null, { status: 200 }); }"
+    );
+    expect(fakeSinkWorkerSource).toContain("function safeJson() { return new Response");
+
+    expect(checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      fakeSinkWorkerSource,
+      runtimeGuardsSource,
+      workerConfigSource
+    ).status).toBe("failed");
+  });
+
   it.each([
     ["Worker shell", `${apiWorkerSource}\nconst broken = ;`, runtimeGuardsSource, workerConfigSource],
     ["runtime guard owner", apiWorkerSource, `${runtimeGuardsSource}\nconst broken = ;`, workerConfigSource],
