@@ -454,7 +454,7 @@ function workerWithRouteRegistrar(): string {
     withImport,
     "function createApiWorkerApp",
     "  return app;\n}\nfunction createApiWorkerEntrypoint",
-    "  registerWorkerAccessRoutes(app);\n" +
+      "  registerWorkerAccessRoutes(app, {});\n" +
       "  return app;\n}\nfunction createApiWorkerEntrypoint"
   );
 }
@@ -1811,7 +1811,8 @@ export function loadConfig() {
     const safeRegistrar = `
 export function registerWorkerAccessRoutes(app: {
   get(path: string, handler: () => void): void;
-}): void {
+}, input: object): void {
+  void input;
   app.get("/safe", () => undefined);
 }
 `;
@@ -1831,7 +1832,11 @@ export function registerWorkerAccessRoutes(app: {
     expect(wiringFlag(safeResult, "httpAppFetchMutationFree")).toBe(true);
 
     const unsafeRegistrar = `
-export function registerWorkerAccessRoutes(app: { fetch: unknown }): void {
+export function registerWorkerAccessRoutes(
+  app: { fetch: unknown },
+  input: object
+): void {
+  void input;
   (app as { fetch: unknown }).fetch = () => undefined;
 }
 `;
@@ -1853,16 +1858,62 @@ export function registerWorkerAccessRoutes(app: { fetch: unknown }): void {
 
   it("requires every route registrar call to be a direct unconditional app-factory statement", () => {
     const worker = workerWithRouteRegistrar().replace(
-      "  registerWorkerAccessRoutes(app);",
-      "  if (false) { registerWorkerAccessRoutes(app); }"
+      "  registerWorkerAccessRoutes(app, {});",
+      "  if (false) { registerWorkerAccessRoutes(app, {}); }"
     );
     const registrar = `
 export function registerWorkerAccessRoutes(app: {
   get(path: string, handler: () => void): void;
-}): void {
+}, input: object): void {
+  void input;
   app.get("/safe", () => undefined);
 }
 `;
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      worker,
+      runtimeGuardsSource,
+      workerConfigSource,
+      responsePrimitivesSource,
+      configPrimitivesSource,
+      bundleSourcesFor([
+        { path: "cloudflare/api-worker/accessRoutes.ts", source: registrar }
+      ], worker)
+    );
+
+    expect(result.status).toBe("failed");
+    expect(wiringFlag(result, "bundleRouteRegistrarOwnershipValid")).toBe(false);
+    expect(wiringFlag(result, "httpAppFetchMutationFree")).toBe(false);
+  });
+
+  it.each([
+    [
+      "a default parameter initializer",
+      `
+export function registerWorkerAccessRoutes(
+  app: { fetch: unknown },
+  input: object = ((app.fetch = () => undefined), {})
+): void {
+  void input;
+}
+`
+    ],
+    [
+      "the implicit arguments object",
+      `
+export function registerWorkerAccessRoutes(
+  app: { get(path: string, handler: () => void): void },
+  input: object
+): void {
+  void input;
+  app.get("/safe", () => undefined);
+  (arguments[0] as { fetch: unknown }).fetch = () => undefined;
+}
+`
+    ]
+  ])("rejects registrar app ownership through %s", (_surface, registrar) => {
+    const worker = workerWithRouteRegistrar();
     const result = checkSecretOwnership(
       apiConfig,
       edgeConfig,
@@ -1932,6 +1983,22 @@ export function registerWorkerAccessRoutes(app: {
     [
       "Headers constructor prototype replacement",
       "(new Headers()).constructor.prototype.set = () => undefined;"
+    ],
+    [
+      "computed Set constructor prototype replacement",
+      "const metaKey = \"constructor\"; " +
+        "(new Set() as any)[metaKey].prototype.has = () => true;"
+    ],
+    [
+      "dynamic Set constructor prototype replacement",
+      "function replaceSetOwner(metaKey: string): void { " +
+        "(new Set() as any)[metaKey].prototype.has = () => true; } " +
+        "replaceSetOwner(\"constructor\");"
+    ],
+    [
+      "destructured Headers constructor prototype replacement",
+      "const { constructor: HeadersOwner } = new Headers(); " +
+        "HeadersOwner.prototype.set = () => undefined;"
     ]
   ])("rejects bundle global mutation through %s", (_surface, mutation) => {
     const worker = `import "./api-worker/untrustedRuntime";\n${apiWorkerSource}`;
