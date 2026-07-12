@@ -546,15 +546,20 @@ export function loadConfig() {
       "./api-worker/responsePrimitives",
       "./api-worker/runtimeGuards",
       "./api-worker/workerConfig",
+      "createApiWorkerApp:construction",
+      "createApiWorkerApp:return",
       "createApiWorkerEntrypoint",
       "finalizedEarlyResponse",
       "hasForbiddenRuntimeBinding",
       "http:middlewarePriority",
+      "http:secureHeadersOwner",
       "loadConfig",
       "retryQueueBatch",
       "retryQueueBatch:observation",
       "retryQueueMessage",
-      "scheduleRequestObservation"
+      "scheduleRequestObservation",
+      "serviceName",
+      "workerEntrypoint:binding"
     ]);
   });
 
