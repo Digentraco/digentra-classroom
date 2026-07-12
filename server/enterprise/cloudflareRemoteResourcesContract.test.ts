@@ -15,9 +15,11 @@ type SecretContractResult = {
 };
 
 function checkSecretOwnership(
-  ...input: Parameters<typeof checkSecretConfigContract>
+  ...input: [unknown, unknown, string, string, string, string?]
 ): SecretContractResult {
-  return checkSecretConfigContract(...input) as unknown as SecretContractResult;
+  return (checkSecretConfigContract as unknown as (
+    ...args: unknown[]
+  ) => SecretContractResult)(...input);
 }
 
 const forbiddenSecretNames = [
@@ -54,8 +56,30 @@ const apiWorkerSource = `
 import { loadConfig, type ApiWorkerConfig } from "./api-worker/workerConfig";
 import { hasForbiddenRuntimeBinding } from "./api-worker/runtimeGuards";
 import { safeJson } from "./api-worker/responsePrimitives";
-declare function retryQueueBatch(...input: unknown[]): void;
-declare function finalizedEarlyResponse(...input: unknown[]): Response;
+declare const aiOutboxDispatchQueueName: string;
+declare function applyEnterpriseHeaders(...input: unknown[]): void;
+declare function isAllowedHost(...input: unknown[]): boolean;
+declare function requestIdFor(...input: unknown[]): string;
+declare function retryQueueMessage(...input: unknown[]): void;
+declare function scheduleRequestObservation(...input: unknown[]): void;
+function retryQueueBatch(batch, delaySeconds, reason) {
+  for (const message of batch.messages) {
+    retryQueueMessage(message, delaySeconds);
+  }
+  console.error(JSON.stringify({ error: reason, queue: batch.queue }));
+}
+function finalizedEarlyResponse(response, input) {
+  applyEnterpriseHeaders(response, input.config, input.requestId);
+  scheduleRequestObservation({
+    config: input.config,
+    context: input.context,
+    path: new URL(input.request.url).pathname,
+    requestId: input.requestId,
+    startedAt: input.startedAt,
+    status: response.status
+  });
+  return response;
+}
 async function handleAiOutboxDispatchQueueBatch(input) {
   let config: ApiWorkerConfig;
   try {
@@ -68,8 +92,28 @@ async function handleAiOutboxDispatchQueueBatch(input) {
     );
     return;
   }
+  if (!config.aiOutboxDispatchQueueConsumerEnabled) {
+    retryQueueBatch(
+      input.batch,
+      config.aiOutboxDispatchQueueRetryDelaySeconds,
+      "ai_outbox_dispatch_queue_consumer_disabled"
+    );
+    return;
+  }
+  if (input.batch.queue !== aiOutboxDispatchQueueName) {
+    retryQueueBatch(
+      input.batch,
+      config.aiOutboxDispatchQueueRetryDelaySeconds,
+      "ai_outbox_dispatch_queue_name_mismatch"
+    );
+    return;
+  }
   if (hasForbiddenRuntimeBinding(input.env)) {
-    retryQueueBatch(input.batch, 300, "forbidden_worker_secret_binding");
+    retryQueueBatch(
+      input.batch,
+      config.aiOutboxDispatchQueueRetryDelaySeconds,
+      "forbidden_worker_secret_binding"
+    );
     return;
   }
 }
@@ -77,13 +121,36 @@ function createApiWorkerApp() {
   const app = { use(...input: unknown[]) { void input; } };
   app.use("*", async (c, next) => {
     const config = loadConfig(c.env);
+    const requestId = requestIdFor(c.req.raw);
+    const startedAt = Date.now();
+    c.set("config", config);
+    c.set("requestId", requestId);
+    c.set("startedAt", startedAt);
+    if (!isAllowedHost(c.req.raw, config)) {
+      return finalizedEarlyResponse(
+        safeJson({ error: "host_not_allowed", success: false }, 421),
+        {
+          config,
+          context: c.executionCtx,
+          request: c.req.raw,
+          requestId,
+          startedAt
+        }
+      );
+    }
     if (hasForbiddenRuntimeBinding(c.env)) {
       return finalizedEarlyResponse(
         safeJson(
           { error: "forbidden_worker_secret_binding", success: false },
           503
         ),
-        { config }
+        {
+          config,
+          context: c.executionCtx,
+          request: c.req.raw,
+          requestId,
+          startedAt
+        }
       );
     }
     await next();
@@ -93,7 +160,17 @@ function createApiWorkerApp() {
 `;
 
 const runtimeGuardsSource = `
+type WorkerHostGuardConfig = {
+  allowedHosts: ReadonlySet<string>;
+  isProduction: boolean;
+};
 const forbiddenRuntimeBindings = ${JSON.stringify(forbiddenSecretNames)};
+export function isAllowedHost(request: Request, config: WorkerHostGuardConfig): boolean {
+  if (config.allowedHosts.size === 0) {
+    return !config.isProduction;
+  }
+  return config.allowedHosts.has(new URL(request.url).host);
+}
 export function hasForbiddenRuntimeBinding(env: object): boolean {
   const runtimeEnv = env as Record<string, unknown>;
   return forbiddenRuntimeBindings.some((key) => runtimeEnv[key] !== undefined);
@@ -106,6 +183,19 @@ export type ApiWorkerBindings = { ENTERPRISE_METRICS_ACCESS_TOKEN?: string };
 export type ApiWorkerConfig = { metricsAccessToken?: string };
 export function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
   return { metricsAccessToken: nonEmptyString(env.ENTERPRISE_METRICS_ACCESS_TOKEN) };
+}
+`;
+
+const responsePrimitivesSource = `
+export type WorkerSafeJsonStatus = 200 | 400 | 404 | 421 | 500 | 503;
+export function safeJson(
+  body: Record<string, unknown>,
+  status: WorkerSafeJsonStatus
+): Response {
+  return new Response(JSON.stringify(body), {
+    headers: { "Content-Type": "application/json; charset=utf-8" },
+    status
+  });
 }
 `;
 
@@ -342,8 +432,8 @@ export function loadConfig() {
         "import type { hasForbiddenRuntimeBinding }"
       )
       .replace(
-        "declare function retryQueueBatch",
-        "function loadConfig() { return {}; }\nfunction hasForbiddenRuntimeBinding() { return false; }\ndeclare function retryQueueBatch"
+        "declare function retryQueueMessage",
+        "function loadConfig() { return {}; }\nfunction hasForbiddenRuntimeBinding() { return false; }\ndeclare function retryQueueMessage"
       );
     expect(fakeWorkerSource).toContain("import type { loadConfig, ApiWorkerConfig }");
     expect(fakeWorkerSource).toContain("function loadConfig() { return {}; }");
