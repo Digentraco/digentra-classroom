@@ -1999,6 +1999,19 @@ export function registerWorkerAccessRoutes(
       "destructured Headers constructor prototype replacement",
       "const { constructor: HeadersOwner } = new Headers(); " +
         "HeadersOwner.prototype.set = () => undefined;"
+    ],
+    [
+      "assignment-destructured Headers constructor prototype replacement",
+      "let HeadersOwner: any; " +
+        "({ constructor: HeadersOwner } = new Headers()); " +
+        "HeadersOwner.prototype.set = () => undefined;"
+    ],
+    [
+      "computed assignment-destructured Set constructor prototype replacement",
+      "function replaceSetAssignmentOwner(metaKey: string): void { " +
+        "let SetOwner: any; ({ [metaKey]: SetOwner } = new Set()); " +
+        "SetOwner.prototype.has = () => true; } " +
+        "replaceSetAssignmentOwner(\"constructor\");"
     ]
   ])("rejects bundle global mutation through %s", (_surface, mutation) => {
     const worker = `import "./api-worker/untrustedRuntime";\n${apiWorkerSource}`;
