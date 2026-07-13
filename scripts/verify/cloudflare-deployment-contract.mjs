@@ -560,7 +560,7 @@ function checkDocsAndAutomation(
     "npm run smoke:cloudflare-api-worker-http-harness",
     "npm run verify:cloudflare-protected-deployment",
     "environment: cloudflare-production",
-    "npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name \"$CLOUDFLARE_WORKER_NAME\" --dry-run --outdir work/cloudflare-worker-dry-run",
+    "./node_modules/.bin/wrangler versions upload cloudflare/edge-router.ts --env production --name \"$CLOUDFLARE_WORKER_NAME\" --dry-run --outdir work/cloudflare-worker-dry-run",
     "DATABASE_MIGRATION_URL",
     "Run protected production readiness gate",
     "node scripts/verify/enterprise-production-readiness.mjs --include-postgres --include-audit --protected-release"

@@ -782,6 +782,7 @@ jobs:
     timeout-minutes: 120
     environment: cloudflare-production
     permissions:
+      actions: read
       contents: read
       deployments: read
     env:
@@ -795,9 +796,7 @@ jobs:
       CLOUDFLARE_PREVIOUS_WORKER_VERSION_ID: ${{ inputs.previous_worker_version_id }}
       CLOUDFLARE_PREVIOUS_API_WORKER_VERSION_ID: ${{ inputs.previous_api_worker_version_id }}
       CLOUDFLARE_CHANGE_TICKET: ${{ inputs.change_ticket }}
-      CLOUDFLARE_APPROVED_BY: ${{ github.triggering_actor }}
-      CLOUDFLARE_REVIEWED_BY: ${{ github.triggering_actor }}
-      CLOUDFLARE_REVIEWER_COUNT: ${{ vars.CLOUDFLARE_REVIEWER_COUNT }}
+      CLOUDFLARE_REQUIRED_REVIEWER_COUNT: ${{ vars.CLOUDFLARE_REVIEWER_COUNT }}
       CLOUDFLARE_API_WORKER_NAME: digentra-classroom-api-production
       CLOUDFLARE_ROUTE_HOST: ${{ vars.CLOUDFLARE_ROUTE_HOST }}
       CLOUDFLARE_ROUTE_PATTERN: ${{ vars.CLOUDFLARE_ROUTE_PATTERN }}
@@ -866,6 +865,7 @@ jobs:
       DB_RUNTIME_ROLE: digentra_app
       DB_STATEMENT_TIMEOUT_MS: "30000"
       DEPLOYMENT_TARGET: cloudflare-production
+      ENTERPRISE_AUTH_PROVIDER: clerk
       ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET: ${{ secrets.ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET }}
       ENTERPRISE_AI_OUTBOX_WEBHOOK_URL: ${{ vars.ENTERPRISE_AI_OUTBOX_WEBHOOK_URL }}
       ENTERPRISE_AI_WORKER_ENABLED: "true"
@@ -949,6 +949,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Attest lockfile-installed Wrangler
+        run: npm run verify:cloudflare-wrangler-lock
+
       - name: Set up Go for scanner CLIs
         uses: actions/setup-go@v5
         with:
@@ -968,16 +971,6 @@ jobs:
 
       - name: Verify Cloudflare Hyperdrive production config
         run: npm run verify:cloudflare-hyperdrive-live
-
-      - name: Sync Cloudflare API Worker runtime secrets
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ -z "${ENTERPRISE_METRICS_ACCESS_TOKEN:-}" ]]; then
-            echo "ENTERPRISE_METRICS_ACCESS_TOKEN is required for Cloudflare API Worker metrics protection." >&2
-            exit 1
-          fi
-          printf '%s' "$ENTERPRISE_METRICS_ACCESS_TOKEN" | WRANGLER_LOG=none npx wrangler@latest secret put ENTERPRISE_METRICS_ACCESS_TOKEN --config wrangler.api.jsonc --env production
 
       - name: Verify Cloudflare remote Worker and Queue resources
         run: npm run verify:cloudflare-remote-resources:env
@@ -1030,17 +1023,21 @@ jobs:
       - name: Run dependency audit
         run: npm run audit
 
+      - name: Resolve native GitHub environment approval provenance
+        if: env.CLOUDFLARE_APPROVAL_MODEL != 'external_signed_approval'
+        run: node scripts/deploy/resolve-github-environment-approvals.mjs
+
       - name: Run Wrangler API Worker production version dry-run
-        run: WRANGLER_LOG=none npx wrangler@latest versions upload --config wrangler.api.jsonc --env production --name "$CLOUDFLARE_API_WORKER_NAME" --dry-run --outdir work/cloudflare-api-worker-dry-run | tee work/cloudflare-api-worker-version-dry-run.log
+        run: WRANGLER_LOG=none ./node_modules/.bin/wrangler versions upload --config wrangler.api.jsonc --env production --name "$CLOUDFLARE_API_WORKER_NAME" --dry-run --outdir work/cloudflare-api-worker-dry-run | tee work/cloudflare-api-worker-version-dry-run.log
 
       - name: Capture Cloudflare API Worker versions before upload
-        run: WRANGLER_LOG=none npx wrangler@latest versions list --config wrangler.api.jsonc --env production --name "$CLOUDFLARE_API_WORKER_NAME" --json > work/cloudflare-api-worker-versions-before.json
+        run: WRANGLER_LOG=none ./node_modules/.bin/wrangler versions list --config wrangler.api.jsonc --env production --name "$CLOUDFLARE_API_WORKER_NAME" --json > work/cloudflare-api-worker-versions-before.json
 
       - name: Upload Cloudflare API Worker production version
-        run: WRANGLER_LOG=none npx wrangler@latest versions upload --config wrangler.api.jsonc --env production --name "$CLOUDFLARE_API_WORKER_NAME" --tag "$CLOUDFLARE_CHANGE_TICKET" --message "$CLOUDFLARE_CHANGE_TICKET protected api worker upload" --keep-vars --outdir work/cloudflare-api-worker-upload | tee work/cloudflare-api-worker-version-upload.log
+        run: WRANGLER_LOG=none ./node_modules/.bin/wrangler versions upload --config wrangler.api.jsonc --env production --name "$CLOUDFLARE_API_WORKER_NAME" --tag "$CLOUDFLARE_CHANGE_TICKET" --message "$CLOUDFLARE_CHANGE_TICKET protected api worker upload" --keep-vars --outdir work/cloudflare-api-worker-upload | tee work/cloudflare-api-worker-version-upload.log
 
       - name: Capture Cloudflare API Worker versions after upload
-        run: WRANGLER_LOG=none npx wrangler@latest versions list --config wrangler.api.jsonc --env production --name "$CLOUDFLARE_API_WORKER_NAME" --json > work/cloudflare-api-worker-versions-after.json
+        run: WRANGLER_LOG=none ./node_modules/.bin/wrangler versions list --config wrangler.api.jsonc --env production --name "$CLOUDFLARE_API_WORKER_NAME" --json > work/cloudflare-api-worker-versions-after.json
 
       - name: Resolve uploaded Cloudflare API Worker version id
         run: node scripts/deploy/resolve-cloudflare-worker-version-id.mjs --before=work/cloudflare-api-worker-versions-before.json --after=work/cloudflare-api-worker-versions-after.json --capture=work/cloudflare-api-worker-version-capture.json --github-env-name=CLOUDFLARE_API_WORKER_VERSION_ID
@@ -1049,16 +1046,16 @@ jobs:
         run: npm run verify:cloudflare-deployment
 
       - name: Run Wrangler production dry-run
-        run: WRANGLER_LOG=none npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name "$CLOUDFLARE_WORKER_NAME" --dry-run --outdir work/cloudflare-worker-dry-run | tee work/cloudflare-wrangler-dry-run.log
+        run: WRANGLER_LOG=none ./node_modules/.bin/wrangler versions upload cloudflare/edge-router.ts --env production --name "$CLOUDFLARE_WORKER_NAME" --dry-run --outdir work/cloudflare-worker-dry-run | tee work/cloudflare-wrangler-dry-run.log
 
       - name: Capture Cloudflare Worker versions before upload
-        run: WRANGLER_LOG=none npx wrangler@latest versions list --env production --name "$CLOUDFLARE_WORKER_NAME" --json > work/cloudflare-worker-versions-before.json
+        run: WRANGLER_LOG=none ./node_modules/.bin/wrangler versions list --env production --name "$CLOUDFLARE_WORKER_NAME" --json > work/cloudflare-worker-versions-before.json
 
       - name: Upload Cloudflare Worker production version
-        run: WRANGLER_LOG=none npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name "$CLOUDFLARE_WORKER_NAME" --tag "$CLOUDFLARE_CHANGE_TICKET" --message "$CLOUDFLARE_CHANGE_TICKET protected production upload" --keep-vars --outdir work/cloudflare-worker-upload | tee work/cloudflare-wrangler-version-upload.log
+        run: WRANGLER_LOG=none ./node_modules/.bin/wrangler versions upload cloudflare/edge-router.ts --env production --name "$CLOUDFLARE_WORKER_NAME" --tag "$CLOUDFLARE_CHANGE_TICKET" --message "$CLOUDFLARE_CHANGE_TICKET protected production upload" --keep-vars --outdir work/cloudflare-worker-upload | tee work/cloudflare-wrangler-version-upload.log
 
       - name: Capture Cloudflare Worker versions after upload
-        run: WRANGLER_LOG=none npx wrangler@latest versions list --env production --name "$CLOUDFLARE_WORKER_NAME" --json > work/cloudflare-worker-versions-after.json
+        run: WRANGLER_LOG=none ./node_modules/.bin/wrangler versions list --env production --name "$CLOUDFLARE_WORKER_NAME" --json > work/cloudflare-worker-versions-after.json
 
       - name: Resolve uploaded Cloudflare Worker version id
         run: node scripts/deploy/resolve-cloudflare-worker-version-id.mjs
@@ -1070,17 +1067,31 @@ jobs:
       - name: Run Cloudflare production approval gate
         run: npm run verify:cloudflare-approval-evidence:env
 
+      - name: Resolve signed external approval provenance
+        if: env.CLOUDFLARE_APPROVAL_MODEL == 'external_signed_approval'
+        run: node scripts/deploy/resolve-github-environment-approvals.mjs --external-evidence
+
+      - name: Sync Cloudflare API Worker runtime secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${ENTERPRISE_METRICS_ACCESS_TOKEN:-}" ]]; then
+            echo "ENTERPRISE_METRICS_ACCESS_TOKEN is required for Cloudflare API Worker metrics protection." >&2
+            exit 1
+          fi
+          printf '%s' "$ENTERPRISE_METRICS_ACCESS_TOKEN" | WRANGLER_LOG=none ./node_modules/.bin/wrangler secret put ENTERPRISE_METRICS_ACCESS_TOKEN --config wrangler.api.jsonc --env production
+
       - name: Deploy Cloudflare API Worker production version
-        run: WRANGLER_LOG=none npx wrangler@latest versions deploy "$CLOUDFLARE_API_WORKER_VERSION_ID@100" --config wrangler.api.jsonc --env production --name "$CLOUDFLARE_API_WORKER_NAME" --message "$CLOUDFLARE_CHANGE_TICKET protected api worker deploy" --yes
+        run: WRANGLER_LOG=none ./node_modules/.bin/wrangler versions deploy "$CLOUDFLARE_API_WORKER_VERSION_ID@100" --config wrangler.api.jsonc --env production --name "$CLOUDFLARE_API_WORKER_NAME" --message "$CLOUDFLARE_CHANGE_TICKET protected api worker deploy" --yes
 
       - name: Capture Cloudflare API Worker deployment status
-        run: WRANGLER_LOG=none npx wrangler@latest deployments status --config wrangler.api.jsonc --env production --name "$CLOUDFLARE_API_WORKER_NAME" --json > work/cloudflare-api-worker-deployment-status.json
+        run: WRANGLER_LOG=none ./node_modules/.bin/wrangler deployments status --config wrangler.api.jsonc --env production --name "$CLOUDFLARE_API_WORKER_NAME" --json > work/cloudflare-api-worker-deployment-status.json
 
       - name: Deploy Cloudflare Worker production version
-        run: WRANGLER_LOG=none npx wrangler@latest versions deploy "$CLOUDFLARE_WORKER_VERSION_ID@100" --env production --name "$CLOUDFLARE_WORKER_NAME" --message "$CLOUDFLARE_CHANGE_TICKET protected production deploy" --yes
+        run: WRANGLER_LOG=none ./node_modules/.bin/wrangler versions deploy "$CLOUDFLARE_WORKER_VERSION_ID@100" --env production --name "$CLOUDFLARE_WORKER_NAME" --message "$CLOUDFLARE_CHANGE_TICKET protected production deploy" --yes
 
       - name: Capture Cloudflare deployment status
-        run: WRANGLER_LOG=none npx wrangler@latest deployments status --env production --name "$CLOUDFLARE_WORKER_NAME" --json > work/cloudflare-deployment-status.json
+        run: WRANGLER_LOG=none ./node_modules/.bin/wrangler deployments status --env production --name "$CLOUDFLARE_WORKER_NAME" --json > work/cloudflare-deployment-status.json
 
       - name: Build Cloudflare protected deployment evidence
         run: node scripts/deploy/build-cloudflare-protected-deployment-evidence.mjs
@@ -1118,6 +1129,7 @@ jobs:
             work/cloudflare-worker-version-capture.json
             work/cloudflare-worker-versions-before.json
             work/cloudflare-worker-versions-after.json
+            work/cloudflare-wrangler-lock-report.json
             work/cloudflare-wrangler-dry-run.log
             work/cloudflare-wrangler-version-upload.log
             work/cloudflare-api-worker-contract-report.json

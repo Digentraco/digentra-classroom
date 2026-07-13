@@ -18,7 +18,13 @@ const apiWorkerVersionCaptureJsonPath = "work/cloudflare-api-worker-version-capt
 const dryRunLogPath = "work/cloudflare-wrangler-dry-run.log";
 const statusJsonPath = "work/cloudflare-deployment-status.json";
 const versionCaptureJsonPath = "work/cloudflare-worker-version-capture.json";
+const wranglerLockReportPath = "work/cloudflare-wrangler-lock-report.json";
 const requiredEnvKeys = [
+  "CLOUDFLARE_APPROVAL_GIT_COMMIT_SHA",
+  "CLOUDFLARE_APPROVAL_OBSERVED_AT",
+  "CLOUDFLARE_APPROVAL_RUN_ATTEMPT",
+  "CLOUDFLARE_APPROVAL_RUN_ID",
+  "CLOUDFLARE_APPROVAL_TRIGGERING_ACTOR",
   "CLOUDFLARE_APPROVED_BY",
   "CLOUDFLARE_API_WORKER_NAME",
   "CLOUDFLARE_API_WORKER_VERSION_ID",
@@ -26,12 +32,17 @@ const requiredEnvKeys = [
   "CLOUDFLARE_PREVIOUS_API_WORKER_VERSION_ID",
   "CLOUDFLARE_PREVIOUS_WORKER_VERSION_ID",
   "CLOUDFLARE_REVIEWER_COUNT",
+  "CLOUDFLARE_REVIEWED_BY",
+  "CLOUDFLARE_REVIEW_SOURCE",
   "CLOUDFLARE_ROUTE_PATTERN",
   "CLOUDFLARE_WORKER_NAME",
   "CLOUDFLARE_WORKER_VERSION_ID",
   "CLOUDFLARE_ZONE_ID_SHA256",
   "CLOUDFLARE_ZONE_NAME",
-  "GITHUB_SHA"
+  "GITHUB_RUN_ATTEMPT",
+  "GITHUB_RUN_ID",
+  "GITHUB_SHA",
+  "WRANGLER_VERSION"
 ];
 
 function requireEnv(key) {
@@ -144,9 +155,42 @@ async function main() {
   const approvalEvidence = selectedApprovalModel === "external_signed_approval"
     ? await hashFile(approvalEvidencePath())
     : undefined;
+  const approvalGitCommitSha = requireEnv("CLOUDFLARE_APPROVAL_GIT_COMMIT_SHA");
+  const approvalRunAttempt = requireEnv("CLOUDFLARE_APPROVAL_RUN_ATTEMPT");
+  const approvalRunId = requireEnv("CLOUDFLARE_APPROVAL_RUN_ID");
+  const gitCommitSha = requireEnv("GITHUB_SHA");
+  const githubRunAttempt = requireEnv("GITHUB_RUN_ATTEMPT");
+  const githubRunId = requireEnv("GITHUB_RUN_ID");
+  const reviewedBy = requireEnv("CLOUDFLARE_REVIEWED_BY")
+    .split(",")
+    .map((identity) => identity.trim())
+    .filter(Boolean);
+  const reviewerCount = Number(requireEnv("CLOUDFLARE_REVIEWER_COUNT"));
+  const reviewSource = requireEnv("CLOUDFLARE_REVIEW_SOURCE");
+  const expectedReviewSource = selectedApprovalModel === "external_signed_approval"
+    ? "external_signed_approval_evidence"
+    : "github_actions_workflow_run_review_history";
+
+  if (
+    approvalGitCommitSha !== gitCommitSha ||
+    approvalRunAttempt !== githubRunAttempt ||
+    approvalRunId !== githubRunId
+  ) {
+    throw new Error("Cloudflare approval provenance is not bound to the current workflow run.");
+  }
+  if (
+    !Number.isInteger(reviewerCount) ||
+    reviewerCount < 1 ||
+    reviewedBy.length !== reviewerCount ||
+    reviewSource !== expectedReviewSource
+  ) {
+    throw new Error("Cloudflare approval reviewer provenance is invalid.");
+  }
+
+  const wranglerLockReport = await hashFile(wranglerLockReportPath);
   const manifest = {
     approvals: {
-      approvedAt: now.toISOString(),
+      approvalObservedAt: requireEnv("CLOUDFLARE_APPROVAL_OBSERVED_AT"),
       approvedBy: requireEnv("CLOUDFLARE_APPROVED_BY"),
       approvalModel: selectedApprovalModel,
       changeTicket: requireEnv("CLOUDFLARE_CHANGE_TICKET"),
@@ -157,9 +201,15 @@ async function main() {
           }
         : {}),
       githubEnvironment: "cloudflare-production",
+      gitCommitSha: approvalGitCommitSha,
       preventSelfReview: true,
       requiredReviewers: true,
-      reviewerCount: Number(requireEnv("CLOUDFLARE_REVIEWER_COUNT"))
+      reviewedBy,
+      reviewerCount,
+      reviewSource,
+      triggeringActor: requireEnv("CLOUDFLARE_APPROVAL_TRIGGERING_ACTOR"),
+      workflowRunAttempt: approvalRunAttempt,
+      workflowRunId: approvalRunId
     },
     environment: {
       apiWorkerName,
@@ -173,19 +223,19 @@ async function main() {
     },
     expiresAt: new Date(now.getTime() + 7 * 24 * 60 * 60_000).toISOString(),
     generatedAt: now.toISOString(),
-    gitCommitSha: requireEnv("GITHUB_SHA"),
+    gitCommitSha,
     releaseId: `cloudflare_release_${runId}_${runAttempt}`,
     rollback: {
       apiPreviousVersionId: previousApiWorkerVersionId,
       apiRollbackCommand:
-        `npx wrangler@latest rollback ${previousApiWorkerVersionId} --config wrangler.api.jsonc --env production --name ${apiWorkerName} --message cloudflare-production-api-worker-rollback`,
+        `./node_modules/.bin/wrangler rollback ${previousApiWorkerVersionId} --config wrangler.api.jsonc --env production --name ${apiWorkerName} --message cloudflare-production-api-worker-rollback`,
       apiWorkerTrafficSwitch: {
         activeVersionIdBeforeDeploy: previousApiWorkerVersionId,
         candidateVersionId: apiWorkerVersionId,
         productionRoutePattern: requireEnv("CLOUDFLARE_ROUTE_PATTERN"),
         rollbackVerificationCommand: "npm run verify:cloudflare-live-edge-evidence:env",
         statusCommand:
-          `npx wrangler@latest deployments status --config wrangler.api.jsonc --env production --name ${apiWorkerName} --json`,
+          `./node_modules/.bin/wrangler deployments status --config wrangler.api.jsonc --env production --name ${apiWorkerName} --json`,
         statusJson: apiWorkerStatusJson,
         strategy: "cloudflare_api_worker_blue_green_version_promotion"
       },
@@ -210,7 +260,7 @@ async function main() {
       },
       previousVersionId,
       rollbackCommand:
-        `npx wrangler@latest rollback ${previousVersionId} --name ${workerName} --message cloudflare-production-rollback`,
+        `./node_modules/.bin/wrangler rollback ${previousVersionId} --name ${workerName} --message cloudflare-production-rollback`,
       runbookPath: "docs/enterprise-cloudflare-production.md",
       smokeTests: {
         postRollbackCommands: [
@@ -235,7 +285,7 @@ async function main() {
         candidateVersionId: workerVersionId,
         productionRoutePattern: requireEnv("CLOUDFLARE_ROUTE_PATTERN"),
         rollbackVerificationCommand: "npm run verify:cloudflare-live-edge-evidence:env",
-        statusCommand: `npx wrangler@latest deployments status --env production --name ${workerName} --json`,
+        statusCommand: `./node_modules/.bin/wrangler deployments status --env production --name ${workerName} --json`,
         statusJson,
         strategy: "cloudflare_worker_blue_green_version_promotion"
       }
@@ -258,7 +308,8 @@ async function main() {
       "work/enterprise-database-promotion-evidence-report.json",
       "work/database-operations-evidence-archive-report.json",
       "work/enterprise-signed-artifacts-report.json",
-      "work/enterprise-secops-provenance-report.json"
+      "work/enterprise-secops-provenance-report.json",
+      wranglerLockReportPath
     ],
     apiWorkerVersion: {
       bundleBytes: apiWorkerBundle.bytes,
@@ -282,20 +333,24 @@ async function main() {
         "npm run verify:cloudflare-deployment && npm run verify:cloudflare-api-worker && npm run verify:cloudflare-api-worker-domain-ownership:analyze && npm run verify:cloudflare-hyperdrive-live",
       checkPassed: true,
       deployCommand:
-        `npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name ${workerName} --dry-run --outdir work/cloudflare-worker-dry-run`,
+        `./node_modules/.bin/wrangler versions upload cloudflare/edge-router.ts --env production --name ${workerName} --dry-run --outdir work/cloudflare-worker-dry-run`,
       apiWorkerDryRunBundlePath: "work/cloudflare-api-worker-dry-run",
       apiWorkerDryRunCommand:
-        `npx wrangler@latest versions upload --config wrangler.api.jsonc --env production --name ${apiWorkerName} --dry-run --outdir work/cloudflare-api-worker-dry-run`,
+        `./node_modules/.bin/wrangler versions upload --config wrangler.api.jsonc --env production --name ${apiWorkerName} --dry-run --outdir work/cloudflare-api-worker-dry-run`,
       apiWorkerDryRunLogPath,
       apiWorkerStatusCommand:
-        `npx wrangler@latest deployments status --config wrangler.api.jsonc --env production --name ${apiWorkerName} --json`,
+        `./node_modules/.bin/wrangler deployments status --config wrangler.api.jsonc --env production --name ${apiWorkerName} --json`,
       apiWorkerStatusJsonPath,
       dryRunBundlePath: "work/cloudflare-worker-dry-run",
       dryRunLogPath,
       dryRunPassed: true,
-      statusCommand: `npx wrangler@latest deployments status --env production --name ${workerName} --json`,
+      statusCommand: `./node_modules/.bin/wrangler deployments status --env production --name ${workerName} --json`,
       statusJsonPath,
-      version: process.env.WRANGLER_VERSION?.trim() || "4.0.0"
+      binaryPath: "./node_modules/.bin/wrangler",
+      dependencySpecifier: requireEnv("WRANGLER_VERSION"),
+      installationMode: "npm_ci_lockfile",
+      supplyChainReport: wranglerLockReport,
+      version: requireEnv("WRANGLER_VERSION")
     }
   };
 

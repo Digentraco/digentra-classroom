@@ -70,6 +70,30 @@ describe("production current-env workflow policy", () => {
     );
   });
 
+  it("rejects a protected production job that does not select Clerk as its auth provider", async () => {
+    const source = await readWorkflowSource();
+    const workflowSource = source.includes("      ENTERPRISE_AUTH_PROVIDER: clerk\n")
+      ? source
+      : source.replace(
+          "      CLERK_JWKS_URL: ${{ vars.DIGENTRA_CLASSROOM_CLERK_JWKS_URL }}",
+          [
+            "      ENTERPRISE_AUTH_PROVIDER: clerk",
+            "      CLERK_JWKS_URL: ${{ vars.DIGENTRA_CLASSROOM_CLERK_JWKS_URL }}"
+          ].join("\n")
+        );
+    const missingProviderSource = workflowSource.replace(
+      "      ENTERPRISE_AUTH_PROVIDER: clerk\n",
+      ""
+    );
+
+    const validation = validateProductionCurrentEnvWorkflowSource(missingProviderSource);
+
+    expect(validation.valid).toBe(false);
+    expect(validation.missingLiteralMappings).toContain(
+      "cloudflare-protected-deployment:ENTERPRISE_AUTH_PROVIDER=clerk"
+    );
+  });
+
   it("rejects a production deploy job that skips the current-env gate", async () => {
     const workflowSource = (await readWorkflowSource()).replace(
       "run: npm run verify:enterprise-production-config:env",

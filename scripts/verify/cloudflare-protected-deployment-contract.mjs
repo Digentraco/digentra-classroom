@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { parse as parseYaml } from "yaml";
 
 const rootDir = process.cwd();
 const packagePath = path.join(rootDir, "package.json");
@@ -13,6 +14,18 @@ const approvalEvidenceWriterPath = path.join(
   "scripts",
   "deploy",
   "write-cloudflare-approval-evidence.mjs"
+);
+const approvalProvenanceResolverPath = path.join(
+  rootDir,
+  "scripts",
+  "deploy",
+  "resolve-github-environment-approvals.mjs"
+);
+const wranglerAttestorPath = path.join(
+  rootDir,
+  "scripts",
+  "deploy",
+  "attest-locked-wrangler.mjs"
 );
 const reportPath = path.join(rootDir, "work", "cloudflare-protected-deployment-report.json");
 const defaultEvidencePath = path.join(
@@ -31,6 +44,7 @@ const requiredWorkflowTokens = [
   "previous_api_worker_version_id:",
   "cloudflare-protected-deployment:",
   "environment: cloudflare-production",
+  "actions: read",
   "deployments: read",
   "GH_TOKEN: ${{ github.token }}",
   "CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}",
@@ -41,6 +55,7 @@ const requiredWorkflowTokens = [
   "CLOUDFLARE_APPROVAL_EVIDENCE_JSON: ${{ secrets.CLOUDFLARE_PRODUCTION_APPROVAL_EVIDENCE_JSON }}",
   "CLOUDFLARE_APPROVAL_SIGNING_PUBLIC_KEY: ${{ vars.CLOUDFLARE_APPROVAL_SIGNING_PUBLIC_KEY }}",
   "CLOUDFLARE_ROUTE_HOST: ${{ vars.CLOUDFLARE_ROUTE_HOST }}",
+  "CLOUDFLARE_REQUIRED_REVIEWER_COUNT: ${{ vars.CLOUDFLARE_REVIEWER_COUNT }}",
   "CLOUDFLARE_ZONE_ID: ${{ vars.CLOUDFLARE_ZONE_ID }}",
   "ENTERPRISE_METRICS_ACCESS_TOKEN: ${{ secrets.ENTERPRISE_METRICS_ACCESS_TOKEN }}",
   "REQUIRE_CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE: \"true\"",
@@ -49,31 +64,37 @@ const requiredWorkflowTokens = [
   "npm run verify:cloudflare-api-worker",
   "npm run verify:cloudflare-api-worker-domain-ownership:analyze",
   "npm run verify:cloudflare-hyperdrive-live",
+  "npm run verify:cloudflare-wrangler-lock",
   "Sync Cloudflare API Worker runtime secrets",
-  "printf '%s' \"$ENTERPRISE_METRICS_ACCESS_TOKEN\" | WRANGLER_LOG=none npx wrangler@latest secret put ENTERPRISE_METRICS_ACCESS_TOKEN --config wrangler.api.jsonc --env production",
+  "printf '%s' \"$ENTERPRISE_METRICS_ACCESS_TOKEN\" | WRANGLER_LOG=none ./node_modules/.bin/wrangler secret put ENTERPRISE_METRICS_ACCESS_TOKEN --config wrangler.api.jsonc --env production",
   "npm run verify:cloudflare-remote-resources:env",
   "npm run verify:enterprise-production-config:env",
   "Run protected production readiness gate",
   "node scripts/verify/enterprise-production-readiness.mjs --include-postgres --include-audit --protected-release",
+  "npm run test:unit",
+  "npm run smoke:enterprise",
+  "npm run audit",
+  "node scripts/deploy/resolve-github-environment-approvals.mjs",
+  "node scripts/deploy/resolve-github-environment-approvals.mjs --external-evidence",
   "Materialize Cloudflare production approval evidence",
   "npm run cloudflare:approval-evidence:write",
   "Run Cloudflare production approval gate",
   "npm run verify:cloudflare-approval-evidence:env",
-  "npx wrangler@latest versions upload --config wrangler.api.jsonc --env production --name \"$CLOUDFLARE_API_WORKER_NAME\" --dry-run --outdir work/cloudflare-api-worker-dry-run",
-  "npx wrangler@latest versions list --config wrangler.api.jsonc --env production --name \"$CLOUDFLARE_API_WORKER_NAME\" --json > work/cloudflare-api-worker-versions-before.json",
-  "npx wrangler@latest versions upload --config wrangler.api.jsonc --env production --name \"$CLOUDFLARE_API_WORKER_NAME\" --tag \"$CLOUDFLARE_CHANGE_TICKET\"",
-  "npx wrangler@latest versions list --config wrangler.api.jsonc --env production --name \"$CLOUDFLARE_API_WORKER_NAME\" --json > work/cloudflare-api-worker-versions-after.json",
+  "./node_modules/.bin/wrangler versions upload --config wrangler.api.jsonc --env production --name \"$CLOUDFLARE_API_WORKER_NAME\" --dry-run --outdir work/cloudflare-api-worker-dry-run",
+  "./node_modules/.bin/wrangler versions list --config wrangler.api.jsonc --env production --name \"$CLOUDFLARE_API_WORKER_NAME\" --json > work/cloudflare-api-worker-versions-before.json",
+  "./node_modules/.bin/wrangler versions upload --config wrangler.api.jsonc --env production --name \"$CLOUDFLARE_API_WORKER_NAME\" --tag \"$CLOUDFLARE_CHANGE_TICKET\"",
+  "./node_modules/.bin/wrangler versions list --config wrangler.api.jsonc --env production --name \"$CLOUDFLARE_API_WORKER_NAME\" --json > work/cloudflare-api-worker-versions-after.json",
   "node scripts/deploy/resolve-cloudflare-worker-version-id.mjs --before=work/cloudflare-api-worker-versions-before.json --after=work/cloudflare-api-worker-versions-after.json --capture=work/cloudflare-api-worker-version-capture.json --github-env-name=CLOUDFLARE_API_WORKER_VERSION_ID",
-  "npx wrangler@latest versions deploy \"$CLOUDFLARE_API_WORKER_VERSION_ID@100\" --config wrangler.api.jsonc --env production --name \"$CLOUDFLARE_API_WORKER_NAME\"",
-  "npx wrangler@latest deployments status --config wrangler.api.jsonc --env production --name \"$CLOUDFLARE_API_WORKER_NAME\" --json",
-  "npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name \"$CLOUDFLARE_WORKER_NAME\" --dry-run --outdir work/cloudflare-worker-dry-run",
-  "npx wrangler@latest versions list --env production --name \"$CLOUDFLARE_WORKER_NAME\" --json > work/cloudflare-worker-versions-before.json",
-  "npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name \"$CLOUDFLARE_WORKER_NAME\" --tag \"$CLOUDFLARE_CHANGE_TICKET\"",
-  "npx wrangler@latest versions list --env production --name \"$CLOUDFLARE_WORKER_NAME\" --json > work/cloudflare-worker-versions-after.json",
+  "./node_modules/.bin/wrangler versions deploy \"$CLOUDFLARE_API_WORKER_VERSION_ID@100\" --config wrangler.api.jsonc --env production --name \"$CLOUDFLARE_API_WORKER_NAME\"",
+  "./node_modules/.bin/wrangler deployments status --config wrangler.api.jsonc --env production --name \"$CLOUDFLARE_API_WORKER_NAME\" --json",
+  "./node_modules/.bin/wrangler versions upload cloudflare/edge-router.ts --env production --name \"$CLOUDFLARE_WORKER_NAME\" --dry-run --outdir work/cloudflare-worker-dry-run",
+  "./node_modules/.bin/wrangler versions list --env production --name \"$CLOUDFLARE_WORKER_NAME\" --json > work/cloudflare-worker-versions-before.json",
+  "./node_modules/.bin/wrangler versions upload cloudflare/edge-router.ts --env production --name \"$CLOUDFLARE_WORKER_NAME\" --tag \"$CLOUDFLARE_CHANGE_TICKET\"",
+  "./node_modules/.bin/wrangler versions list --env production --name \"$CLOUDFLARE_WORKER_NAME\" --json > work/cloudflare-worker-versions-after.json",
   "node scripts/deploy/resolve-cloudflare-worker-version-id.mjs",
-  "npx wrangler@latest versions deploy \"$CLOUDFLARE_WORKER_VERSION_ID@100\" --env production --name \"$CLOUDFLARE_WORKER_NAME\"",
+  "./node_modules/.bin/wrangler versions deploy \"$CLOUDFLARE_WORKER_VERSION_ID@100\" --env production --name \"$CLOUDFLARE_WORKER_NAME\"",
   "npm run deploy:cloudflare-api:dry-run",
-  "npx wrangler@latest deployments status --env production --name \"$CLOUDFLARE_WORKER_NAME\" --json",
+  "./node_modules/.bin/wrangler deployments status --env production --name \"$CLOUDFLARE_WORKER_NAME\" --json",
   "npm run cloudflare:live-edge:evidence:collect",
   "npm run verify:cloudflare-live-edge-evidence:env",
   "Download production database release evidence packet",
@@ -104,7 +125,8 @@ const requiredSourceReports = [
   "work/enterprise-database-promotion-evidence-report.json",
   "work/database-operations-evidence-archive-report.json",
   "work/enterprise-signed-artifacts-report.json",
-  "work/enterprise-secops-provenance-report.json"
+  "work/enterprise-secops-provenance-report.json",
+  "work/cloudflare-wrangler-lock-report.json"
 ];
 const requiredPrePromotionSmokeCommands = [
   "npm run verify:cloudflare-deployment",
@@ -352,27 +374,27 @@ function isWranglerVersion(value) {
 }
 
 function expectedWranglerDryRunCommand(workerName) {
-  return `npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name ${workerName} --dry-run --outdir work/cloudflare-worker-dry-run`;
+  return `./node_modules/.bin/wrangler versions upload cloudflare/edge-router.ts --env production --name ${workerName} --dry-run --outdir work/cloudflare-worker-dry-run`;
 }
 
 function expectedWranglerStatusCommand(workerName) {
-  return `npx wrangler@latest deployments status --env production --name ${workerName} --json`;
+  return `./node_modules/.bin/wrangler deployments status --env production --name ${workerName} --json`;
 }
 
 function expectedWranglerApiWorkerDryRunCommand(workerName) {
-  return `npx wrangler@latest versions upload --config wrangler.api.jsonc --env production --name ${workerName} --dry-run --outdir work/cloudflare-api-worker-dry-run`;
+  return `./node_modules/.bin/wrangler versions upload --config wrangler.api.jsonc --env production --name ${workerName} --dry-run --outdir work/cloudflare-api-worker-dry-run`;
 }
 
 function expectedWranglerApiWorkerStatusCommand(workerName) {
-  return `npx wrangler@latest deployments status --config wrangler.api.jsonc --env production --name ${workerName} --json`;
+  return `./node_modules/.bin/wrangler deployments status --config wrangler.api.jsonc --env production --name ${workerName} --json`;
 }
 
 function expectedWranglerRollbackCommand(previousVersionId, workerName) {
-  return `npx wrangler@latest rollback ${previousVersionId} --name ${workerName} --message cloudflare-production-rollback`;
+  return `./node_modules/.bin/wrangler rollback ${previousVersionId} --name ${workerName} --message cloudflare-production-rollback`;
 }
 
 function expectedWranglerApiWorkerRollbackCommand(previousVersionId, workerName) {
-  return `npx wrangler@latest rollback ${previousVersionId} --config wrangler.api.jsonc --env production --name ${workerName} --message cloudflare-production-api-worker-rollback`;
+  return `./node_modules/.bin/wrangler rollback ${previousVersionId} --config wrangler.api.jsonc --env production --name ${workerName} --message cloudflare-production-api-worker-rollback`;
 }
 
 function expectedRollbackTrafficSwitch(trafficSwitch, { environment, rollback, version, wrangler }) {
@@ -830,8 +852,122 @@ export function cloudflareProtectedDeploymentEvidenceRequired(env = process.env,
 
 export function validateCloudflareProtectedDeploymentWorkflow(workflow) {
   const missing = requiredWorkflowTokens.filter((token) => !workflow?.includes(token));
-  const secretSyncIndex = workflow?.indexOf("Sync Cloudflare API Worker runtime secrets") ?? -1;
-  const remoteResourceGateIndex = workflow?.indexOf("npm run verify:cloudflare-remote-resources:env") ?? -1;
+  let protectedJob;
+
+  try {
+    const parsedWorkflow = parseYaml(workflow ?? "");
+    protectedJob = parsedWorkflow?.jobs?.["cloudflare-protected-deployment"];
+  } catch {
+    missing.push("cloudflare_workflow_yaml_invalid");
+  }
+
+  const protectedSteps = Array.isArray(protectedJob?.steps) ? protectedJob.steps : [];
+  const runCommands = protectedSteps.map((step) =>
+    isRecord(step) && typeof step.run === "string" ? step.run : ""
+  );
+  const firstRunIndex = (fragment) => runCommands.findIndex((command) => command.includes(fragment));
+  const remoteMutationIndexes = runCommands
+    .map((command, index) => ({ command, index }))
+    .filter(({ command }) => {
+      if (!/\bwrangler(?:@[^\s]+)?\b/u.test(command)) {
+        return false;
+      }
+
+      return (
+        /\bsecret\s+put\b/u.test(command) ||
+        /\bversions\s+deploy\b/u.test(command) ||
+        /\brollback\b/u.test(command) ||
+        (/\bversions\s+upload\b/u.test(command) && !command.includes("--dry-run"))
+      );
+    })
+    .map(({ index }) => index);
+  const firstRemoteMutationIndex = remoteMutationIndexes.length
+    ? Math.min(...remoteMutationIndexes)
+    : -1;
+  const requiredReadOnlyGateFragments = [
+    "npm run verify:cloudflare-remote-resources:env",
+    "npm run verify:enterprise-signed-artifacts",
+    "npm run verify:enterprise-production-config:env",
+    "npm run test:unit",
+    "npm run smoke:enterprise",
+    "node scripts/verify/enterprise-production-readiness.mjs --include-postgres --include-audit --protected-release",
+    "npm run audit"
+  ];
+  const readOnlyGateIndexes = requiredReadOnlyGateFragments.map(firstRunIndex);
+  const nativeApprovalResolverIndex = runCommands.findIndex(
+    (command) =>
+      command.trim() === "node scripts/deploy/resolve-github-environment-approvals.mjs"
+  );
+  const externalApprovalResolverIndex = firstRunIndex(
+    "node scripts/deploy/resolve-github-environment-approvals.mjs --external-evidence"
+  );
+  const productionApprovalGateIndex = firstRunIndex(
+    "npm run verify:cloudflare-approval-evidence:env"
+  );
+  const secretRotationIndex = runCommands.findIndex((command) =>
+    /\bsecret\s+put\s+ENTERPRISE_METRICS_ACCESS_TOKEN\b/u.test(command)
+  );
+  const wranglerAttestationIndex = firstRunIndex(
+    "npm run verify:cloudflare-wrangler-lock"
+  );
+  const firstDirectWranglerIndex = runCommands.findIndex((command) =>
+    command.includes("./node_modules/.bin/wrangler") || /\bnpx\s+wrangler(?:@[^\s]+)?\b/u.test(command)
+  );
+
+  if (
+    firstRemoteMutationIndex !== -1 &&
+    readOnlyGateIndexes.some(
+      (gateIndex) => gateIndex === -1 || gateIndex > firstRemoteMutationIndex
+    )
+  ) {
+    missing.push("cloudflare_remote_mutation_before_read_only_release_gates");
+  }
+  if (runCommands.some((command) => /\bnpx\s+wrangler(?:@[^\s]+)?\b/u.test(command))) {
+    missing.push("cloudflare_floating_wrangler_execution_forbidden");
+  }
+  if (
+    wranglerAttestationIndex === -1 ||
+    (firstDirectWranglerIndex !== -1 && wranglerAttestationIndex > firstDirectWranglerIndex)
+  ) {
+    missing.push("cloudflare_wrangler_lock_attestation_before_execution_required");
+  }
+  if (nativeApprovalResolverIndex === -1) {
+    missing.push("cloudflare_approval_review_history_resolution_required");
+  }
+  if (
+    secretRotationIndex !== -1 &&
+    (productionApprovalGateIndex === -1 || secretRotationIndex < productionApprovalGateIndex)
+  ) {
+    missing.push("cloudflare_secret_rotation_after_approval_gate_required");
+  }
+  if (
+    secretRotationIndex !== -1 &&
+    (externalApprovalResolverIndex === -1 || secretRotationIndex < externalApprovalResolverIndex)
+  ) {
+    missing.push("cloudflare_external_approval_resolution_before_secret_rotation_required");
+  }
+  if (
+    firstRemoteMutationIndex !== -1 &&
+    (nativeApprovalResolverIndex === -1 || nativeApprovalResolverIndex > firstRemoteMutationIndex)
+  ) {
+    missing.push("cloudflare_approval_resolution_before_remote_mutation_required");
+  }
+  if (protectedJob?.permissions?.actions !== "read") {
+    missing.push("cloudflare_workflow_actions_read_permission_required");
+  }
+  if (
+    protectedJob?.env?.CLOUDFLARE_REQUIRED_REVIEWER_COUNT !==
+      "${{ vars.CLOUDFLARE_REVIEWER_COUNT }}"
+  ) {
+    missing.push("cloudflare_required_reviewer_count_policy_mapping_required");
+  }
+  if (
+    protectedJob?.env?.CLOUDFLARE_APPROVED_BY !== undefined ||
+    protectedJob?.env?.CLOUDFLARE_REVIEWED_BY !== undefined ||
+    protectedJob?.env?.CLOUDFLARE_REVIEWER_COUNT !== undefined
+  ) {
+    missing.push("cloudflare_static_approval_attribution_forbidden");
+  }
   const approvalGateIndex =
     workflow?.indexOf("npm run verify:cloudflare-approval-evidence:env") ?? -1;
   const approvalMaterializeIndex =
@@ -839,23 +975,16 @@ export function validateCloudflareProtectedDeploymentWorkflow(workflow) {
   const apiWorkerResolveIndex =
     workflow?.indexOf("node scripts/deploy/resolve-cloudflare-worker-version-id.mjs --before=work/cloudflare-api-worker-versions-before.json --after=work/cloudflare-api-worker-versions-after.json --capture=work/cloudflare-api-worker-version-capture.json --github-env-name=CLOUDFLARE_API_WORKER_VERSION_ID") ?? -1;
   const apiWorkerDeployIndex =
-    workflow?.indexOf("npx wrangler@latest versions deploy \"$CLOUDFLARE_API_WORKER_VERSION_ID@100\"") ?? -1;
+    workflow?.indexOf("./node_modules/.bin/wrangler versions deploy \"$CLOUDFLARE_API_WORKER_VERSION_ID@100\"") ?? -1;
   const edgeWorkerUploadIndex =
-    workflow?.indexOf("npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name \"$CLOUDFLARE_WORKER_NAME\" --dry-run") ?? -1;
+    workflow?.indexOf("./node_modules/.bin/wrangler versions upload cloudflare/edge-router.ts --env production --name \"$CLOUDFLARE_WORKER_NAME\" --dry-run") ?? -1;
   const edgeWorkerResolveIndex =
     workflow?.indexOf("Resolve uploaded Cloudflare Worker version id") ?? -1;
   const edgeWorkerDeployIndex =
-    workflow?.indexOf("npx wrangler@latest versions deploy \"$CLOUDFLARE_WORKER_VERSION_ID@100\"") ?? -1;
+    workflow?.indexOf("./node_modules/.bin/wrangler versions deploy \"$CLOUDFLARE_WORKER_VERSION_ID@100\"") ?? -1;
   const evidenceBuildIndex =
     workflow?.indexOf("node scripts/deploy/build-cloudflare-protected-deployment-evidence.mjs") ?? -1;
 
-  if (
-    secretSyncIndex === -1 ||
-    remoteResourceGateIndex === -1 ||
-    secretSyncIndex > remoteResourceGateIndex
-  ) {
-    missing.push("cloudflare_worker_secret_sync_before_remote_resource_gate");
-  }
   if (
     apiWorkerDeployIndex === -1 ||
     edgeWorkerUploadIndex === -1 ||
@@ -957,6 +1086,9 @@ export function validateCloudflareProtectedDeploymentManifest(manifest, options 
 
   const approvals = manifest?.approvals;
   const approvalModel = approvals?.approvalModel ?? "github_environment_required_reviewers";
+  const reviewedBy = Array.isArray(approvals?.reviewedBy) ? approvals.reviewedBy : [];
+  const uniqueReviewedBy = [...new Set(reviewedBy)];
+  const approvalReviewSource = approvals?.reviewSource;
   if (
     !isRecord(approvals) ||
     approvals.githubEnvironment !== "cloudflare-production" ||
@@ -967,9 +1099,46 @@ export function validateCloudflareProtectedDeploymentManifest(manifest, options 
     approvals.preventSelfReview !== true ||
     !nonEmptyString(approvals.approvedBy) ||
     !hasChangeTicket(approvals.changeTicket) ||
-    !isNotFutureTimestamp(approvals.approvedAt, now)
+    !isNotFutureTimestamp(approvals.approvalObservedAt, now) ||
+    reviewedBy.length !== approvals.reviewerCount ||
+    uniqueReviewedBy.length !== reviewedBy.length ||
+    reviewedBy.some((identity) => !nonEmptyString(identity) || identity.length > 160) ||
+    approvals.approvedBy !== reviewedBy.join(",") ||
+    !nonEmptyString(approvals.triggeringActor)
   ) {
     violations.push("cloudflare_deployment_protected_approval_required");
+  }
+  if (
+    approvals?.gitCommitSha !== manifest?.gitCommitSha ||
+    (options.expectedGitCommitSha && approvals?.gitCommitSha !== options.expectedGitCommitSha)
+  ) {
+    violations.push("cloudflare_deployment_approval_commit_binding_required");
+  }
+  if (
+    !/^[1-9]\d*$/u.test(String(approvals?.workflowRunId ?? "")) ||
+    !/^[1-9]\d*$/u.test(String(approvals?.workflowRunAttempt ?? "")) ||
+    (options.expectedWorkflowRunId &&
+      String(approvals?.workflowRunId) !== String(options.expectedWorkflowRunId)) ||
+    (options.expectedWorkflowRunAttempt &&
+      String(approvals?.workflowRunAttempt) !== String(options.expectedWorkflowRunAttempt))
+  ) {
+    violations.push("cloudflare_deployment_approval_run_binding_required");
+  }
+  if (
+    reviewedBy.some(
+      (identity) =>
+        String(identity).toLowerCase() === String(approvals?.triggeringActor ?? "").toLowerCase()
+    )
+  ) {
+    violations.push("cloudflare_deployment_approval_self_review_forbidden");
+  }
+  if (
+    (approvalModel === "github_environment_required_reviewers" &&
+      approvalReviewSource !== "github_actions_workflow_run_review_history") ||
+    (approvalModel === "external_signed_approval" &&
+      approvalReviewSource !== "external_signed_approval_evidence")
+  ) {
+    violations.push("cloudflare_deployment_approval_source_binding_required");
   }
   if (
     approvalModel === "external_signed_approval" &&
@@ -1003,6 +1172,18 @@ export function validateCloudflareProtectedDeploymentManifest(manifest, options 
     !isEvidencePath(wrangler.statusJsonPath)
   ) {
     violations.push("cloudflare_deployment_wrangler_evidence_invalid");
+  }
+  if (
+    !isRecord(wrangler) ||
+    wrangler.binaryPath !== "./node_modules/.bin/wrangler" ||
+    wrangler.installationMode !== "npm_ci_lockfile" ||
+    !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u.test(String(wrangler.dependencySpecifier ?? "")) ||
+    wrangler.version !== wrangler.dependencySpecifier ||
+    (options.expectedWranglerVersion && wrangler.version !== options.expectedWranglerVersion) ||
+    !isFileDigest(wrangler.supplyChainReport) ||
+    wrangler.supplyChainReport?.path !== "work/cloudflare-wrangler-lock-report.json"
+  ) {
+    violations.push("cloudflare_deployment_wrangler_supply_chain_invalid");
   }
   if (
     isRecord(wrangler) &&
@@ -1215,6 +1396,30 @@ export async function validateCloudflareProtectedDeploymentFileEvidence(manifest
   const apiWorkerVersionCaptureJson = manifest?.apiWorkerVersion?.versionCaptureJson;
   const statusJson = manifest?.rollback?.trafficSwitch?.statusJson;
   const versionCaptureJson = manifest?.workerVersion?.versionCaptureJson;
+  const wranglerLockReport = manifest?.wrangler?.supplyChainReport;
+
+  if (isFileDigest(wranglerLockReport)) {
+    try {
+      const reportPath = path.resolve(rootDir, wranglerLockReport.path);
+      const actual = await digestEvidenceFile(wranglerLockReport.path);
+      if (
+        actual.bytes !== wranglerLockReport.bytes ||
+        actual.sha256 !== wranglerLockReport.sha256
+      ) {
+        violations.push("cloudflare_deployment_wrangler_lock_report_digest_mismatch");
+      }
+      const report = JSON.parse(await fs.readFile(reportPath, "utf8"));
+      if (
+        report?.schema !== "digentra-cloudflare-wrangler-lock-v1" ||
+        report?.ok !== true ||
+        report?.version !== manifest?.wrangler?.version
+      ) {
+        violations.push("cloudflare_deployment_wrangler_lock_report_invalid");
+      }
+    } catch {
+      violations.push("cloudflare_deployment_wrangler_lock_report_read_failed");
+    }
+  }
 
   if (isFileDigest(apiWorkerStatusJson)) {
     try {
@@ -1324,10 +1529,18 @@ export async function validateCloudflareProtectedDeploymentFileEvidence(manifest
 async function main() {
   await fs.mkdir(path.dirname(reportPath), { recursive: true });
 
-  const [packageContents, workflow, approvalEvidenceWriter] = await Promise.all([
+  const [
+    packageContents,
+    workflow,
+    approvalEvidenceWriter,
+    approvalProvenanceResolver,
+    wranglerAttestor
+  ] = await Promise.all([
     readText(packagePath),
     readText(workflowPath),
-    readText(approvalEvidenceWriterPath)
+    readText(approvalEvidenceWriterPath),
+    readText(approvalProvenanceResolverPath),
+    readText(wranglerAttestorPath)
   ]);
   const packageJson = packageContents ? JSON.parse(packageContents) : undefined;
   const workflowValidation = validateCloudflareProtectedDeploymentWorkflow(workflow);
@@ -1341,6 +1554,31 @@ async function main() {
   ];
   const missingApprovalWriterTokens = approvalEvidenceWriterTokens.filter((token) =>
     !approvalEvidenceWriter?.includes(token)
+  );
+  const releaseProvenanceSourceTokens = [
+    [
+      approvalProvenanceResolver,
+      [
+        "analyzeGitHubEnvironmentReviewHistory",
+        "analyzeExternalApprovalEvidenceProvenance",
+        "actions/runs/${runId}/approvals",
+        "cloudflare_environment_self_review_forbidden",
+        "--external-evidence"
+      ]
+    ],
+    [
+      wranglerAttestor,
+      [
+        "validateLockedWranglerInstallation",
+        "wrangler_dependency_specifier_must_be_exact",
+        "wrangler_binary_version_mismatch",
+        "./node_modules/.bin/wrangler",
+        "GITHUB_ENV"
+      ]
+    ]
+  ];
+  const missingReleaseProvenanceSourceTokens = releaseProvenanceSourceTokens.flatMap(
+    ([source, tokens]) => tokens.filter((token) => !source?.includes(token))
   );
   const evidenceRequired = cloudflareProtectedDeploymentEvidenceRequired(process.env, {
     currentEnv: checkCurrentEnv
@@ -1443,6 +1681,11 @@ async function main() {
           manifest,
           {
             externalApprovalValidation,
+            expectedGitCommitSha: process.env.GITHUB_SHA?.trim(),
+            expectedWorkflowRunAttempt: process.env.GITHUB_RUN_ATTEMPT?.trim(),
+            expectedWorkflowRunId: process.env.GITHUB_RUN_ID?.trim(),
+            expectedWranglerVersion:
+              packageJson?.devDependencies?.wrangler ?? packageJson?.dependencies?.wrangler,
             signedArtifactEvidence
           }
         );
@@ -1541,6 +1784,21 @@ async function main() {
           ? "passed"
           : "failed",
       title: "package.json exposes Cloudflare approval evidence template and protected materializer commands"
+    },
+    {
+      details: {
+        actualWranglerLockCommand: packageJson?.scripts?.["verify:cloudflare-wrangler-lock"],
+        missingReleaseProvenanceSourceTokens
+      },
+      name: "cloudflare-release-supply-chain-and-approval-provenance-sources",
+      required: true,
+      status:
+        packageJson?.scripts?.["verify:cloudflare-wrangler-lock"] ===
+          "node scripts/deploy/attest-locked-wrangler.mjs" &&
+        missingReleaseProvenanceSourceTokens.length === 0
+          ? "passed"
+          : "failed",
+      title: "Cloudflare release uses lockfile-attested Wrangler and authoritative approval provenance"
     },
     {
       details: {

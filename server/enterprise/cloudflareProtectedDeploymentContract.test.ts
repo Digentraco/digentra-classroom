@@ -86,13 +86,19 @@ function publicKeySha256(publicKeyPem: string) {
 function validCloudflareDeploymentEvidence() {
   return {
     approvals: {
-      approvedAt: "2026-06-20T10:50:00.000Z",
-      approvedBy: "cloudflare-release-owner@digentra.example",
+      approvalObservedAt: "2026-06-20T10:50:00.000Z",
+      approvedBy: "reviewer-b,reviewer-c",
       changeTicket: "CHG-3042",
+      gitCommitSha: "1".repeat(40),
       githubEnvironment: "cloudflare-production",
       preventSelfReview: true,
       requiredReviewers: true,
-      reviewerCount: 2
+      reviewedBy: ["reviewer-b", "reviewer-c"],
+      reviewerCount: 2,
+      reviewSource: "github_actions_workflow_run_review_history",
+      triggeringActor: "dispatcher-a",
+      workflowRunAttempt: "1",
+      workflowRunId: "123456789"
     },
     environment: {
       apiWorkerName: "digentra-classroom-api",
@@ -111,14 +117,14 @@ function validCloudflareDeploymentEvidence() {
     rollback: {
       apiPreviousVersionId: "00000000-0000-4000-8000-000000000011",
       apiRollbackCommand:
-        "npx wrangler@latest rollback 00000000-0000-4000-8000-000000000011 --config wrangler.api.jsonc --env production --name digentra-classroom-api --message cloudflare-production-api-worker-rollback",
+        "./node_modules/.bin/wrangler rollback 00000000-0000-4000-8000-000000000011 --config wrangler.api.jsonc --env production --name digentra-classroom-api --message cloudflare-production-api-worker-rollback",
       apiWorkerTrafficSwitch: {
         activeVersionIdBeforeDeploy: "00000000-0000-4000-8000-000000000011",
         candidateVersionId: "00000000-0000-4000-8000-000000000012",
         productionRoutePattern: "https://api.digentra.example/*",
         rollbackVerificationCommand: "npm run verify:cloudflare-live-edge-evidence:env",
         statusCommand:
-          "npx wrangler@latest deployments status --config wrangler.api.jsonc --env production --name digentra-classroom-api --json",
+          "./node_modules/.bin/wrangler deployments status --config wrangler.api.jsonc --env production --name digentra-classroom-api --json",
         statusJson: {
           bytes: 2048,
           path: "work/cloudflare-api-worker-deployment-status.json",
@@ -147,7 +153,7 @@ function validCloudflareDeploymentEvidence() {
       },
       previousVersionId: "00000000-0000-4000-8000-000000000001",
       rollbackCommand:
-        "npx wrangler@latest rollback 00000000-0000-4000-8000-000000000001 --name digentra-classroom-edge --message cloudflare-production-rollback",
+        "./node_modules/.bin/wrangler rollback 00000000-0000-4000-8000-000000000001 --name digentra-classroom-edge --message cloudflare-production-rollback",
       runbookPath: "docs/enterprise-cloudflare-production.md",
       smokeTests: {
         postRollbackCommands: [
@@ -173,7 +179,7 @@ function validCloudflareDeploymentEvidence() {
         productionRoutePattern: "https://api.digentra.example/*",
         rollbackVerificationCommand: "npm run verify:cloudflare-live-edge-evidence:env",
         statusCommand:
-          "npx wrangler@latest deployments status --env production --name digentra-classroom-edge --json",
+          "./node_modules/.bin/wrangler deployments status --env production --name digentra-classroom-edge --json",
         statusJson: {
           bytes: 2048,
           path: "work/cloudflare-deployment-status.json",
@@ -199,7 +205,8 @@ function validCloudflareDeploymentEvidence() {
       "work/enterprise-database-promotion-evidence-report.json",
       "work/database-operations-evidence-archive-report.json",
       "work/enterprise-signed-artifacts-report.json",
-      "work/enterprise-secops-provenance-report.json"
+      "work/enterprise-secops-provenance-report.json",
+      "work/cloudflare-wrangler-lock-report.json"
     ],
     apiWorkerVersion: {
       bundleBytes: 42_500,
@@ -231,20 +238,28 @@ function validCloudflareDeploymentEvidence() {
         "npm run verify:cloudflare-deployment && npm run verify:cloudflare-api-worker && npm run verify:cloudflare-api-worker-domain-ownership:analyze && npm run verify:cloudflare-hyperdrive-live",
       checkPassed: true,
       deployCommand:
-        "npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name digentra-classroom-edge --dry-run --outdir work/cloudflare-worker-dry-run",
+        "./node_modules/.bin/wrangler versions upload cloudflare/edge-router.ts --env production --name digentra-classroom-edge --dry-run --outdir work/cloudflare-worker-dry-run",
       apiWorkerDryRunBundlePath: "work/cloudflare-api-worker-dry-run",
       apiWorkerDryRunCommand:
-        "npx wrangler@latest versions upload --config wrangler.api.jsonc --env production --name digentra-classroom-api --dry-run --outdir work/cloudflare-api-worker-dry-run",
+        "./node_modules/.bin/wrangler versions upload --config wrangler.api.jsonc --env production --name digentra-classroom-api --dry-run --outdir work/cloudflare-api-worker-dry-run",
       apiWorkerDryRunLogPath: "work/cloudflare-api-worker-version-dry-run.log",
       apiWorkerStatusCommand:
-        "npx wrangler@latest deployments status --config wrangler.api.jsonc --env production --name digentra-classroom-api --json",
+        "./node_modules/.bin/wrangler deployments status --config wrangler.api.jsonc --env production --name digentra-classroom-api --json",
       apiWorkerStatusJsonPath: "work/cloudflare-api-worker-deployment-status.json",
       dryRunBundlePath: "work/cloudflare-worker-dry-run",
       dryRunLogPath: "work/cloudflare-wrangler-dry-run.log",
       dryRunPassed: true,
-      statusCommand: "npx wrangler@latest deployments status --env production --name digentra-classroom-edge --json",
+      statusCommand: "./node_modules/.bin/wrangler deployments status --env production --name digentra-classroom-edge --json",
       statusJsonPath: "work/cloudflare-deployment-status.json",
-      version: "4.102.0"
+      binaryPath: "./node_modules/.bin/wrangler",
+      dependencySpecifier: "4.104.0",
+      installationMode: "npm_ci_lockfile",
+      supplyChainReport: {
+        bytes: 2048,
+        path: "work/cloudflare-wrangler-lock-report.json",
+        sha256: sha256("9")
+      },
+      version: "4.104.0"
     }
   };
 }
@@ -406,8 +421,16 @@ describe("Cloudflare protected deployment contract", () => {
       evidenceSha256: string;
     };
     approvals.approvalModel = "external_signed_approval";
+    approvals.approvalObservedAt = "2026-06-20T10:47:00.000Z";
+    approvals.approvedBy =
+      "platform-approver@digentra.example,security-approver@digentra.example";
     approvals.evidencePath = "work/cloudflare-production-approval-evidence.json";
     approvals.evidenceSha256 = external.sha256;
+    approvals.reviewedBy = [
+      "platform-approver@digentra.example",
+      "security-approver@digentra.example"
+    ];
+    approvals.reviewSource = "external_signed_approval_evidence";
 
     const externalApproval = validateExternalCloudflareApprovalEvidence(
       external.approvalEvidence,
@@ -757,6 +780,43 @@ describe("Cloudflare protected deployment contract", () => {
     expect(validation.workerVersionId).toBe("00000000-0000-4000-8000-000000000002");
   });
 
+  it("rejects dispatcher attribution, run drift, or commit drift in approval provenance", () => {
+    const evidence = validCloudflareDeploymentEvidence();
+    evidence.approvals.triggeringActor = "reviewer-b";
+    evidence.approvals.workflowRunId = "local";
+    evidence.approvals.gitCommitSha = "2".repeat(40);
+
+    const validation = validateCloudflareProtectedDeploymentManifest(evidence, {
+      now,
+      signedArtifactEvidence: validSignedArtifactEvidence()
+    });
+
+    expect(validation.valid).toBe(false);
+    expect(validation.violations).toEqual(
+      expect.arrayContaining([
+        "cloudflare_deployment_approval_commit_binding_required",
+        "cloudflare_deployment_approval_run_binding_required",
+        "cloudflare_deployment_approval_self_review_forbidden"
+      ])
+    );
+  });
+
+  it("rejects floating or unattested Wrangler evidence", () => {
+    const evidence = validCloudflareDeploymentEvidence();
+    evidence.wrangler.dependencySpecifier = "^4.104.0";
+    evidence.wrangler.binaryPath = "npx wrangler@latest";
+
+    const validation = validateCloudflareProtectedDeploymentManifest(evidence, {
+      now,
+      signedArtifactEvidence: validSignedArtifactEvidence()
+    });
+
+    expect(validation.valid).toBe(false);
+    expect(validation.violations).toContain(
+      "cloudflare_deployment_wrangler_supply_chain_invalid"
+    );
+  });
+
   it("rejects protected deployment evidence without the Worker ownership report", () => {
     const evidence = validCloudflareDeploymentEvidence();
     evidence.sourceReports = evidence.sourceReports.filter(
@@ -925,6 +985,7 @@ describe("Cloudflare protected deployment contract", () => {
     const apiCapturePath = "work/cloudflare-api-version-capture-fixture.json";
     const statusPath = "work/cloudflare-status-digest-fixture.json";
     const capturePath = "work/cloudflare-version-capture-fixture.json";
+    const wranglerLockPath = "work/cloudflare-wrangler-lock-digest-fixture.json";
     const apiStatusContents = JSON.stringify({
       deployments: [
         { id: "00000000-0000-4000-8000-000000000011", status: "active" },
@@ -945,11 +1006,17 @@ describe("Cloudflare protected deployment contract", () => {
       schema: "digentra-cloudflare-worker-version-capture-v1",
       versionId: "00000000-0000-4000-8000-000000000002"
     });
+    const wranglerLockContents = JSON.stringify({
+      ok: true,
+      schema: "digentra-cloudflare-wrangler-lock-v1",
+      version: "4.104.0"
+    });
     await fs.mkdir("work", { recursive: true });
     await fs.writeFile(apiStatusPath, apiStatusContents);
     await fs.writeFile(apiCapturePath, apiCaptureContents);
     await fs.writeFile(statusPath, statusContents);
     await fs.writeFile(capturePath, captureContents);
+    await fs.writeFile(wranglerLockPath, wranglerLockContents);
 
     const evidence = JSON.parse(JSON.stringify(validCloudflareDeploymentEvidence()));
     evidence.sourceReports = [];
@@ -973,6 +1040,11 @@ describe("Cloudflare protected deployment contract", () => {
       path: capturePath,
       sha256: digest(captureContents)
     };
+    evidence.wrangler.supplyChainReport = {
+      bytes: Buffer.byteLength(wranglerLockContents),
+      path: wranglerLockPath,
+      sha256: digest(wranglerLockContents)
+    };
 
     await expect(validateCloudflareProtectedDeploymentFileEvidence(evidence)).resolves.toEqual([]);
 
@@ -987,6 +1059,12 @@ describe("Cloudflare protected deployment contract", () => {
       "cloudflare_deployment_api_worker_status_json_digest_mismatch"
     );
     evidence.rollback.apiWorkerTrafficSwitch.statusJson.sha256 = digest(apiStatusContents);
+
+    evidence.wrangler.supplyChainReport.sha256 = sha256("e");
+    await expect(validateCloudflareProtectedDeploymentFileEvidence(evidence)).resolves.toContain(
+      "cloudflare_deployment_wrangler_lock_report_digest_mismatch"
+    );
+    evidence.wrangler.supplyChainReport.sha256 = digest(wranglerLockContents);
 
     const mismatchContents = JSON.stringify({
       deployments: [{ id: "00000000-0000-4000-8000-000000000001", status: "active" }]
@@ -1070,103 +1148,14 @@ describe("Cloudflare protected deployment contract", () => {
     await fs.rm(apiCapturePath, { force: true });
     await fs.rm(statusPath, { force: true });
     await fs.rm(capturePath, { force: true });
+    await fs.rm(wranglerLockPath, { force: true });
   });
 
-  it("requires CI to expose a protected manual Cloudflare deployment evidence workflow", () => {
-    const validWorkflow = `
-on:
-  workflow_dispatch:
-    inputs:
-      previous_api_worker_version_id:
-        required: true
-jobs:
-  cloudflare-protected-deployment:
-    environment: cloudflare-production
-    permissions:
-      contents: read
-      deployments: read
-    env:
-      GH_TOKEN: \${{ github.token }}
-      CLOUDFLARE_APPROVAL_MODEL: \${{ vars.CLOUDFLARE_APPROVAL_MODEL }}
-      CLOUDFLARE_APPROVAL_EVIDENCE_PATH: work/cloudflare-production-approval-evidence.json
-      CLOUDFLARE_APPROVAL_EVIDENCE_JSON: \${{ secrets.CLOUDFLARE_PRODUCTION_APPROVAL_EVIDENCE_JSON }}
-      CLOUDFLARE_APPROVAL_SIGNING_PUBLIC_KEY: \${{ vars.CLOUDFLARE_APPROVAL_SIGNING_PUBLIC_KEY }}
-      CLOUDFLARE_API_WORKER_NAME: digentra-classroom-api-production
-      CLOUDFLARE_API_TOKEN: \${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_PREVIOUS_API_WORKER_VERSION_ID: \${{ inputs.previous_api_worker_version_id }}
-      CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE_PATH: work/cloudflare-protected-deployment-evidence.json
-      CLOUDFLARE_ROUTE_HOST: \${{ vars.CLOUDFLARE_ROUTE_HOST }}
-      CLOUDFLARE_ZONE_ID: \${{ vars.CLOUDFLARE_ZONE_ID }}
-      ENTERPRISE_METRICS_ACCESS_TOKEN: \${{ secrets.ENTERPRISE_METRICS_ACCESS_TOKEN }}
-      REQUIRE_CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE: "true"
-      REQUIRE_CLOUDFLARE_REMOTE_RESOURCE_EVIDENCE: "true"
-    steps:
-      - run: npm run verify:cloudflare-deployment
-      - run: npm run verify:cloudflare-api-worker
-      - run: npm run verify:cloudflare-api-worker-domain-ownership:analyze
-      - run: npm run verify:cloudflare-hyperdrive-live
-      - name: Sync Cloudflare API Worker runtime secrets
-        run: printf '%s' "$ENTERPRISE_METRICS_ACCESS_TOKEN" | WRANGLER_LOG=none npx wrangler@latest secret put ENTERPRISE_METRICS_ACCESS_TOKEN --config wrangler.api.jsonc --env production
-      - run: npm run verify:cloudflare-remote-resources:env
-      - name: Download signed artifact evidence manifest
-        uses: actions/download-artifact@v4
-        with:
-          name: enterprise-signed-artifact-reports
-          path: work
-      - run: npm run verify:enterprise-signed-artifacts
-      - run: npm run verify:enterprise-production-config:env
-      - name: Run protected production readiness gate
-        run: node scripts/verify/enterprise-production-readiness.mjs --include-postgres --include-audit --protected-release
-      - run: npx wrangler@latest versions upload --config wrangler.api.jsonc --env production --name "$CLOUDFLARE_API_WORKER_NAME" --dry-run --outdir work/cloudflare-api-worker-dry-run
-      - run: npx wrangler@latest versions list --config wrangler.api.jsonc --env production --name "$CLOUDFLARE_API_WORKER_NAME" --json > work/cloudflare-api-worker-versions-before.json
-      - run: npx wrangler@latest versions upload --config wrangler.api.jsonc --env production --name "$CLOUDFLARE_API_WORKER_NAME" --tag "$CLOUDFLARE_CHANGE_TICKET" --message "$CLOUDFLARE_CHANGE_TICKET protected api worker upload" --keep-vars --outdir work/cloudflare-api-worker-upload
-      - run: npx wrangler@latest versions list --config wrangler.api.jsonc --env production --name "$CLOUDFLARE_API_WORKER_NAME" --json > work/cloudflare-api-worker-versions-after.json
-      - run: node scripts/deploy/resolve-cloudflare-worker-version-id.mjs --before=work/cloudflare-api-worker-versions-before.json --after=work/cloudflare-api-worker-versions-after.json --capture=work/cloudflare-api-worker-version-capture.json --github-env-name=CLOUDFLARE_API_WORKER_VERSION_ID
-      - run: npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name "$CLOUDFLARE_WORKER_NAME" --dry-run --outdir work/cloudflare-worker-dry-run
-      - run: npx wrangler@latest versions list --env production --name "$CLOUDFLARE_WORKER_NAME" --json > work/cloudflare-worker-versions-before.json
-      - run: npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name "$CLOUDFLARE_WORKER_NAME" --tag "$CLOUDFLARE_CHANGE_TICKET" --message "$CLOUDFLARE_CHANGE_TICKET protected production upload" --keep-vars --outdir work/cloudflare-worker-upload
-      - run: npx wrangler@latest versions list --env production --name "$CLOUDFLARE_WORKER_NAME" --json > work/cloudflare-worker-versions-after.json
-      - name: Resolve uploaded Cloudflare Worker version id
-        run: node scripts/deploy/resolve-cloudflare-worker-version-id.mjs
-      - name: Materialize Cloudflare production approval evidence
-        if: env.CLOUDFLARE_APPROVAL_MODEL == 'external_signed_approval'
-        run: npm run cloudflare:approval-evidence:write
-      - name: Run Cloudflare production approval gate
-        run: npm run verify:cloudflare-approval-evidence:env
-      - run: npx wrangler@latest versions deploy "$CLOUDFLARE_API_WORKER_VERSION_ID@100" --config wrangler.api.jsonc --env production --name "$CLOUDFLARE_API_WORKER_NAME" --message "$CLOUDFLARE_CHANGE_TICKET protected api worker deploy" --yes
-      - run: npx wrangler@latest deployments status --config wrangler.api.jsonc --env production --name "$CLOUDFLARE_API_WORKER_NAME" --json
-      - run: npx wrangler@latest versions deploy "$CLOUDFLARE_WORKER_VERSION_ID@100" --env production --name "$CLOUDFLARE_WORKER_NAME" --message "$CLOUDFLARE_CHANGE_TICKET protected production deploy" --yes
-      - run: npm run deploy:cloudflare-api:dry-run
-      - run: npx wrangler@latest deployments status --env production --name "$CLOUDFLARE_WORKER_NAME" --json
-      - name: Download production database release evidence packet
-        uses: actions/download-artifact@v4
-        with:
-          name: production-database-release-evidence
-          path: work
-      - run: node scripts/deploy/build-cloudflare-protected-deployment-evidence.mjs
-      - run: npm run verify:cloudflare-protected-deployment:env
-      - run: npm run cloudflare:live-edge:evidence:collect
-      - run: npm run verify:cloudflare-live-edge-evidence:env
-      - uses: actions/upload-artifact@v4
-        with:
-          name: cloudflare-protected-deployment-evidence
-          path: |
-            work/cloudflare-protected-deployment-report.json
-            work/cloudflare-protected-deployment-evidence.json
-            work/cloudflare-live-edge-evidence-report.json
-            work/cloudflare-live-edge-evidence.json
-            work/cloudflare-remote-resources-report.json
-            work/cloudflare-api-worker-deployment-status.json
-            work/cloudflare-api-worker-domain-ownership-report.json
-            work/cloudflare-api-worker-dry-run
-            work/cloudflare-api-worker-version-capture.json
-            work/cloudflare-api-worker-versions-before.json
-            work/cloudflare-api-worker-versions-after.json
-            work/cloudflare-worker-dry-run
-            work/cloudflare-worker-version-capture.json
-            work/cloudflare-worker-versions-before.json
-            work/cloudflare-worker-versions-after.json
-`;
+  it("requires CI to expose a protected manual Cloudflare deployment evidence workflow", async () => {
+    const validWorkflow = await fs.readFile(
+      ".github/workflows/enterprise-readiness.yml",
+      "utf8"
+    );
 
     expect(validateCloudflareProtectedDeploymentWorkflow(validWorkflow)).toEqual({
       missing: [],
@@ -1177,42 +1166,23 @@ jobs:
     });
 
     const missingSecretSync = validWorkflow.replace(
-      "      - name: Sync Cloudflare API Worker runtime secrets\n        run: printf '%s' \"$ENTERPRISE_METRICS_ACCESS_TOKEN\" | WRANGLER_LOG=none npx wrangler@latest secret put ENTERPRISE_METRICS_ACCESS_TOKEN --config wrangler.api.jsonc --env production\n",
+      /\n      - name: Sync Cloudflare API Worker runtime secrets[\s\S]*?(?=\n      - name: Deploy Cloudflare API Worker production version)/u,
       ""
     );
 
     expect(validateCloudflareProtectedDeploymentWorkflow(missingSecretSync)).toMatchObject({
       missing: expect.arrayContaining([
-        "Sync Cloudflare API Worker runtime secrets",
-        "cloudflare_worker_secret_sync_before_remote_resource_gate"
+        "Sync Cloudflare API Worker runtime secrets"
       ]),
       valid: false
     });
 
-    const lateSecretSync = validWorkflow
-      .replace(
-        "      - name: Sync Cloudflare API Worker runtime secrets\n        run: printf '%s' \"$ENTERPRISE_METRICS_ACCESS_TOKEN\" | WRANGLER_LOG=none npx wrangler@latest secret put ENTERPRISE_METRICS_ACCESS_TOKEN --config wrangler.api.jsonc --env production\n      - run: npm run verify:cloudflare-remote-resources:env",
-        "      - run: npm run verify:cloudflare-remote-resources:env\n      - name: Sync Cloudflare API Worker runtime secrets\n        run: printf '%s' \"$ENTERPRISE_METRICS_ACCESS_TOKEN\" | WRANGLER_LOG=none npx wrangler@latest secret put ENTERPRISE_METRICS_ACCESS_TOKEN --config wrangler.api.jsonc --env production"
-      );
+    const missingApprovalGate = validWorkflow.replace(
+      "      - name: Run Cloudflare production approval gate\n        run: npm run verify:cloudflare-approval-evidence:env\n",
+      ""
+    );
 
-    expect(validateCloudflareProtectedDeploymentWorkflow(lateSecretSync)).toMatchObject({
-      missing: expect.arrayContaining([
-        "cloudflare_worker_secret_sync_before_remote_resource_gate"
-      ]),
-      valid: false
-    });
-
-    const lateApprovalGate = validWorkflow
-      .replace(
-        "      - name: Run Cloudflare production approval gate\n        run: npm run verify:cloudflare-approval-evidence:env\n      - run: npx wrangler@latest versions deploy \"$CLOUDFLARE_API_WORKER_VERSION_ID@100\" --config wrangler.api.jsonc --env production --name \"$CLOUDFLARE_API_WORKER_NAME\" --message \"$CLOUDFLARE_CHANGE_TICKET protected api worker deploy\" --yes",
-        "      - run: npx wrangler@latest versions deploy \"$CLOUDFLARE_API_WORKER_VERSION_ID@100\" --config wrangler.api.jsonc --env production --name \"$CLOUDFLARE_API_WORKER_NAME\" --message \"$CLOUDFLARE_CHANGE_TICKET protected api worker deploy\" --yes"
-      )
-      .replace(
-        "      - run: npm run deploy:cloudflare-api:dry-run\n      - run: npx wrangler@latest deployments status --env production --name \"$CLOUDFLARE_WORKER_NAME\" --json",
-        "      - run: npm run deploy:cloudflare-api:dry-run\n      - name: Run Cloudflare production approval gate\n        run: npm run verify:cloudflare-approval-evidence:env\n      - run: npx wrangler@latest deployments status --env production --name \"$CLOUDFLARE_WORKER_NAME\" --json"
-      );
-
-    expect(validateCloudflareProtectedDeploymentWorkflow(lateApprovalGate)).toMatchObject({
+    expect(validateCloudflareProtectedDeploymentWorkflow(missingApprovalGate)).toMatchObject({
       missing: expect.arrayContaining(["cloudflare_approval_gate_before_worker_deploy"]),
       valid: false
     });

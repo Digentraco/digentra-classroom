@@ -24,7 +24,8 @@ const requiredSourceReports = [
   "work/enterprise-database-promotion-evidence-report.json",
   "work/database-operations-evidence-archive-report.json",
   "work/enterprise-signed-artifacts-report.json",
-  "work/enterprise-secops-provenance-report.json"
+  "work/enterprise-secops-provenance-report.json",
+  "work/cloudflare-wrangler-lock-report.json"
 ];
 const requiredCandidateEnvKeys = [
   "CLOUDFLARE_API_WORKER_NAME",

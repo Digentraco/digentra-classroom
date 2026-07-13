@@ -194,10 +194,17 @@ reviewers, self-review prevention, production Worker name/route/zone evidence,
 hashed Worker dry-run bundle, `npm run verify:cloudflare-deployment`,
 `npm run verify:cloudflare-api-worker`,
 `npm run verify:cloudflare-hyperdrive-live`,
-`npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --dry-run --outdir work/cloudflare-worker-dry-run`,
-`npx wrangler@latest deployments status --env production --json`, signed
+`./node_modules/.bin/wrangler versions upload cloudflare/edge-router.ts --env production --dry-run --outdir work/cloudflare-worker-dry-run`,
+`./node_modules/.bin/wrangler deployments status --env production --json`, signed
 `cloudflare_worker` artifact evidence, rollback command, source readiness
 reports, and recursive secret-material rejection.
+
+The production workflow attests the exact `package-lock.json` Wrangler version
+before using the local binary. Native GitHub environment approval identities are
+resolved from the workflow-run review-history API, kept distinct from the
+dispatcher, and bound to the workflow run id, attempt, and commit SHA. The
+signed external-approval fallback preserves its signed reviewer identities and
+timestamps through the same sanitized manifest fields.
 
 ### Lockfile Integrity Policy
 

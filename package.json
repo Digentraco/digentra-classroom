@@ -124,6 +124,7 @@
     "verify:enterprise-production-config:env": "node scripts/verify/enterprise-production-config-contract.mjs --current-env",
     "verify:enterprise-local-postgres-compose": "node scripts/verify/enterprise-local-postgres-compose-contract.mjs",
     "verify:cloudflare-deployment": "node scripts/verify/cloudflare-deployment-contract.mjs",
+    "verify:cloudflare-wrangler-lock": "node scripts/deploy/attest-locked-wrangler.mjs",
     "verify:cloudflare-approval-evidence:env": "node scripts/verify/cloudflare-approval-evidence-contract.mjs",
     "verify:cloudflare-protected-deployment": "node scripts/verify/cloudflare-protected-deployment-contract.mjs",
     "verify:cloudflare-protected-deployment:env": "node scripts/verify/cloudflare-protected-deployment-contract.mjs --current-env",
@@ -266,7 +267,7 @@
     "tsx": "^4.21.0",
     "typescript": "^6.0.3",
     "vitest": "^4.1.8",
-    "wrangler": "^4.104.0",
+    "wrangler": "4.104.0",
     "yaml": "^2.9.0"
   }
 }

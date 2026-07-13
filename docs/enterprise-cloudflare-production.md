@@ -913,24 +913,33 @@ The evidence manifest must prove:
 - `npm run verify:cloudflare-deployment` and
   `npm run verify:cloudflare-api-worker` and
   `npm run verify:cloudflare-hyperdrive-live` completed before deploy work
-- `npx wrangler@latest versions upload --config wrangler.api.jsonc --env production --name "$CLOUDFLARE_API_WORKER_NAME" --dry-run --outdir work/cloudflare-api-worker-dry-run` completed and produced a hashed API Worker dry-run bundle
+- `npm run verify:cloudflare-wrangler-lock` attested the exact lockfile-installed Wrangler version before production credentials were used
+- `./node_modules/.bin/wrangler versions upload --config wrangler.api.jsonc --env production --name "$CLOUDFLARE_API_WORKER_NAME" --dry-run --outdir work/cloudflare-api-worker-dry-run` completed and produced a hashed API Worker dry-run bundle
 - API Worker versions were listed before and after upload, resolved into
   `CLOUDFLARE_API_WORKER_VERSION_ID`, deployed at 100%, and captured in
   `work/cloudflare-api-worker-deployment-status.json`
-- `npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name "$CLOUDFLARE_WORKER_NAME" --dry-run --outdir work/cloudflare-worker-dry-run` completed and produced a hashed dry-run bundle
-- `npx wrangler@latest deployments status --env production --json` was captured
+- `./node_modules/.bin/wrangler versions upload cloudflare/edge-router.ts --env production --name "$CLOUDFLARE_WORKER_NAME" --dry-run --outdir work/cloudflare-worker-dry-run` completed and produced a hashed dry-run bundle
+- `./node_modules/.bin/wrangler deployments status --env production --json` was captured
 - `wrangler deployments status` output was archived as production state evidence
 - the GitHub environment was `cloudflare-production` with required reviewers and
   self-review prevention, or the `external_signed_approval` fallback carried a
   target-bound `digentra-cloudflare-production-approval-v1` manifest with a
   verified RSA signature, two MFA-reviewed approvers, and matching deployment
   digests
+- native approval identity was read from GitHub's workflow-run review-history
+  API; the dispatcher was recorded separately and did not appear in the
+  reviewer set
+- native evidence recorded when GitHub's review history was observed because
+  that API does not expose an approval-event timestamp; signed external evidence
+  retained its reviewer-supplied approval timestamps
+- approval provenance matched the current workflow run id, run attempt, and Git
+  commit SHA before production secret rotation or Worker promotion
 - the Worker route is HTTPS, production-only, and tied to the checked-in
   Cloudflare security policy id
 - signed artifact evidence includes both the `cloudflare_api_worker` and
   `cloudflare_worker` artifacts, and their digests match the protected
   deployment bundle digests
-- rollback is executable with `npx wrangler@latest rollback <VERSION_ID> --message cloudflare-production-rollback`
+- rollback is executable with `./node_modules/.bin/wrangler rollback <VERSION_ID> --message cloudflare-production-rollback`
 - `wrangler rollback` remains the approved rollback command family
 - no API tokens, database URLs, provider keys, private keys, or session material
   appear in the manifest
