@@ -129,7 +129,14 @@ const allowedHistoricalFixtureFingerprints = new Set([
   // Exact SHA-256 verifier-manifest false positive introduced by Slice S44bt.
   ["9ee3ca3914467ec86ac398bc88d373cbc635b987",
     "scripts/verify/cloudflare-api-worker/checks/launch-work-order-update-primitives.mjs",
-    "generic-api-key", "57"].join(":")
+    "generic-api-key", "57"].join(":"),
+  // Exact SHA-256 ownership digest false positives introduced by commit f46810c5.
+  ["f46810c599d3623362d79701d9fcd35ebfb98938",
+    "docs/enterprise-worker-domain-ownership-map.json",
+    "generic-api-key", "56"].join(":"),
+  ["f46810c599d3623362d79701d9fcd35ebfb98938",
+    "scripts/verify/cloudflare-api-worker-domain-ownership-contract.mjs",
+    "generic-api-key", "41"].join(":")
 ]);
 
 const allowedLedgerSecretLines = new Set([75, 4419, 5529, 13520]);
@@ -221,7 +228,7 @@ function safeGitleaksFinding(finding) {
   };
 }
 
-function isAllowedGitleaksFinding(finding) {
+export function isAllowedGitleaksFinding(finding) {
   if (allowedHistoricalFixtureFingerprints.has(finding.Fingerprint)) {
     return true;
   }
