@@ -2,10 +2,11 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { cloudflareApiWorkerOwnershipPrerequisiteDigest } from "../../scripts/verify/cloudflare-api-worker-domain-ownership-contract.mjs";
 import {
   enterpriseSignedArtifactsRequired,
-  validateSignedArtifactEvidenceManifestWithLocalIntegrity,
+  validateSignedArtifactEvidenceManifestWithLocalIntegrity as validateSignedArtifactEvidenceManifestWithRealLocalIntegrity,
   validateSignedArtifactEvidenceManifest,
   validateSignedArtifactProtectedReleaseWorkflow,
   validateSignedArtifactWorkflow
@@ -22,6 +23,74 @@ const artifactKinds = [
 ];
 const hexChars = ["a", "b", "c", "d", "e", "f"];
 const tempRoots: string[] = [];
+let currentWorkerPrerequisiteDigest: string;
+const ownershipDomainIds = Array.from(
+  { length: 26 },
+  (_value, index) => `domain_${String(index + 1).padStart(2, "0")}`
+);
+
+function fixtureOwnershipAnalysis() {
+  const inventories = {
+    aggregateClosureEdges: [],
+    currentDependencyDebtEdges: [],
+    currentDependencyEdges: [],
+    effectiveRoutes: [{ method: "GET", path: "/health" }],
+    forwardDependencyPortEdges: [],
+    forwardPortContracts: [],
+    integrationTests: [{ title: "health" }],
+    openApiOperations: [],
+    registrars: [],
+    runtimeEdges: [],
+    runtimeSources: [{ path: "cloudflare/api-worker.ts" }],
+    sideEffectOperations: [],
+    sliceLedger: [],
+    sqlDeclarations: [],
+    topLevelTargetSplits: [],
+    topLevelStatements: [],
+    verifierChecks: [{ name: "cloudflare-api-worker-behavior-tests" }]
+  };
+  return {
+    computedDigests: Object.fromEntries(
+      Array.from({ length: 20 }, (_value, index) => [
+        `digest_${String(index + 1).padStart(2, "0")}`,
+        ((index % 6) + 10).toString(16).repeat(64)
+      ])
+    ),
+    evidence: {
+      domains: ownershipDomainIds.length,
+      effectiveRoutes: inventories.effectiveRoutes.length,
+      integrationTests: inventories.integrationTests.length,
+      overlapping: 0,
+      runtimeSources: inventories.runtimeSources.length,
+      unowned: 0,
+      verifierChecks: inventories.verifierChecks.length
+    },
+    inventories,
+    perDomain: Object.fromEntries(
+      ownershipDomainIds.map((id) => [id, { effectiveRoutes: 0 }])
+    ),
+    valid: true,
+    violations: []
+  };
+}
+
+async function validateSignedArtifactEvidenceManifestWithLocalIntegrity(
+  manifest: unknown,
+  options: Record<string, unknown>
+) {
+  return validateSignedArtifactEvidenceManifestWithRealLocalIntegrity(
+    manifest,
+    {
+      domainOwnershipReanalyzer: async () => fixtureOwnershipAnalysis(),
+      ...options
+    }
+  );
+}
+
+beforeAll(async () => {
+  currentWorkerPrerequisiteDigest =
+    await cloudflareApiWorkerOwnershipPrerequisiteDigest(process.cwd());
+});
 
 afterEach(async () => {
   await Promise.all(tempRoots.splice(0).map((root) => rm(root, {
@@ -123,6 +192,8 @@ function validSignedArtifactEvidence() {
           ? {
               securityEvidence: {
                 apiWorkerContractReportPath: "work/cloudflare-api-worker-contract-report.json",
+                apiWorkerDomainOwnershipReportPath:
+                  "work/cloudflare-api-worker-domain-ownership-report.json",
                 apiWorkerDryRunBundlePath: "work/cloudflare-api-worker-dry-run",
                 apiWorkerDryRunLogPath: "work/cloudflare-api-worker-dry-run.log",
                 hyperdriveLiveReportPath: "work/cloudflare-hyperdrive-live-report.json"
@@ -227,7 +298,19 @@ async function writeLocalSignedArtifactFixture(
   }
 }
 
-async function writeCloudflareApiWorkerSecurityEvidenceFixture(rootDir: string) {
+async function writeCloudflareApiWorkerSecurityEvidenceFixture(
+  rootDir: string,
+  options: {
+    ownershipInputsStable?: boolean;
+    ownershipPrerequisiteDigest?: string;
+    workerPrerequisiteDigest?: string;
+  } = {}
+) {
+  const workerPrerequisiteDigest =
+    options.workerPrerequisiteDigest ?? currentWorkerPrerequisiteDigest;
+  const ownershipPrerequisiteDigest =
+    options.ownershipPrerequisiteDigest ?? workerPrerequisiteDigest;
+  const ownershipAnalysis = fixtureOwnershipAnalysis();
   await writeFixtureFile(
     rootDir,
     "work/cloudflare-api-worker-contract-report.json",
@@ -240,14 +323,52 @@ async function writeCloudflareApiWorkerSecurityEvidenceFixture(rootDir: string) 
         {
           name: "cloudflare-api-package-scripts",
           status: "passed"
+        },
+        {
+          details: {
+            assertionEvidence: {
+              digest: "a".repeat(64),
+              files: [{ path: "cloudflare/api-worker.test.ts", titleSha256: ["b".repeat(64)] }],
+              schema: "digentra-cloudflare-api-worker-passed-assertions-v1",
+              total: 1
+            },
+            requestTrace: {
+              traceChannel: "hmac-sha256-v1",
+              valid: true
+            }
+          },
+          name: "cloudflare-api-worker-behavior-tests",
+          status: "passed"
         }
       ],
       ok: true,
+      ownershipInputsStable: true,
+      ownershipPrerequisiteDigest: workerPrerequisiteDigest,
+      ownershipPrerequisiteDigestAfter: workerPrerequisiteDigest,
+      ownershipPrerequisiteDigestBefore: workerPrerequisiteDigest,
       summary: {
         failed: 0,
-        passed: 2,
-        total: 2
+        passed: 3,
+        total: 3
       }
+    }, null, 2)
+  );
+  await writeFixtureFile(
+    rootDir,
+    "work/cloudflare-api-worker-domain-ownership-report.json",
+    JSON.stringify({
+      computedDigests: ownershipAnalysis.computedDigests,
+      evidence: ownershipAnalysis.evidence,
+      inventories: ownershipAnalysis.inventories,
+      ok: true,
+      ownershipInputsStable: options.ownershipInputsStable ?? true,
+      ownershipPrerequisiteDigest,
+      ownershipPrerequisiteDigestAfter: ownershipPrerequisiteDigest,
+      ownershipPrerequisiteDigestBefore: ownershipPrerequisiteDigest,
+      perDomain: ownershipAnalysis.perDomain,
+      reportPath: "work/cloudflare-api-worker-domain-ownership-report.json",
+      schema: "digentra-cloudflare-api-worker-domain-ownership-v1",
+      violations: []
     }, null, 2)
   );
   await writeFixtureFile(
@@ -370,13 +491,14 @@ describe("enterprise signed deployment artifact contract", () => {
     );
   });
 
-  it("requires Cloudflare API Worker artifacts to carry worker, Hyperdrive, dry-run log, and bundle evidence", () => {
+  it("requires Cloudflare API Worker artifacts to carry the canonical ownership report", () => {
     const manifest = validSignedArtifactEvidence();
     const apiArtifact = manifest.artifacts.find((artifact) =>
       artifact.kind === "cloudflare_api_worker"
     );
 
-    delete (apiArtifact?.securityEvidence as Record<string, unknown>).apiWorkerDryRunBundlePath;
+    delete (apiArtifact?.securityEvidence as Record<string, unknown>)
+      .apiWorkerDomainOwnershipReportPath;
 
     const validation = validateSignedArtifactEvidenceManifest(
       manifest,
@@ -386,6 +508,143 @@ describe("enterprise signed deployment artifact contract", () => {
     expect(validation.valid).toBe(false);
     expect(validation.violations).toContain(
       "signed_artifact_cloudflare_api_worker_security_evidence_required"
+    );
+  });
+
+  it("rejects ownership evidence from a different Worker prerequisite snapshot", async () => {
+    const rootDir = await mkdtemp(path.join(tmpdir(), "digentra-signed-artifacts-"));
+    tempRoots.push(rootDir);
+    const manifest = validSignedArtifactEvidence();
+    await writeLocalSignedArtifactFixture(rootDir, manifest);
+    await writeCloudflareApiWorkerSecurityEvidenceFixture(rootDir, {
+      ownershipPrerequisiteDigest: "b".repeat(64),
+      workerPrerequisiteDigest: "a".repeat(64)
+    });
+
+    const validation =
+      await validateSignedArtifactEvidenceManifestWithLocalIntegrity(
+        manifest,
+        { now, rootDir }
+      );
+
+    expect(validation.valid).toBe(false);
+    expect(validation.violations).toContain(
+      "signed_artifact_cloudflare_api_worker_ownership_prerequisite_mismatch"
+    );
+  });
+
+  it("rejects paired ownership reports from a stale source snapshot", async () => {
+    const rootDir = await mkdtemp(path.join(tmpdir(), "digentra-signed-artifacts-"));
+    tempRoots.push(rootDir);
+    const manifest = validSignedArtifactEvidence();
+    await writeLocalSignedArtifactFixture(rootDir, manifest);
+    await writeCloudflareApiWorkerSecurityEvidenceFixture(rootDir, {
+      ownershipPrerequisiteDigest: "d".repeat(64),
+      workerPrerequisiteDigest: "d".repeat(64)
+    });
+
+    const validation =
+      await validateSignedArtifactEvidenceManifestWithLocalIntegrity(
+        manifest,
+        { now, rootDir }
+      );
+
+    expect(validation.valid).toBe(false);
+    expect(validation.violations).toContain(
+      "signed_artifact_cloudflare_api_worker_current_source_mismatch"
+    );
+  });
+
+  it("fails closed when the current Worker source snapshot is unavailable", async () => {
+    const rootDir = await mkdtemp(path.join(tmpdir(), "digentra-signed-artifacts-"));
+    tempRoots.push(rootDir);
+    const manifest = validSignedArtifactEvidence();
+    await writeLocalSignedArtifactFixture(rootDir, manifest);
+
+    const validation =
+      await validateSignedArtifactEvidenceManifestWithLocalIntegrity(
+        manifest,
+        {
+          now,
+          rootDir,
+          sourceRootDir: path.join(rootDir, "missing-source-root")
+        }
+      );
+
+    expect(validation.valid).toBe(false);
+    expect(validation.violations).toContain(
+      "signed_artifact_cloudflare_api_worker_current_source_unavailable"
+    );
+  });
+
+  it("rejects ownership evidence that changed during analysis", async () => {
+    const rootDir = await mkdtemp(path.join(tmpdir(), "digentra-signed-artifacts-"));
+    tempRoots.push(rootDir);
+    const manifest = validSignedArtifactEvidence();
+    await writeLocalSignedArtifactFixture(rootDir, manifest);
+    await writeCloudflareApiWorkerSecurityEvidenceFixture(rootDir, {
+      ownershipInputsStable: false
+    });
+
+    const validation =
+      await validateSignedArtifactEvidenceManifestWithLocalIntegrity(
+        manifest,
+        { now, rootDir }
+      );
+
+    expect(validation.valid).toBe(false);
+    expect(validation.violations).toContain(
+      "signed_artifact_cloudflare_api_worker_domain_ownership_report_invalid"
+    );
+  });
+
+  it("rejects minimal Worker and ownership reports that copy only the current digest", async () => {
+    const rootDir = await mkdtemp(path.join(tmpdir(), "digentra-signed-artifacts-"));
+    tempRoots.push(rootDir);
+    const manifest = validSignedArtifactEvidence();
+    await writeLocalSignedArtifactFixture(rootDir, manifest);
+    await writeFixtureFile(
+      rootDir,
+      "work/cloudflare-api-worker-contract-report.json",
+      JSON.stringify({
+        checks: [
+          { name: "cloudflare-api-worker-route-inventory", status: "passed" }
+        ],
+        ok: true,
+        ownershipInputsStable: true,
+        ownershipPrerequisiteDigest: currentWorkerPrerequisiteDigest,
+        ownershipPrerequisiteDigestAfter: currentWorkerPrerequisiteDigest,
+        ownershipPrerequisiteDigestBefore: currentWorkerPrerequisiteDigest,
+        summary: { failed: 0, passed: 1, total: 1 }
+      })
+    );
+    await writeFixtureFile(
+      rootDir,
+      "work/cloudflare-api-worker-domain-ownership-report.json",
+      JSON.stringify({
+        evidence: { domains: 26, overlapping: 0, unowned: 0 },
+        ok: true,
+        ownershipInputsStable: true,
+        ownershipPrerequisiteDigest: currentWorkerPrerequisiteDigest,
+        ownershipPrerequisiteDigestAfter: currentWorkerPrerequisiteDigest,
+        ownershipPrerequisiteDigestBefore: currentWorkerPrerequisiteDigest,
+        schema: "digentra-cloudflare-api-worker-domain-ownership-v1",
+        violations: []
+      })
+    );
+
+    const validation =
+      await validateSignedArtifactEvidenceManifestWithLocalIntegrity(
+        manifest,
+        { now, rootDir }
+      );
+
+    expect(validation.valid).toBe(false);
+    expect(validation.violations).toEqual(
+      expect.arrayContaining([
+        "signed_artifact_cloudflare_api_worker_contract_report_invalid",
+        "signed_artifact_cloudflare_api_worker_domain_ownership_report_invalid"
+      ])
     );
   });
 
@@ -845,12 +1104,14 @@ describe("enterprise signed deployment artifact contract", () => {
     const validWorkflow = `
 jobs:
   signed-artifacts:
+    timeout-minutes: 60
     permissions:
       contents: read
       id-token: write
       attestations: write
     steps:
       - run: npm run verify:cloudflare-api-worker
+      - run: npm run verify:cloudflare-api-worker-domain-ownership:analyze
       - run: npm run verify:cloudflare-hyperdrive-live
       - run: npm run deploy:cloudflare-api:dry-run
       - run: npm run verify:enterprise-signed-artifacts
@@ -871,6 +1132,7 @@ jobs:
             work/enterprise-signed-artifacts-report.json
             work/enterprise-signed-artifacts-report-attestation.json
             work/cloudflare-api-worker-contract-report.json
+            work/cloudflare-api-worker-domain-ownership-report.json
             work/cloudflare-hyperdrive-live-report.json
             work/cloudflare-api-worker-dry-run
             work/cloudflare-api-worker-dry-run.log
@@ -879,6 +1141,29 @@ jobs:
     expect(validateSignedArtifactWorkflow(validWorkflow)).toEqual({
       missing: [],
       valid: true
+    });
+    expect(
+      validateSignedArtifactWorkflow(
+        validWorkflow.replace("timeout-minutes: 60", "timeout-minutes: 10")
+      )
+    ).toMatchObject({
+      missing: expect.arrayContaining([
+        "signed_artifacts_job_timeout_minutes_minimum_60"
+      ]),
+      valid: false
+    });
+    expect(
+      validateSignedArtifactWorkflow(
+        validWorkflow.replace(
+          "timeout-minutes: 60",
+          "timeout-minutes: 60\n    timeout-minutes: 120"
+        )
+      )
+    ).toMatchObject({
+      missing: expect.arrayContaining([
+        "signed_artifacts_job_timeout_minutes_minimum_60"
+      ]),
+      valid: false
     });
     expect(
       validateSignedArtifactWorkflow(`
@@ -916,12 +1201,15 @@ jobs:
     const validWorkflow = `
 jobs:
   cloudflare-protected-deployment:
+    timeout-minutes: 120
     env:
       ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH: work/enterprise-signed-artifacts-evidence.json
       REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS: "true"
     steps:
       - name: Validate Cloudflare API Worker production contract
         run: npm run verify:cloudflare-api-worker
+      - name: Validate Cloudflare API Worker production domain ownership contract
+        run: npm run verify:cloudflare-api-worker-domain-ownership:analyze
       - name: Verify Cloudflare Hyperdrive production config
         run: npm run verify:cloudflare-hyperdrive-live
       - name: Run Cloudflare API Worker production dry-run
@@ -947,6 +1235,46 @@ jobs:
       missing: [],
       orderViolations: [],
       valid: true
+    });
+    expect(
+      validateSignedArtifactProtectedReleaseWorkflow(
+        validWorkflow.replace("timeout-minutes: 120", "timeout-minutes: 20")
+      )
+    ).toMatchObject({
+      missing: expect.arrayContaining([
+        "protected_release_job_timeout_minutes_minimum_120"
+      ]),
+      valid: false
+    });
+    expect(
+      validateSignedArtifactProtectedReleaseWorkflow(
+        validWorkflow.replace(
+          "timeout-minutes: 120",
+          "timeout-minutes: 120\n    timeout-minutes: 180"
+        )
+      )
+    ).toMatchObject({
+      missing: expect.arrayContaining([
+        "protected_release_job_timeout_minutes_minimum_120"
+      ]),
+      valid: false
+    });
+    expect(
+      validateSignedArtifactProtectedReleaseWorkflow(
+        `${validWorkflow.replace(
+          'REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS: "true"',
+          'REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS: "false"'
+        )}
+  unrelated-job:
+    env:
+      REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS: "true"
+`
+      )
+    ).toMatchObject({
+      missing: expect.arrayContaining([
+        'REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS: "true"'
+      ]),
+      valid: false
     });
     expect(
       validateSignedArtifactProtectedReleaseWorkflow(`

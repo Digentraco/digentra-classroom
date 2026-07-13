@@ -4,6 +4,9 @@ export type WorkerSsoSessionWriteRoutesConfig = {
   sessionTokenAudience: string;
   ssoSessionWriteModelEnabled: boolean;
   tenantDataHyperdriveCacheDisabled: boolean;
+  workerAppRateLimitMax: number;
+  workerAppRateLimitStore: "disabled" | "postgres";
+  workerAppRateLimitWindowMs: number;
 };
 
 export type WorkerSsoSessionWriteRoutesContext<
@@ -53,6 +56,7 @@ type SsoSessionResolveInput<Config, ParsedInput> = {
 };
 
 type SsoSessionCreateInput<
+  Config extends WorkerSsoSessionWriteRoutesConfig,
   Dependencies extends WorkerSsoSessionWriteRoutesDependencies,
   RequestBody
 > = {
@@ -60,6 +64,7 @@ type SsoSessionCreateInput<
   connectionString: string;
   createPostgresClient: Dependencies["createPostgresClient"];
   now: Date;
+  rateLimitConfig: Config;
   request: Request;
   requestBody: RequestBody;
   requestId: string;
@@ -98,7 +103,7 @@ export type WorkerSsoSessionWriteRoutesOptions<
   },
   Snapshot
 > = {
-  createSession(input: SsoSessionCreateInput<Dependencies, RequestBody>): Promise<Auth>;
+  createSession(input: SsoSessionCreateInput<Config, Dependencies, RequestBody>): Promise<Auth>;
   dependencies: Dependencies;
   inputFromRequest(request: Request): Promise<ParsedInput>;
   isAuthorizationError(error: unknown): WorkerSsoSessionWriteAuthorizationError | undefined;
@@ -245,6 +250,7 @@ export function registerWorkerSsoSessionWriteRoutes<
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
         createPostgresClient: input.dependencies.createPostgresClient,
         now,
+        rateLimitConfig: config,
         request: c.req.raw,
         requestBody,
         requestId,

@@ -80,7 +80,7 @@ async function main() {
     }));
 
     checks.push(await runCheck("worker-http-harness-health", async () => {
-      const response = await jsonRequest(api.baseUrl, "/api/enterprise/health");
+      const response = await jsonRequest(api.baseUrl, "/healthz");
 
       assert(response.status === 200, "Worker HTTP harness health should return 200.");
       assert(response.payload.ok === true, "Worker HTTP harness health should report ok.");

@@ -10,6 +10,12 @@ export default defineConfig({
   test: {
     environment: "node",
     globals: false,
-    include: ["cloudflare/**/*.test.ts", "src/**/*.test.ts", "server/**/*.test.ts"]
+    globalSetup: [
+      "./scripts/verify/cloudflare-api-worker/request-trace-global-setup.mjs"
+    ],
+    include: ["cloudflare/**/*.test.ts", "src/**/*.test.ts", "server/**/*.test.ts"],
+    setupFiles: [
+      "./scripts/verify/cloudflare-api-worker/request-trace-test-setup.ts"
+    ]
   }
 });

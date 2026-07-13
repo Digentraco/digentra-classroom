@@ -1,4 +1,5 @@
 import type { PostgresClientLike } from "./postgresTransaction";
+import type { WorkerAppRateLimitConfig } from "./appRateLimit";
 import { withWorkerPostgresTransaction } from "./postgresTransaction";
 import { nonEmptyString } from "./requestPrimitives";
 import {
@@ -26,7 +27,7 @@ export type ClerkWebhookProcessResult<OutboxEvent> = {
   webhookEvent: WorkerWebhookEvent;
 };
 
-export type ClerkWebhookWriteModelAuthorizationStatus = 403 | 404 | 409;
+export type ClerkWebhookWriteModelAuthorizationStatus = 403 | 404 | 409 | 429 | 503;
 
 export type ClerkWebhookPostgresWriteModelDependencies<OutboxEvent> = {
   createAuthorizationError(
@@ -42,6 +43,14 @@ export type ClerkWebhookPostgresWriteModelDependencies<OutboxEvent> = {
     tenantExternalKey: string;
     tenantUuid: string;
   }): Promise<OutboxEvent>;
+  enforceRateLimit(input: {
+    client: PostgresClientLike;
+    config: WorkerAppRateLimitConfig;
+    now: Date;
+    operation: "clerk-webhook";
+    request: Request;
+    tenantExternalKey: string;
+  }): Promise<void>;
   serviceName: string;
   tenantExternalKeyToUuid(
     scope: "enterprise_tenant",
@@ -55,6 +64,8 @@ export type ClerkWebhookPostgresWriteModelInput = {
   event: WorkerClerkWebhookEvent;
   headers: Headers;
   rawBody: string;
+  rateLimitConfig: WorkerAppRateLimitConfig;
+  request: Request;
   svixId: string;
   tenantExternalKey: string;
 };
@@ -238,6 +249,14 @@ export function createClerkWebhookPostgresWriteModel<OutboxEvent>(
       rollbackError: "clerk_webhook_write_model_rollback_failed",
       run: async (client) => {
         await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+        await dependencies.enforceRateLimit({
+          client,
+          config: input.rateLimitConfig,
+          now: new Date(),
+          operation: "clerk-webhook",
+          request: input.request,
+          tenantExternalKey: input.tenantExternalKey
+        });
 
         const safeHeaders = sanitizeClerkWebhookHeadersForPersistence(input.headers);
         const safeWebhookPayload = await sanitizeClerkWebhookPayloadForPersistence({

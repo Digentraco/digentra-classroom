@@ -141,7 +141,7 @@ export function registerWorkerHealthRoutes(
 
   app.get("/health", handleWorkerHealth);
 
-  for (const path of ["/healthz", "/api/healthz", "/api/enterprise/health"]) {
+  for (const path of ["/healthz", "/api/healthz"]) {
     app.get(path, handleWorkerHealth);
   }
 

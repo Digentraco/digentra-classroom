@@ -47,6 +47,7 @@ const requiredWorkflowTokens = [
   "REQUIRE_CLOUDFLARE_REMOTE_RESOURCE_EVIDENCE: \"true\"",
   "npm run verify:cloudflare-deployment",
   "npm run verify:cloudflare-api-worker",
+  "npm run verify:cloudflare-api-worker-domain-ownership:analyze",
   "npm run verify:cloudflare-hyperdrive-live",
   "Sync Cloudflare API Worker runtime secrets",
   "printf '%s' \"$ENTERPRISE_METRICS_ACCESS_TOKEN\" | WRANGLER_LOG=none npx wrangler@latest secret put ENTERPRISE_METRICS_ACCESS_TOKEN --config wrangler.api.jsonc --env production",
@@ -90,12 +91,14 @@ const requiredWorkflowTokens = [
   "work/cloudflare-worker-version-capture.json",
   "work/cloudflare-remote-resources-report.json",
   "work/cloudflare-worker-versions-after.json",
-  "work/cloudflare-worker-versions-before.json"
+  "work/cloudflare-worker-versions-before.json",
+  "work/cloudflare-api-worker-domain-ownership-report.json"
 ];
 const requiredSourceReports = [
   "work/enterprise-production-readiness-report.json",
   "work/cloudflare-deployment-contract-report.json",
   "work/cloudflare-api-worker-contract-report.json",
+  "work/cloudflare-api-worker-domain-ownership-report.json",
   "work/cloudflare-hyperdrive-live-report.json",
   "work/cloudflare-edge-preview-smoke-report.json",
   "work/enterprise-database-promotion-evidence-report.json",
@@ -106,6 +109,7 @@ const requiredSourceReports = [
 const requiredPrePromotionSmokeCommands = [
   "npm run verify:cloudflare-deployment",
   "npm run verify:cloudflare-api-worker",
+  "npm run verify:cloudflare-api-worker-domain-ownership:analyze",
   "npm run verify:cloudflare-hyperdrive-live",
   "npm run deploy:cloudflare-api:dry-run"
 ];
@@ -985,7 +989,7 @@ export function validateCloudflareProtectedDeploymentManifest(manifest, options 
     wrangler.auditClean !== true ||
     wrangler.checkPassed !== true ||
     wrangler.dryRunPassed !== true ||
-    wrangler.checkCommand !== "npm run verify:cloudflare-deployment && npm run verify:cloudflare-api-worker && npm run verify:cloudflare-hyperdrive-live" ||
+    wrangler.checkCommand !== "npm run verify:cloudflare-deployment && npm run verify:cloudflare-api-worker && npm run verify:cloudflare-api-worker-domain-ownership:analyze && npm run verify:cloudflare-hyperdrive-live" ||
     wrangler.apiWorkerDryRunCommand !== expectedWranglerApiWorkerDryRunCommand(environment?.apiWorkerName) ||
     wrangler.apiWorkerStatusCommand !== expectedWranglerApiWorkerStatusCommand(environment?.apiWorkerName) ||
     !isWorkDirectoryPath(wrangler.apiWorkerDryRunBundlePath) ||

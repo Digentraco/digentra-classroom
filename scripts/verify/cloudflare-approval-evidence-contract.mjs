@@ -18,6 +18,7 @@ const requiredSourceReports = [
   "work/enterprise-production-readiness-report.json",
   "work/cloudflare-deployment-contract-report.json",
   "work/cloudflare-api-worker-contract-report.json",
+  "work/cloudflare-api-worker-domain-ownership-report.json",
   "work/cloudflare-hyperdrive-live-report.json",
   "work/cloudflare-edge-preview-smoke-report.json",
   "work/enterprise-database-promotion-evidence-report.json",

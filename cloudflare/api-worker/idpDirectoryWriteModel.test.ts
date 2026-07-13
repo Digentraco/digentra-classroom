@@ -34,7 +34,7 @@ type TestConfig = {
 
 class TestAuthorizationError extends Error {
   constructor(
-    public readonly status: 400 | 401 | 403 | 404 | 409 | 503,
+    public readonly status: 400 | 401 | 403 | 404 | 409 | 429 | 503,
     public readonly code: string
   ) {
     super(code);
@@ -392,6 +392,7 @@ function enterpriseSession(overrides: Partial<EnterpriseSession> = {}): Enterpri
 
 type FakeClientOptions = {
   eventRow?: Record<string, unknown> | null;
+  onQuery?(call: QueryCall): void;
   replayEventRow?: Record<string, unknown> | null;
   staffRows?: Record<string, unknown>[];
   syncJobRow?: Record<string, unknown> | null;
@@ -417,7 +418,9 @@ function createFakeClient(options: FakeClientOptions = {}) {
       return undefined;
     },
     async query(text: string, values?: readonly unknown[]): Promise<PostgresQueryResult> {
-      queries.push({ text, values });
+      const call = { text, values };
+      queries.push(call);
+      options.onQuery?.(call);
 
       if (text === "BEGIN" || text === "BEGIN ISOLATION LEVEL SERIALIZABLE" || text === "COMMIT" || text === "ROLLBACK") {
         return { rows: [] };
@@ -531,6 +534,7 @@ function createFakeClient(options: FakeClientOptions = {}) {
 
 function createHarness(overrides: Partial<IdpDirectoryWriteModelDependencies<TestConfig>> = {}) {
   const appendAuditLogEntry = vi.fn(async () => undefined);
+  const enforceRateLimit = vi.fn(async () => undefined);
   const upsertOperationalRecord = vi.fn(async () => undefined);
   const authorizeWorkerSessionForRoute = vi.fn(async () => authority());
   const tenantSecurityPolicyFromRow = vi.fn(() => securityPolicy());
@@ -600,6 +604,7 @@ function createHarness(overrides: Partial<IdpDirectoryWriteModelDependencies<Tes
     createAuthorizationError(status, code) {
       return new TestAuthorizationError(status, code);
     },
+    enforceRateLimit,
     enterpriseSessionFromRow,
     idpDirectoryPayloadFromRow,
     idpDirectoryReadinessRowFromQueryRow,
@@ -639,6 +644,7 @@ function createHarness(overrides: Partial<IdpDirectoryWriteModelDependencies<Tes
   return dependencies as IdpDirectoryWriteModelDependencies<TestConfig> & {
     appendAuditLogEntry: typeof appendAuditLogEntry;
     authorizeWorkerSessionForRoute: typeof authorizeWorkerSessionForRoute;
+    enforceRateLimit: typeof enforceRateLimit;
     upsertOperationalRecord: typeof upsertOperationalRecord;
   };
 }
@@ -651,6 +657,11 @@ function baseInput<T extends Record<string, unknown>>(overrides: T = {} as T) {
     createPostgresClient: vi.fn(),
     now,
     request: new Request("https://worker.test/api/enterprise/security/idp-directory-sync", { method: "POST" }),
+    rateLimitConfig: {
+      workerAppRateLimitMax: 100,
+      workerAppRateLimitStore: "postgres" as const,
+      workerAppRateLimitWindowMs: 60_000
+    },
     requestId: "req_001",
     tenantExternalKey,
     ...overrides
@@ -1884,6 +1895,75 @@ describe("runIdpDirectoryWebhookInPostgres", () => {
       )
     ).rejects.toMatchObject({ status: 401, code: "idp_directory_webhook_timestamp_outside_replay_window" });
     expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rate-limits a verified IdP webhook before replay registration", async () => {
+    const events: string[] = [];
+    const fixture = await validWebhookFixture();
+    const client = createFakeClient({
+      onQuery(call) {
+        if (call.text === idpDirectoryWebhookEventByReplayKeyForUpdateSql) {
+          events.push("replay-query");
+        }
+      },
+      syncJobRow: syncJobRow({ payload: syncJob({ webhookEnabled: true, webhookSecretConfigured: true }) }),
+      webhookSecretRow: { encrypted_secret: fixture.encryptedSecret, encryption_version: 1, secret_sha256: fixture.secretSha256 }
+    });
+    const enforceRateLimit = vi.fn(async () => {
+      events.push("rate-limit");
+    });
+    const harness = createHarness({
+      enforceRateLimit
+    } as unknown as Partial<IdpDirectoryWriteModelDependencies<TestConfig>>);
+    const model = createIdpDirectoryWriteModel(harness);
+    const input = baseInput({
+      createPostgresClient: () => client,
+      requestBody: fixture.requestBody,
+      webhookSecretEncryptionKey
+    });
+
+    await model.runIdpDirectoryWebhookInPostgres(input);
+
+    expect(enforceRateLimit).toHaveBeenCalledWith({
+      client,
+      config: input.rateLimitConfig,
+      now: input.now,
+      operation: "idp-directory-webhook",
+      request: input.request,
+      tenantExternalKey
+    });
+    expect(events).toEqual(["rate-limit", "replay-query"]);
+  });
+
+  it("rolls back a verified IdP webhook before replay or business writes when rate limiting denies", async () => {
+    const fixture = await validWebhookFixture();
+    const client = createFakeClient({
+      syncJobRow: syncJobRow({ payload: syncJob({ webhookEnabled: true, webhookSecretConfigured: true }) }),
+      webhookSecretRow: { encrypted_secret: fixture.encryptedSecret, encryption_version: 1, secret_sha256: fixture.secretSha256 }
+    });
+    const rateLimitError = new TestAuthorizationError(429, "worker_rate_limit_exceeded");
+    const harness = createHarness({
+      enforceRateLimit: vi.fn(async () => {
+        throw rateLimitError;
+      })
+    } as unknown as Partial<IdpDirectoryWriteModelDependencies<TestConfig>>);
+    const model = createIdpDirectoryWriteModel(harness);
+
+    await expect(
+      model.runIdpDirectoryWebhookInPostgres(
+        baseInput({
+          createPostgresClient: () => client,
+          requestBody: fixture.requestBody,
+          webhookSecretEncryptionKey
+        })
+      )
+    ).rejects.toBe(rateLimitError);
+    expect(client.queries.map((query) => query.text)).not.toContain(
+      idpDirectoryWebhookEventByReplayKeyForUpdateSql
+    );
+    expect(client.queries.map((query) => query.text).at(-1)).toBe("ROLLBACK");
+    expect(harness.upsertOperationalRecord).not.toHaveBeenCalled();
+    expect(harness.appendAuditLogEntry).not.toHaveBeenCalled();
   });
 
   it("accepts a correctly-signed webhook, queues and finalizes an event, and returns replayed: false", async () => {

@@ -65,6 +65,9 @@ function webhookConfig(
   return {
     idpDirectoryWebhookWriteModelEnabled: true,
     tenantDataHyperdriveCacheDisabled: true,
+    workerAppRateLimitMax: 100,
+    workerAppRateLimitStore: "postgres",
+    workerAppRateLimitWindowMs: 60_000,
     ...overrides
   };
 }
@@ -397,6 +400,7 @@ describe("Worker IdP directory webhook write route", () => {
       connectionString: "postgres://hyperdrive.internal/digentra_classroom",
       createPostgresClient: options.dependencies.createPostgresClient,
       now: fixedNow,
+      rateLimitConfig: harness.context.get("config"),
       request: harness.context.req.raw,
       requestBody: parsedBody,
       requestId: "req_idp_directory_webhook_routes",

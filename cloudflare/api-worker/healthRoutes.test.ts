@@ -104,7 +104,7 @@ function createRouteHarness(input: {
 }
 
 describe("Worker health routes", () => {
-  it("registers health aliases with Hyperdrive and tenant cache status", async () => {
+  it("keeps public health aliases outside the authenticated enterprise namespace", async () => {
     const harness = createRouteHarness();
     registerWorkerHealthRoutes(harness.app, {
       dependencies: {
@@ -113,7 +113,7 @@ describe("Worker health routes", () => {
       serviceName
     });
 
-    const response = await harness.routes.get("/api/enterprise/health")?.(harness.context);
+    const response = await harness.routes.get("/healthz")?.(harness.context);
     const body = await response?.json();
 
     expect(response?.status).toBe(200);
@@ -129,6 +129,7 @@ describe("Worker health routes", () => {
     expect(harness.routes.has("/health")).toBe(true);
     expect(harness.routes.has("/healthz")).toBe(true);
     expect(harness.routes.has("/api/healthz")).toBe(true);
+    expect(harness.routes.has("/api/enterprise/health")).toBe(false);
   });
 
   it("fails readiness closed before PostgreSQL when required Hyperdrive is missing", async () => {

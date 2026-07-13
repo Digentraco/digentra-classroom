@@ -248,11 +248,23 @@ export type SsoSessionWriteModelDependencies = {
   claimsEvaluatedAuditMetadata(
     evaluation: WorkerSsoClaimsEvaluation
   ): Record<string, string | number | boolean | null>;
-  createAuthorizationError(status: 403 | 404 | 409 | 503, code: string): Error;
+  createAuthorizationError(status: 403 | 404 | 409 | 429 | 503, code: string): Error;
   emailLockSql: string;
   enterpriseSessionFromRow(row: QueryResultRow, tenantExternalKey: string): EnterpriseSession;
   existingStaffForUpdateSql: string;
   existingStaffFromRow(row: QueryResultRow | undefined): WorkerInvitationExistingStaff | undefined;
+  enforceRateLimit(input: {
+    client: PostgresClientLike;
+    config: {
+      workerAppRateLimitMax: number;
+      workerAppRateLimitStore: "disabled" | "postgres";
+      workerAppRateLimitWindowMs: number;
+    };
+    now: Date;
+    operation: "sso-bootstrap";
+    request: Request;
+    tenantExternalKey: string;
+  }): Promise<void>;
   normalizeStaffRoles(roles: EnterpriseRole[], allowOwner: boolean): EnterpriseRole[];
   operationalRecordRowFromQueryRow(row: QueryResultRow, fallbackRecordType: string): unknown;
   planUsageFromRow(row: unknown, tenantExternalKey: string): Promise<unknown>;
@@ -289,6 +301,11 @@ export function createSsoSessionWriteModel(
     connectionString: string;
     createPostgresClient(connectionString: string): PostgresClientLike;
     now: Date;
+    rateLimitConfig: {
+      workerAppRateLimitMax: number;
+      workerAppRateLimitStore: "disabled" | "postgres";
+      workerAppRateLimitWindowMs: number;
+    };
     request: Request;
     requestBody: WorkerCreateSsoSessionInput;
     requestId: string;
@@ -304,6 +321,11 @@ export function createSsoSessionWriteModel(
     connectionString: string;
     createPostgresClient(connectionString: string): PostgresClientLike;
     now: Date;
+    rateLimitConfig: {
+      workerAppRateLimitMax: number;
+      workerAppRateLimitStore: "disabled" | "postgres";
+      workerAppRateLimitWindowMs: number;
+    };
     request: Request;
     requestBody: WorkerCreateSsoSessionInput;
     requestId: string;
@@ -326,6 +348,14 @@ export function createSsoSessionWriteModel(
       rollbackError: "sso_session_write_model_rollback_failed",
       run: async (client) => {
         await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+        await dependencies.enforceRateLimit({
+          client,
+          config: input.rateLimitConfig,
+          now: input.now,
+          operation: "sso-bootstrap",
+          request: input.request,
+          tenantExternalKey: input.tenantExternalKey
+        });
 
         await client.query(dependencies.emailLockSql, [
           input.tenantExternalKey,

@@ -415,7 +415,7 @@ async function main() {
       }
     }
 
-    const healthResponse = await fetch(`${api.baseUrl}/api/enterprise/health`, {
+    const healthResponse = await fetch(`${api.baseUrl}/healthz`, {
       headers: {
         origin: webOrigin,
         "x-digentra-request-id": "enterprise_worker_runtime_browser_health"

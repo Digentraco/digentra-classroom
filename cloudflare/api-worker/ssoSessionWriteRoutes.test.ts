@@ -75,6 +75,9 @@ function ssoSessionWriteConfig(
     sessionTokenAudience: "digentra-classroom-api",
     ssoSessionWriteModelEnabled: true,
     tenantDataHyperdriveCacheDisabled: true,
+    workerAppRateLimitMax: 100,
+    workerAppRateLimitStore: "postgres",
+    workerAppRateLimitWindowMs: 60_000,
     ...overrides
   };
 }
@@ -405,6 +408,7 @@ describe("Worker SSO session write route", () => {
       connectionString: "postgres://hyperdrive.internal/digentra_classroom",
       createPostgresClient: options.dependencies.createPostgresClient,
       now: fixedNow,
+      rateLimitConfig: harness.context.get("config"),
       request: harness.context.req.raw,
       requestBody: requestBody(),
       requestId: "req_sso_session_routes",

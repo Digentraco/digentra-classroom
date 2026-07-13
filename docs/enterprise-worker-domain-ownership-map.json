@@ -1,0 +1,1458 @@
+{
+  "schemaVersion": 1,
+  "baseline": {
+    "aggregateClosureEdges": 18,
+    "behaviorTestFiles": 253,
+    "closedSlices": 0,
+    "currentDependencyDebtEdges": 21,
+    "currentDependencyDebtImports": 51,
+    "currentDependencyEdges": 102,
+    "currentDependencyImports": 641,
+    "directRuntimeModules": 252,
+    "directModuleTests": 252,
+    "effectiveRoutes": 148,
+    "enterpriseGateWiringOccurrences": 4,
+    "executedDenialTests": 11,
+    "executedRequestTargets": 991,
+    "executedRouteCoverage": 148,
+    "entrypointLineBudget": 2000,
+    "fallbackIntegrationTests": 4,
+    "forwardDependencyImports": 2,
+    "forwardDependencyPortEdges": 8,
+    "forwardPortContracts": 8,
+    "integrationRequestTargets": 991,
+    "integrationTestFiles": 1,
+    "integrationTests": 991,
+    "openApiOperations": 138,
+    "registrarCalls": 113,
+    "routeDeclarations": 146,
+    "routeControlProofs": 1003,
+    "routeDerivedIntegrationTests": 987,
+    "routeTargetOverrides": 11,
+    "runtimeSources": 257,
+    "runtimeEdges": 689,
+    "sideEffectOperations": 97,
+    "sqlDeclarations": 85,
+    "topLevelTargetSplits": 9,
+    "topLevelStatements": 1256,
+    "verifierChecks": 148,
+    "workerOnlyRoutes": 10,
+    "workerControlProofs": 11,
+    "workerLines": 24678
+  },
+  "expectedDigests": {
+    "aggregateClosureOrder": "66a176eb70f8c88374f2ac0701a43387a7fec6cbe3e271e7b772c45db6167a0e",
+    "compositionControlFlow": "e7fb35dbed145d50358ce803345677f89a61dba286999f2f5ba2b6d27191fcde",
+    "closedSliceContracts": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "controlFlowOwnership": "a3ae5e5de377c6bd8501f0c9c76801222cc9a977aaee00da86dccfd2517431c8",
+    "currentDependencyOwnership": "5d296bc58f94bd225568cdaf0922d5c303e94fd9e1ae27aad561afb0ab10a370",
+    "dependencyEdges": "9a04933dd2ddcb09af738d4421aa4c55e654d37f3fc24d6866c3787c3ae71127",
+    "domainPolicy": "3aca2d902f177a0c1e3e5707a3136ff833d52fb61eb03a61c31658fbde688b07",
+    "effectiveRouteOwnership": "79ad45c70da30beffa13290b608df5f320346eb911204cbe90b0c7f7492f6f3e",
+    "forwardDependencyPorts": "ac7038f431297cf173e74d31f10ffbf0b981c6f70a60372fe3e08af57cee89da",
+    "forwardPortContracts": "0d434e2ab6309bea44c02f6720d7c236943d63d96b5b9b06cb9649296dd4c7fa",
+    "gateWiring": "288d8c79e6f43c833afe5500c23db97f64b0e407b9aed21b3dc969a482b3c9ba",
+    "integrationTestOwnership": "da9951ae6e36a324893874f38ddffbbc7af1a02a1e2a6562d1d6dca77c1e0bd7",
+    "openApiOwnership": "6d8c667f93fb689fc0ae995838b778b9a6e8102449484f6f96831689dde43db1",
+    "requestExecution": "88cecbef8bdaacbd71046581861211ac9992894262a6ced7cb723ece0c344df1",
+    "registrarOwnership": "4e1e934af96a6ac96a0d22011f88700d32ce886b17aeb0e3438c67836d02960e",
+    "routeControlFlow": "1789de2311f9db262b2931ab5bc807c876c81fcd879378bb2579131b378b1621",
+    "routeControlProofs": "087e383e63932e2ede6958ab9868592ad833bdcc037953ebfeec4e4872ec4e9a",
+    "runtimeSourceOwnership": "0ef9e7893702a4f8f91dde702611988b8c56f6cd1b09e85749f45a22efca0877",
+    "runtimeGraph": "d379560ec428111f884dcd2a9fa02d042f0e168870aa8c06621dad44190f2c73",
+    "sideEffectOwnership": "4ad5d5ddc23d33c89761a41f6b88970d04d8105e6e7e5f5a09e09e043699aa59",
+    "slicePlan": "0738392f146ec370ada07605ee2c52cb37210e22c6be632008aac440d53d44ed",
+    "sqlOwnership": "2d8ceac1a49aca44ac5b94a0c2e0d412194476ff599b826b409015d5d6e4bbc1",
+    "topLevelTargetSplits": "71f850d2fe8c68897a28865545b58cf92f0bcfb5f05bbb02fee6156d1ca33fd7",
+    "topLevelOwnership": "e49209e916cf4493745f054d32bdc3fe6ae387aa8040733dc0570b7d9354ba44",
+    "verifierOwnership": "d14ea0603768e261f7ef48976e207b39fb0401dd67332af2f1b0cb5f7303838f",
+    "workerControlProofs": "01e4de662105c0bb870fca1bd2a46af9c4ecebcc2a2e1c576db1ac057c66761a"
+  },
+  "externalImportOwners": {
+    "hono": "P01-http-runtime",
+    "hono/cors": "P01-http-runtime",
+    "hono/secure-headers": "P01-http-runtime",
+    "pg": "P02-postgres-tenancy"
+  },
+  "currentDependencyDebtEdges": [
+    { "from": "D10-identity-access", "to": "D19-ai-jobs-outbox", "count": 2 },
+    { "from": "D11-sso-directory", "to": "D19-ai-jobs-outbox", "count": 1 },
+    { "from": "D13-roster-people", "to": "D19-ai-jobs-outbox", "count": 2 },
+    { "from": "D14-curriculum-templates", "to": "D15-assignments-assessment", "count": 5 },
+    { "from": "D18-ai-governance", "to": "D19-ai-jobs-outbox", "count": 2 },
+    { "from": "D21-data-governance", "to": "D13-roster-people", "count": 2 },
+    { "from": "D21-data-governance", "to": "D19-ai-jobs-outbox", "count": 5 },
+    { "from": "D22-compliance-policy", "to": "D23-launch-implementation", "count": 1 },
+    { "from": "D23-launch-implementation", "to": "D19-ai-jobs-outbox", "count": 2 },
+    { "from": "D24-customer-success-risk", "to": "D15-assignments-assessment", "count": 1 },
+    { "from": "D24-customer-success-risk", "to": "D19-ai-jobs-outbox", "count": 2 },
+    { "from": "D24-customer-success-risk", "to": "D23-launch-implementation", "count": 2 },
+    { "from": "D27-service-readiness", "to": "D21-data-governance", "count": 1 },
+    { "from": "D28-trust-procurement", "to": "D27-service-readiness", "count": 1 },
+    { "from": "P01-http-runtime", "to": "D18-ai-governance", "count": 1 },
+    { "from": "P03-identity-authority", "to": "P01-http-runtime", "count": 8 },
+    { "from": "P04-mutation-safety", "to": "D19-ai-jobs-outbox", "count": 2 },
+    { "from": "P04-mutation-safety", "to": "P01-http-runtime", "count": 4 },
+    { "from": "P05-audit-observability", "to": "D19-ai-jobs-outbox", "count": 1 },
+    { "from": "P05-audit-observability", "to": "P01-http-runtime", "count": 4 },
+    { "from": "P05-audit-observability", "to": "P04-mutation-safety", "count": 2 }
+  ],
+  "workerOnlyRoutes": [
+    { "method": "GET", "path": "/api/healthz", "owner": "D27-service-readiness" },
+    { "method": "GET", "path": "/api/readyz", "owner": "D27-service-readiness" },
+    { "method": "GET", "path": "/health", "owner": "D27-service-readiness" },
+    { "method": "GET", "path": "/healthz", "owner": "D27-service-readiness" },
+    { "method": "GET", "path": "/metrics", "owner": "D27-service-readiness" },
+    { "method": "GET", "path": "/ready", "owner": "D27-service-readiness" },
+    { "method": "GET", "path": "/readyz", "owner": "D27-service-readiness" },
+    { "method": "POST", "path": "/api/enterprise/ai/outbox-events/:id/dispatch-result", "owner": "D19-ai-jobs-outbox" },
+    { "method": "POST", "path": "/api/enterprise/ai/outbox-events/claim", "owner": "D19-ai-jobs-outbox" },
+    { "method": "POST", "path": "/api/enterprise/clerk/webhook", "owner": "D10-identity-access" }
+  ],
+  "routeTargetOverrides": [
+    { "method": "GET", "path": "/api/enterprise/review-tasks", "owner": "D27-service-readiness" },
+    { "method": "GET", "path": "/api/enterprise/resources/generated", "owner": "D17-ai-generation" },
+    { "method": "GET", "path": "/api/enterprise/templates/:id/lineage", "owner": "D14-curriculum-templates" },
+    { "method": "GET", "path": "/api/enterprise/students/:studentId/assignments", "owner": "D15-assignments-assessment" },
+    { "method": "GET", "path": "/api/enterprise/lms-sync-queue", "owner": "D16-lms-integration" },
+    { "method": "GET", "path": "/api/enterprise/launch-work-orders", "owner": "D23-launch-implementation" },
+    { "method": "GET", "path": "/api/enterprise/reports/renewal-evidence", "owner": "D24-customer-success-risk" },
+    { "method": "GET", "path": "/api/enterprise/reports/trust-evidence", "owner": "D28-trust-procurement" },
+    { "method": "GET", "path": "/api/enterprise/security/idp-directory-readiness", "owner": "D11-sso-directory" },
+    { "method": "GET", "path": "/api/enterprise/security/sso-readiness", "owner": "D11-sso-directory" },
+    { "method": "GET", "path": "/api/enterprise/procurement-readiness", "owner": "D28-trust-procurement" }
+  ],
+  "topLevelTargetSplits": [
+    {
+      "key": "const:runRosterImportInPostgres,runRosterSyncJobInPostgres,updateAdminNotificationStatusInPostgres,updateImplementationChecklistItemInPostgres,updateRosterImportIssueStatusInPostgres,upsertRosterSyncJobInPostgres",
+      "memberOwners": {
+        "runRosterImportInPostgres": "D13-roster-people",
+        "runRosterSyncJobInPostgres": "D13-roster-people",
+        "updateAdminNotificationStatusInPostgres": "D23-launch-implementation",
+        "updateImplementationChecklistItemInPostgres": "D23-launch-implementation",
+        "updateRosterImportIssueStatusInPostgres": "D13-roster-people",
+        "upsertRosterSyncJobInPostgres": "D13-roster-people"
+      }
+    },
+    {
+      "key": "const:createPolicyViolationWorkOrdersInPostgres,reviewTenantHealthInPostgres,updateCompliancePolicyRuleInPostgres,updateCustomerSuccessMilestoneInPostgres,updatePolicyViolationStatusInPostgres",
+      "memberOwners": {
+        "createPolicyViolationWorkOrdersInPostgres": "D22-compliance-policy",
+        "reviewTenantHealthInPostgres": "D24-customer-success-risk",
+        "updateCompliancePolicyRuleInPostgres": "D22-compliance-policy",
+        "updateCustomerSuccessMilestoneInPostgres": "D24-customer-success-risk",
+        "updatePolicyViolationStatusInPostgres": "D22-compliance-policy"
+      }
+    },
+    {
+      "key": "const:readIdpDirectoryReadinessFromPostgres,readProcurementReadinessFromPostgres,readSsoReadinessFromPostgres,readTrustEvidenceFromPostgres",
+      "memberOwners": {
+        "readIdpDirectoryReadinessFromPostgres": "D11-sso-directory",
+        "readProcurementReadinessFromPostgres": "D28-trust-procurement",
+        "readSsoReadinessFromPostgres": "D11-sso-directory",
+        "readTrustEvidenceFromPostgres": "D28-trust-procurement"
+      }
+    },
+    {
+      "key": "const:readEnterpriseIncidentQueueFromPostgres,readLaunchWorkOrderQueueFromPostgres,readLmsSyncQueueFromPostgres,readReviewTaskQueueFromPostgres",
+      "memberOwners": {
+        "readEnterpriseIncidentQueueFromPostgres": "D27-service-readiness",
+        "readLaunchWorkOrderQueueFromPostgres": "D23-launch-implementation",
+        "readLmsSyncQueueFromPostgres": "D16-lms-integration",
+        "readReviewTaskQueueFromPostgres": "D27-service-readiness"
+      }
+    },
+    {
+      "key": "const:readAiBudgetFromPostgres,readAiGenerationJobFromPostgres,readAiGenerationJobsFromPostgres,readAiMediaAssetForAccessFromPostgres,readAiMediaAssetsFromPostgres,readAiModelConfigsFromPostgres,readAiOutboxEventsFromPostgres",
+      "memberOwners": {
+        "readAiBudgetFromPostgres": "D18-ai-governance",
+        "readAiGenerationJobFromPostgres": "D19-ai-jobs-outbox",
+        "readAiGenerationJobsFromPostgres": "D19-ai-jobs-outbox",
+        "readAiMediaAssetForAccessFromPostgres": "D20-ai-media-webhooks",
+        "readAiMediaAssetsFromPostgres": "D20-ai-media-webhooks",
+        "readAiModelConfigsFromPostgres": "D18-ai-governance",
+        "readAiOutboxEventsFromPostgres": "D19-ai-jobs-outbox"
+      }
+    },
+    {
+      "key": "const:readCurriculumCoverageFromPostgres,readProgressAnalyticsFromPostgres,readRiskRegisterFromPostgres,readStudentAssignmentsFromPostgres,readTemplateLineageFromPostgres",
+      "memberOwners": {
+        "readCurriculumCoverageFromPostgres": "D26-reporting-insights",
+        "readProgressAnalyticsFromPostgres": "D26-reporting-insights",
+        "readRiskRegisterFromPostgres": "D24-customer-success-risk",
+        "readStudentAssignmentsFromPostgres": "D15-assignments-assessment",
+        "readTemplateLineageFromPostgres": "D14-curriculum-templates"
+      }
+    },
+    {
+      "key": "const:readGeneratedResourcesFromPostgres,readUsageReportFromPostgres",
+      "memberOwners": {
+        "readGeneratedResourcesFromPostgres": "D17-ai-generation",
+        "readUsageReportFromPostgres": "D26-reporting-insights"
+      }
+    },
+    {
+      "key": "const:readAnalyticsFromPostgres,readDistrictLaunchConsoleFromPostgres,readImplementationReadinessFromPostgres,readLaunchEvidenceFromPostgres,readRenewalEvidenceFromPostgres",
+      "memberOwners": {
+        "readAnalyticsFromPostgres": "D26-reporting-insights",
+        "readDistrictLaunchConsoleFromPostgres": "D23-launch-implementation",
+        "readImplementationReadinessFromPostgres": "D23-launch-implementation",
+        "readLaunchEvidenceFromPostgres": "D23-launch-implementation",
+        "readRenewalEvidenceFromPostgres": "D24-customer-success-risk"
+      }
+    },
+    {
+      "key": "const:activateTenantLaunchInPostgres,createLaunchApprovalWorkOrdersInPostgres,hardenAdoptionReadinessInPostgres,hardenLaunchApprovalInPostgres,hardenLaunchReadinessInPostgres,hardenPolicyReadinessInPostgres,hardenRenewalReadinessInPostgres,signOffTenantLaunchInPostgres",
+      "memberOwners": {
+        "activateTenantLaunchInPostgres": "D23-launch-implementation",
+        "createLaunchApprovalWorkOrdersInPostgres": "D23-launch-implementation",
+        "hardenAdoptionReadinessInPostgres": "D24-customer-success-risk",
+        "hardenLaunchApprovalInPostgres": "D23-launch-implementation",
+        "hardenLaunchReadinessInPostgres": "D23-launch-implementation",
+        "hardenPolicyReadinessInPostgres": "D22-compliance-policy",
+        "hardenRenewalReadinessInPostgres": "D24-customer-success-risk",
+        "signOffTenantLaunchInPostgres": "D23-launch-implementation"
+      }
+    }
+  ],
+  "enterpriseControlGates": [
+    { "control": "auth", "scripts": ["verify:enterprise-route-auth"] },
+    { "control": "tenantRls", "scripts": ["verify:enterprise-database-completion"] },
+    { "control": "objectAuthorization", "scripts": ["verify:enterprise-object-auth"] },
+    { "control": "idempotency", "scripts": ["verify:enterprise-route-side-effect-policy"] },
+    { "control": "replayDefense", "scripts": ["verify:enterprise-webhook-replay", "verify:enterprise-outbox-webhook-signing"] },
+    { "control": "aiGovernance", "scripts": ["verify:enterprise-ai-provider-resilience", "verify:enterprise-ai-worker"] },
+    { "control": "observability", "scripts": ["verify:enterprise-observability-privacy"] },
+    { "control": "privacy", "scripts": ["verify:enterprise-observability-privacy"] },
+    { "control": "failClosed", "scripts": ["verify:enterprise-production-config", "verify:cloudflare-api-worker"] },
+    { "control": "rateLimit", "scripts": ["verify:enterprise-distributed-rate-limit"] },
+    { "control": "sealedEvidence", "scripts": ["verify:enterprise-sast-sarif", "verify:enterprise-security-baseline"] }
+  ],
+  "workerControlProofs": [
+    {
+      "control": "auth",
+      "workerChecks": ["cloudflare-api-worker-session-authority-boundary", "cloudflare-api-worker-behavior-tests"],
+      "runtimeSymbols": [{ "sourcePath": "cloudflare/api-worker/sessionAuthority.ts", "name": "createSessionAuthority" }],
+      "denialTests": ["rejects service-health when the session lacks enterprise.read permission"]
+    },
+    {
+      "control": "tenantRls",
+      "workerChecks": ["cloudflare-api-worker-session-authority-boundary", "cloudflare-api-worker-behavior-tests"],
+      "runtimeSymbols": [{ "sourcePath": "cloudflare/api-worker/postgresTransaction.ts", "name": "withWorkerPostgresTransaction" }],
+      "denialTests": ["rejects Worker analytics when spoofed tenant headers conflict with the PostgreSQL session proof"]
+    },
+    {
+      "control": "objectAuthorization",
+      "workerChecks": ["cloudflare-api-worker-session-authority-boundary", "cloudflare-api-worker-behavior-tests"],
+      "runtimeSymbols": [{ "sourcePath": "cloudflare/api-worker/sessionAuthority.ts", "name": "createSessionAuthority" }],
+      "denialTests": ["rejects Worker data export creation without data.manage permission"]
+    },
+    {
+      "control": "idempotency",
+      "workerChecks": ["cloudflare-api-worker-idempotency-boundary", "cloudflare-api-worker-behavior-tests"],
+      "runtimeSymbols": [{ "sourcePath": "cloudflare/api-worker/idempotency.ts", "name": "createIdempotency" }],
+      "denialTests": ["returns 423 for an in-flight Worker AI job idempotency key before side effects"]
+    },
+    {
+      "control": "replayDefense",
+      "workerChecks": ["cloudflare-api-worker-clerk-webhook-primitives-boundary", "cloudflare-api-worker-fal-webhook-write-model-boundary", "cloudflare-api-worker-webhook-primitives-boundary", "cloudflare-api-worker-behavior-tests"],
+      "runtimeSymbols": [
+        { "sourcePath": "cloudflare/api-worker/webhookPrimitives.ts", "name": "verifyWorkerIdpDirectoryWebhookSignature" },
+        { "sourcePath": "cloudflare/api-worker/webhookPrimitives.ts", "name": "verifyWorkerAiWebhookSignature" }
+      ],
+      "denialTests": ["replays completed Worker IdP directory webhook events idempotently", "replays processed Worker FAL webhook events without mutating job, media, or outbox rows"]
+    },
+    {
+      "control": "aiGovernance",
+      "workerChecks": ["cloudflare-api-worker-ai-safety-hardening-write-model-boundary", "cloudflare-api-worker-ai-operations-evidence-primitives-boundary", "cloudflare-api-worker-ai-provider-observability-primitives-boundary", "cloudflare-api-worker-behavior-tests"],
+      "runtimeSymbols": [
+        { "sourcePath": "cloudflare/api-worker/aiSafetyHardeningWriteModel.ts", "name": "createAiSafetyHardeningWriteModel" },
+        { "sourcePath": "cloudflare/api-worker/aiOperationsEvidencePrimitives.ts", "name": "buildAiOperationsEvidenceExport" }
+      ],
+      "denialTests": ["rolls back Worker AI safety hardening when evidence hydration fails"]
+    },
+    {
+      "control": "observability",
+      "workerChecks": ["cloudflare-api-worker-request-primitives-boundary", "cloudflare-api-worker-response-primitives-boundary", "cloudflare-api-worker-behavior-tests"],
+      "runtimeSymbols": [
+        { "sourcePath": "cloudflare/api-worker/requestPrimitives.ts", "name": "requestIdFor" },
+        { "sourcePath": "cloudflare/api-worker/responsePrimitives.ts", "name": "applyEnterpriseHeaders" }
+      ],
+      "denialTests": ["serves the first migrated read-only health endpoint with enterprise headers"]
+    },
+    {
+      "control": "privacy",
+      "workerChecks": ["cloudflare-api-worker-response-primitives-boundary", "cloudflare-api-worker-secret-primitives-boundary", "cloudflare-api-worker-operational-record-persistence-boundary", "cloudflare-api-worker-behavior-tests"],
+      "runtimeSymbols": [
+        { "sourcePath": "cloudflare/api-worker/responsePrimitives.ts", "name": "safeJson" },
+        { "sourcePath": "cloudflare/api-worker/secretPrimitives.ts", "name": "requiredWorkerSecretEnv" }
+      ],
+      "denialTests": ["rejects raw secret-shaped Worker AI provider credential payloads before PostgreSQL"]
+    },
+    {
+      "control": "failClosed",
+      "workerChecks": ["cloudflare-api-worker-runtime-guards-boundary", "cloudflare-api-worker-config-boundary", "cloudflare-api-worker-behavior-tests"],
+      "runtimeSymbols": [
+        { "sourcePath": "cloudflare/api-worker/runtimeGuards.ts", "name": "hasForbiddenRuntimeBinding" },
+        { "sourcePath": "cloudflare/api-worker/workerConfig.ts", "name": "loadConfig" }
+      ],
+      "denialTests": ["fails closed when a raw database URL is accidentally bound to the Worker"]
+    },
+    {
+      "control": "rateLimit",
+      "workerChecks": ["cloudflare-api-worker-app-rate-limit-boundary", "cloudflare-api-worker-rate-limit-route-boundary", "cloudflare-api-worker-behavior-tests"],
+      "runtimeSymbols": [{ "sourcePath": "cloudflare/api-worker/appRateLimit.ts", "name": "enforceWorkerAppRateLimit" }],
+      "denialTests": ["fails Worker snapshot hydration closed when the PostgreSQL rate-limit counter is unavailable"]
+    },
+    {
+      "control": "sealedEvidence",
+      "workerChecks": ["cloudflare-api-worker-operational-record-persistence-boundary", "cloudflare-api-worker-behavior-tests"],
+      "runtimeSymbols": [{ "sourcePath": "cloudflare/api-worker/operationalRecordPersistence.ts", "name": "upsertWorkerOperationalRecord" }],
+      "denialTests": ["rolls back Worker AI safety hardening when evidence hydration fails"]
+    }
+  ],
+  "enterpriseGateWiring": {
+    "packageScript": "npm run verify:cloudflare-api-worker && npm run verify:cloudflare-api-worker-domain-ownership:analyze",
+    "workflowJobs": ["readiness", "signed-artifacts", "cloudflare-protected-deployment"]
+  },
+  "domains": [
+    {
+      "id": "P00-edge-composition",
+      "kind": "platform",
+      "targetRoot": "cloudflare/api-worker/platform/composition",
+      "targetDependencies": ["P01-http-runtime", "P02-postgres-tenancy", "P03-identity-authority", "P04-mutation-safety", "P05-audit-observability", "P06-shared-contracts", "D10-identity-access", "D11-sso-directory", "D12-tenant-administration", "D13-roster-people", "D14-curriculum-templates", "D15-assignments-assessment", "D16-lms-integration", "D17-ai-generation", "D18-ai-governance", "D19-ai-jobs-outbox", "D20-ai-media-webhooks", "D21-data-governance", "D22-compliance-policy", "D23-launch-implementation", "D24-customer-success-risk", "D25-incident-operations", "D26-reporting-insights", "D27-service-readiness", "D28-trust-procurement"],
+      "controls": ["compositionOnly", "failClosed", "observability", "privacy"]
+    },
+    {
+      "id": "P01-http-runtime",
+      "kind": "platform",
+      "targetRoot": "cloudflare/api-worker/platform/http-runtime",
+      "targetDependencies": ["P04-mutation-safety", "P05-audit-observability", "P06-shared-contracts"],
+      "controls": ["cors", "failClosed", "hostValidation", "observability", "privacy", "requestIdentity", "securityHeaders"]
+    },
+    {
+      "id": "P02-postgres-tenancy",
+      "kind": "platform",
+      "targetRoot": "cloudflare/api-worker/platform/postgres-tenancy",
+      "targetDependencies": ["P06-shared-contracts"],
+      "controls": ["failClosed", "leastPrivilege", "privacy", "tenantRls", "transactions"]
+    },
+    {
+      "id": "P03-identity-authority",
+      "kind": "platform",
+      "targetRoot": "cloudflare/api-worker/platform/identity-authority",
+      "targetDependencies": ["P02-postgres-tenancy", "P04-mutation-safety", "P06-shared-contracts"],
+      "controls": ["auth", "failClosed", "objectAuthorization", "privacy", "sessionAuthority", "tenantRls"]
+    },
+    {
+      "id": "P04-mutation-safety",
+      "kind": "platform",
+      "targetRoot": "cloudflare/api-worker/platform/mutation-safety",
+      "targetDependencies": ["P02-postgres-tenancy", "P06-shared-contracts"],
+      "controls": ["failClosed", "idempotency", "privacy", "rateLimit", "replayDefense", "signedWebhook"]
+    },
+    {
+      "id": "P05-audit-observability",
+      "kind": "platform",
+      "targetRoot": "cloudflare/api-worker/platform/audit-observability",
+      "targetDependencies": ["P02-postgres-tenancy", "P06-shared-contracts"],
+      "controls": ["appendOnlyAudit", "failClosed", "observability", "privacy", "requestIdentity", "sealedEvidence"]
+    },
+    {
+      "id": "P06-shared-contracts",
+      "kind": "platform",
+      "targetRoot": "cloudflare/api-worker/platform/shared-contracts",
+      "targetDependencies": [],
+      "controls": ["failClosed", "privacy", "typeSafety"]
+    },
+    {
+      "id": "D10-identity-access",
+      "kind": "domain",
+      "targetRoot": "cloudflare/api-worker/domains/identity-access",
+      "targetDependencies": ["P01-http-runtime", "P02-postgres-tenancy", "P03-identity-authority", "P04-mutation-safety", "P05-audit-observability", "P06-shared-contracts"],
+      "controls": ["auth", "failClosed", "idempotency", "objectAuthorization", "observability", "privacy", "rateLimit", "replayDefense", "signedWebhook", "tenantRls"]
+    },
+    {
+      "id": "D11-sso-directory",
+      "kind": "domain",
+      "targetRoot": "cloudflare/api-worker/domains/sso-directory",
+      "targetDependencies": ["P01-http-runtime", "P02-postgres-tenancy", "P03-identity-authority", "P04-mutation-safety", "P05-audit-observability", "P06-shared-contracts", "D10-identity-access"],
+      "controls": ["auth", "failClosed", "idempotency", "objectAuthorization", "observability", "privacy", "rateLimit", "replayDefense", "signedWebhook", "tenantRls"]
+    },
+    {
+      "id": "D12-tenant-administration",
+      "kind": "domain",
+      "targetRoot": "cloudflare/api-worker/domains/tenant-administration",
+      "targetDependencies": ["P01-http-runtime", "P02-postgres-tenancy", "P03-identity-authority", "P04-mutation-safety", "P05-audit-observability", "P06-shared-contracts"],
+      "controls": ["auth", "failClosed", "idempotency", "objectAuthorization", "observability", "privacy", "rateLimit", "tenantRls"]
+    },
+    {
+      "id": "D13-roster-people",
+      "kind": "domain",
+      "targetRoot": "cloudflare/api-worker/domains/roster-people",
+      "targetDependencies": ["P01-http-runtime", "P02-postgres-tenancy", "P03-identity-authority", "P04-mutation-safety", "P05-audit-observability", "P06-shared-contracts", "D10-identity-access", "D12-tenant-administration"],
+      "controls": ["auth", "failClosed", "idempotency", "objectAuthorization", "observability", "privacy", "rateLimit", "tenantRls"]
+    },
+    {
+      "id": "D14-curriculum-templates",
+      "kind": "domain",
+      "targetRoot": "cloudflare/api-worker/domains/curriculum-templates",
+      "targetDependencies": ["P01-http-runtime", "P02-postgres-tenancy", "P03-identity-authority", "P04-mutation-safety", "P05-audit-observability", "P06-shared-contracts", "D12-tenant-administration"],
+      "controls": ["auth", "failClosed", "idempotency", "objectAuthorization", "observability", "privacy", "rateLimit", "tenantRls"]
+    },
+    {
+      "id": "D15-assignments-assessment",
+      "kind": "domain",
+      "targetRoot": "cloudflare/api-worker/domains/assignments-assessment",
+      "targetDependencies": ["P01-http-runtime", "P02-postgres-tenancy", "P03-identity-authority", "P04-mutation-safety", "P05-audit-observability", "P06-shared-contracts", "D10-identity-access", "D13-roster-people", "D14-curriculum-templates"],
+      "controls": ["auth", "failClosed", "idempotency", "objectAuthorization", "observability", "privacy", "rateLimit", "tenantRls", "teacherReview"]
+    },
+    {
+      "id": "D16-lms-integration",
+      "kind": "domain",
+      "targetRoot": "cloudflare/api-worker/domains/lms-integration",
+      "targetDependencies": ["P01-http-runtime", "P02-postgres-tenancy", "P03-identity-authority", "P04-mutation-safety", "P05-audit-observability", "P06-shared-contracts", "D14-curriculum-templates", "D15-assignments-assessment"],
+      "controls": ["auth", "failClosed", "idempotency", "objectAuthorization", "observability", "privacy", "rateLimit", "tenantRls"]
+    },
+    {
+      "id": "D17-ai-generation",
+      "kind": "domain",
+      "targetRoot": "cloudflare/api-worker/domains/ai-generation",
+      "targetDependencies": ["P01-http-runtime", "P02-postgres-tenancy", "P03-identity-authority", "P04-mutation-safety", "P05-audit-observability", "P06-shared-contracts", "D14-curriculum-templates", "D18-ai-governance", "D19-ai-jobs-outbox"],
+      "controls": ["aiGovernance", "auth", "failClosed", "idempotency", "objectAuthorization", "observability", "privacy", "providerResilience", "rateLimit", "teacherReview", "tenantRls"]
+    },
+    {
+      "id": "D18-ai-governance",
+      "kind": "domain",
+      "targetRoot": "cloudflare/api-worker/domains/ai-governance",
+      "targetDependencies": ["P01-http-runtime", "P02-postgres-tenancy", "P03-identity-authority", "P04-mutation-safety", "P05-audit-observability", "P06-shared-contracts", "D12-tenant-administration"],
+      "controls": ["aiGovernance", "auth", "failClosed", "idempotency", "objectAuthorization", "observability", "privacy", "providerResilience", "rateLimit", "teacherReview", "tenantRls"]
+    },
+    {
+      "id": "D19-ai-jobs-outbox",
+      "kind": "domain",
+      "targetRoot": "cloudflare/api-worker/domains/ai-jobs-outbox",
+      "targetDependencies": ["P01-http-runtime", "P02-postgres-tenancy", "P03-identity-authority", "P04-mutation-safety", "P05-audit-observability", "P06-shared-contracts", "D18-ai-governance"],
+      "controls": ["aiGovernance", "auth", "failClosed", "idempotency", "objectAuthorization", "observability", "privacy", "providerResilience", "rateLimit", "replayDefense", "teacherReview", "tenantRls"]
+    },
+    {
+      "id": "D20-ai-media-webhooks",
+      "kind": "domain",
+      "targetRoot": "cloudflare/api-worker/domains/ai-media-webhooks",
+      "targetDependencies": ["P01-http-runtime", "P02-postgres-tenancy", "P03-identity-authority", "P04-mutation-safety", "P05-audit-observability", "P06-shared-contracts", "D18-ai-governance", "D19-ai-jobs-outbox"],
+      "controls": ["aiGovernance", "auth", "failClosed", "idempotency", "objectAuthorization", "observability", "privacy", "providerResilience", "rateLimit", "replayDefense", "signedWebhook", "teacherReview", "tenantRls"]
+    },
+    {
+      "id": "D21-data-governance",
+      "kind": "domain",
+      "targetRoot": "cloudflare/api-worker/domains/data-governance",
+      "targetDependencies": ["P01-http-runtime", "P02-postgres-tenancy", "P03-identity-authority", "P04-mutation-safety", "P05-audit-observability", "P06-shared-contracts", "D10-identity-access", "D12-tenant-administration"],
+      "controls": ["auth", "dataLifecycle", "failClosed", "idempotency", "objectAuthorization", "observability", "privacy", "rateLimit", "tenantRls"]
+    },
+    {
+      "id": "D22-compliance-policy",
+      "kind": "domain",
+      "targetRoot": "cloudflare/api-worker/domains/compliance-policy",
+      "targetDependencies": ["P01-http-runtime", "P02-postgres-tenancy", "P03-identity-authority", "P04-mutation-safety", "P05-audit-observability", "P06-shared-contracts", "D12-tenant-administration"],
+      "controls": ["auth", "failClosed", "idempotency", "objectAuthorization", "observability", "privacy", "rateLimit", "tenantRls"]
+    },
+    {
+      "id": "D23-launch-implementation",
+      "kind": "domain",
+      "targetRoot": "cloudflare/api-worker/domains/launch-implementation",
+      "targetDependencies": ["P01-http-runtime", "P02-postgres-tenancy", "P03-identity-authority", "P04-mutation-safety", "P05-audit-observability", "P06-shared-contracts", "D12-tenant-administration", "D22-compliance-policy", "D24-customer-success-risk", "D25-incident-operations", "D27-service-readiness"],
+      "controls": ["auth", "failClosed", "idempotency", "objectAuthorization", "observability", "privacy", "rateLimit", "tenantRls"]
+    },
+    {
+      "id": "D24-customer-success-risk",
+      "kind": "domain",
+      "targetRoot": "cloudflare/api-worker/domains/customer-success-risk",
+      "targetDependencies": ["P01-http-runtime", "P02-postgres-tenancy", "P03-identity-authority", "P04-mutation-safety", "P05-audit-observability", "P06-shared-contracts", "D12-tenant-administration", "D22-compliance-policy"],
+      "controls": ["auth", "failClosed", "idempotency", "objectAuthorization", "observability", "privacy", "rateLimit", "tenantRls"]
+    },
+    {
+      "id": "D25-incident-operations",
+      "kind": "domain",
+      "targetRoot": "cloudflare/api-worker/domains/incident-operations",
+      "targetDependencies": ["P01-http-runtime", "P02-postgres-tenancy", "P03-identity-authority", "P04-mutation-safety", "P05-audit-observability", "P06-shared-contracts", "D10-identity-access", "D12-tenant-administration"],
+      "controls": ["auth", "failClosed", "idempotency", "objectAuthorization", "observability", "privacy", "rateLimit", "tenantRls"]
+    },
+    {
+      "id": "D26-reporting-insights",
+      "kind": "domain",
+      "targetRoot": "cloudflare/api-worker/domains/reporting-insights",
+      "targetDependencies": ["P01-http-runtime", "P02-postgres-tenancy", "P03-identity-authority", "P05-audit-observability", "P06-shared-contracts", "D12-tenant-administration", "D13-roster-people", "D14-curriculum-templates", "D15-assignments-assessment", "D16-lms-integration", "D21-data-governance", "D22-compliance-policy", "D23-launch-implementation", "D24-customer-success-risk", "D25-incident-operations"],
+      "controls": ["auth", "failClosed", "objectAuthorization", "observability", "privacy", "rateLimit", "tenantRls"]
+    },
+    {
+      "id": "D27-service-readiness",
+      "kind": "domain",
+      "targetRoot": "cloudflare/api-worker/domains/service-readiness",
+      "targetDependencies": ["P01-http-runtime", "P02-postgres-tenancy", "P03-identity-authority", "P04-mutation-safety", "P05-audit-observability", "P06-shared-contracts"],
+      "controls": ["auth", "failClosed", "metricsAuth", "objectAuthorization", "observability", "privacy", "rateLimit", "tenantRls"]
+    },
+    {
+      "id": "D28-trust-procurement",
+      "kind": "domain",
+      "targetRoot": "cloudflare/api-worker/domains/trust-procurement",
+      "targetDependencies": ["P01-http-runtime", "P02-postgres-tenancy", "P03-identity-authority", "P05-audit-observability", "P06-shared-contracts", "D11-sso-directory", "D18-ai-governance", "D21-data-governance", "D22-compliance-policy", "D23-launch-implementation", "D24-customer-success-risk", "D25-incident-operations"],
+      "controls": ["auth", "failClosed", "objectAuthorization", "observability", "privacy", "rateLimit", "tenantRls"]
+    }
+  ],
+  "runtimeModuleRules": [
+    { "owner": "P01-http-runtime", "patterns": ["^cloudflare/api-worker/(?:configPrimitives|emptyJsonObjectPrimitives|queryPrimitives|requestPrimitives|responsePrimitives|runtimeGuards|workerConfig|workerErrors)\\.ts$"] },
+    { "owner": "P02-postgres-tenancy", "patterns": ["^cloudflare/api-worker/postgresTransaction\\.ts$"] },
+    { "owner": "P03-identity-authority", "patterns": ["^cloudflare/api-worker/(?:rolePermissionsPrimitives|sessionAuthority|sessionPrimitives|ssoJwtPrimitives|userRolesPrimitives)\\.ts$", "^src/features/enterprise/enterpriseSessionSecurityPolicy\\.ts$"] },
+    { "owner": "P04-mutation-safety", "patterns": ["^cloudflare/api-worker/(?:appRateLimit|cryptoPrimitives|idempotency|secretPrimitives|webhookEventPrimitives|webhookPrimitives)\\.ts$"] },
+    { "owner": "P05-audit-observability", "patterns": ["^cloudflare/api-worker/(?:auditReadModel|auditReadRoutes|operationalRecordPersistence)\\.ts$"] },
+    { "owner": "P06-shared-contracts", "patterns": [] },
+    { "owner": "D10-identity-access", "patterns": ["^cloudflare/api-worker/(?:accessControl|accessReview|clerkWebhook|demoSession|invitation|sessionPolicyException|sessionRevoke|teacherSeat|userAccessControl|userDeprovision).*\\.ts$"] },
+    { "owner": "D11-sso-directory", "patterns": ["^cloudflare/api-worker/(?:idpDirectory|ssoClaim|ssoClaims|ssoConfiguration|ssoGovernance|ssoHardening|ssoSession).*\\.ts$"] },
+    { "owner": "D12-tenant-administration", "patterns": ["^cloudflare/api-worker/(?:branding|organizationUnit|tenantExportPolicy|tenantPlan|tenantSecurityPolicy|tenantSettings|workspaceMode).*\\.ts$"] },
+    { "owner": "D13-roster-people", "patterns": ["^cloudflare/api-worker/(?:classroom|roster|student).*\\.ts$"] },
+    { "owner": "D14-curriculum-templates", "patterns": ["^cloudflare/api-worker/(?:curriculum|template).*\\.ts$"] },
+    { "owner": "D15-assignments-assessment", "patterns": ["^cloudflare/api-worker/(?:approval|approvals|assignment(?!LmsSync)|submission).*\\.ts$"] },
+    { "owner": "D16-lms-integration", "patterns": ["^cloudflare/api-worker/(?:assignmentLmsSync|lms).*\\.ts$"] },
+    { "owner": "D17-ai-generation", "patterns": ["^cloudflare/api-worker/(?:generateResource|generatedResourceHistory).*\\.ts$", "^src/features/resource-generation/(?:buildResourcePrompt|options)\\.ts$"] },
+    { "owner": "D18-ai-governance", "patterns": ["^cloudflare/api-worker/(?:aiBudget|aiConfig|aiGovernance|aiModelConfig|aiOperationsEvidence|aiOperationsRead|aiProviderConfig|aiProviderCredential|aiProviderObservability|aiSafety).*\\.ts$"] },
+    { "owner": "D19-ai-jobs-outbox", "patterns": ["^cloudflare/api-worker/(?:aiJob|aiJobs|aiOutbox|outboxEnqueue).*\\.ts$"] },
+    { "owner": "D20-ai-media-webhooks", "patterns": ["^cloudflare/api-worker/(?:aiMedia|falWebhook|mediaAsset).*\\.ts$"] },
+    { "owner": "D21-data-governance", "patterns": ["^cloudflare/api-worker/(?:data|reportExportCreate).*\\.ts$"] },
+    { "owner": "D22-compliance-policy", "patterns": ["^cloudflare/api-worker/(?:compliancePolicy|customerCompliance|policy).*\\.ts$", "^src/features/enterprise/enterpriseCompliancePolicyLifecycle\\.ts$"] },
+    { "owner": "D23-launch-implementation", "patterns": ["^cloudflare/api-worker/(?:adminNotification|districtLaunch|implementation|launch|tenantLaunch).*\\.ts$"] },
+    { "owner": "D24-customer-success-risk", "patterns": ["^cloudflare/api-worker/(?:adoption|customerSuccess|renewal|risk|tenantHealth).*\\.ts$"] },
+    { "owner": "D25-incident-operations", "patterns": ["^cloudflare/api-worker/incident.*\\.ts$"] },
+    { "owner": "D26-reporting-insights", "patterns": ["^cloudflare/api-worker/(?:analyticsRoutes|instructionalRead|reportRead|usageReportQueryPrimitives).*\\.ts$"] },
+    { "owner": "D27-service-readiness", "patterns": ["^cloudflare/api-worker/(?:healthRoutes|operationalReadRoutes|operationalSummaryReadModel|queueRead|securityReadiness|snapshot).*\\.ts$"] },
+    { "owner": "D28-trust-procurement", "patterns": ["^cloudflare/api-worker/(?:procurementStorageServicePrimitives|trustReadinessReadModel)\\.ts$"] }
+  ],
+  "topLevelRanges": [
+    { "owner": "P01-http-runtime", "first": "type:WorkerContext", "last": "type:WorkerContext" },
+    { "owner": "D17-ai-generation", "first": "type:WorkerGenerateResourceTextInput", "last": "type:WorkerGenerateResourceTextResult" },
+    { "owner": "P00-edge-composition", "first": "type:ApiWorkerDependencies", "last": "type:ApiWorkerDependencies" },
+    { "owner": "P03-identity-authority", "first": "type:EnterpriseRole", "last": "type:EnterpriseDeviceTrustLevel" },
+    { "owner": "D15-assignments-assessment", "first": "type:AssignmentStatus", "last": "type:AssignmentLmsSyncStatus" },
+    { "owner": "D26-reporting-insights", "first": "type:StudentSubmissionStatus", "last": "type:MasteryBand" },
+    { "owner": "D15-assignments-assessment", "first": "type:ApprovalRequestType", "last": "type:ReviewTaskType" },
+    { "owner": "D23-launch-implementation", "first": "type:LaunchWorkOrderCategory", "last": "type:LaunchWorkOrderSlaEventType" },
+    { "owner": "D12-tenant-administration", "first": "type:OrganizationUnitType", "last": "type:OrganizationUnitStatus" },
+    { "owner": "D25-incident-operations", "first": "type:EnterpriseIncidentSeverity", "last": "type:EnterpriseIncidentSlaStatus" },
+    { "owner": "D10-identity-access", "first": "type:WorkerCreateEnterpriseInvitationInput", "last": "type:WorkerInvitationOrganizationUnit" },
+    { "owner": "D18-ai-governance", "first": "type:AiSafetyEvaluationStatus", "last": "type:AiProviderCredentialWriteInput" },
+    { "owner": "D22-compliance-policy", "first": "type:PolicyRuleEffect", "last": "type:PolicyDecision" },
+    { "owner": "D28-trust-procurement", "first": "type:EnterpriseProcurementReadinessStatus", "last": "type:LaunchReadinessCheckCategory" },
+    { "owner": "D11-sso-directory", "first": "type:EnterpriseTenantSsoStatus", "last": "type:WorkerSsoClaimsEvaluation" },
+    { "owner": "D12-tenant-administration", "first": "type:WorkerTenantStatus", "last": "type:WorkerPlanLimitEventStatus" },
+    { "owner": "D22-compliance-policy", "first": "type:PolicyAction", "last": "type:PolicyRuleApprovalStatus" },
+    { "owner": "D21-data-governance", "first": "type:ReportExportStatus", "last": "type:RetentionRunStatus" },
+    { "owner": "D28-trust-procurement", "first": "type:EnterpriseTenantProcurementProfile", "last": "type:EnterpriseTenantProcurementProfile" },
+    { "owner": "D11-sso-directory", "first": "type:EnterpriseSsoReadinessStatus", "last": "type:EnterpriseIdpDirectoryReadinessSummary" },
+    { "owner": "D28-trust-procurement", "first": "type:ProcurementOperationalCounts", "last": "type:EnterpriseTrustEvidencePacket" },
+    { "owner": "D26-reporting-insights", "first": "type:AnalyticsResourceMixItem", "last": "type:UsageAnalytics" },
+    { "owner": "D17-ai-generation", "first": "type:GeneratedResourceRow", "last": "type:GeneratedResourceRow" },
+    { "owner": "D14-curriculum-templates", "first": "type:WorkerTemplateLibraryItem", "last": "type:WorkerTemplateLineageReport" },
+    { "owner": "D26-reporting-insights", "first": "type:WorkerStudentAssignment", "last": "type:WorkerProgressAnalytics" },
+    { "owner": "D14-curriculum-templates", "first": "type:TemplateLineageTemplateRow", "last": "type:TemplateLineageAuditRow" },
+    { "owner": "D26-reporting-insights", "first": "type:StudentAssignmentsStudentRow", "last": "type:CurriculumCoverageSubmissionRow" },
+    { "owner": "D18-ai-governance", "first": "type:WorkerAiJobGovernanceDecision", "last": "type:WorkerAiJobGovernanceDecision" },
+    { "owner": "D12-tenant-administration", "first": "type:WorkerOrganizationPlanUsage", "last": "type:WorkerPlanLimitEvent" },
+    { "owner": "D22-compliance-policy", "first": "type:WorkerPolicyViolation", "last": "type:WorkerPolicyViolation" },
+    { "owner": "D16-lms-integration", "first": "type:WorkerLmsReadinessHardeningResult", "last": "type:WorkerLmsReadinessHardeningResult" },
+    { "owner": "D22-compliance-policy", "first": "type:WorkerCompliancePolicyRuleVersion", "last": "type:WorkerPolicyRemediationEvidence" },
+    { "owner": "D24-customer-success-risk", "first": "type:WorkerRiskSeverity", "last": "type:RiskRegisterTenantProfile" },
+    { "owner": "D23-launch-implementation", "first": "type:LaunchEvidenceTenantProfile", "last": "type:WorkerDistrictLaunchConsole" },
+    { "owner": "D26-reporting-insights", "first": "type:WorkerReportBreakdownItem", "last": "type:WorkerUsageReport" },
+    { "owner": "D24-customer-success-risk", "first": "type:WorkerCustomerSuccessMilestoneStatus", "last": "type:WorkerRenewalEvidencePacket" },
+    { "owner": "D18-ai-governance", "first": "type:AiSafetyFlag", "last": "type:AiSafetyEvaluationSummary" },
+    { "owner": "D25-incident-operations", "first": "type:EnterpriseIncidentRow", "last": "type:EnterpriseIncidentRow" },
+    { "owner": "D27-service-readiness", "first": "type:ReviewTaskRow", "last": "type:ReviewTaskRow" },
+    { "owner": "D23-launch-implementation", "first": "type:LaunchWorkOrderRow", "last": "type:LaunchWorkOrderRow" },
+    { "owner": "D12-tenant-administration", "first": "type:WorkerOrganizationUnitRow", "last": "type:WorkerOrganizationUnitRow" },
+    { "owner": "D23-launch-implementation", "first": "type:LaunchOperationsPolicyRow", "last": "type:LaunchOperationsPolicyRow" },
+    { "owner": "D18-ai-governance", "first": "type:AiSafetyEvaluationRow", "last": "type:AiSafetyEvaluationRow" },
+    { "owner": "D25-incident-operations", "first": "type:EnterpriseIncidentRunbookStep", "last": "type:WorkerEnterpriseIncidentTargetOwner" },
+    { "owner": "D12-tenant-administration", "first": "type:WorkerOrganizationUnit", "last": "type:WorkerOrganizationUnit" },
+    { "owner": "D23-launch-implementation", "first": "type:LaunchWorkOrderAssignmentEvent", "last": "type:LaunchOperationsPolicy" },
+    { "owner": "D12-tenant-administration", "first": "type:SchoolBranding", "last": "type:WorkerOrganizationUnitUpdateInput" },
+    { "owner": "D23-launch-implementation", "first": "type:LaunchWorkOrderQueueSummary", "last": "type:LaunchWorkOrderQueueSummary" },
+    { "owner": "D25-incident-operations", "first": "type:EnterpriseIncidentQueueSummary", "last": "type:EnterpriseIncidentQueueSummary" },
+    { "owner": "D27-service-readiness", "first": "type:ReviewTask", "last": "type:ReviewTaskQueueSummary" },
+    { "owner": "D11-sso-directory", "first": "type:IdpDirectoryReadinessRow", "last": "type:IdpDirectoryReadinessRow" },
+    { "owner": "D23-launch-implementation", "first": "type:AdminNotificationOperationalRow", "last": "type:ImplementationChecklistOperationalRow" },
+    { "owner": "D26-reporting-insights", "first": "type:AnalyticsRow", "last": "type:UsageOperationalRecordRow" },
+    { "owner": "P05-audit-observability", "first": "type:WorkerAuditAuthority", "last": "type:WorkerAuditAuthority" },
+    { "owner": "P03-identity-authority", "first": "type:EnterpriseSession", "last": "type:EnterpriseSessionRow" },
+    { "owner": "D15-assignments-assessment", "first": "type:WorkerApprovalRequest", "last": "type:WorkerApprovalRequest" },
+    { "owner": "D13-roster-people", "first": "type:WorkerRosterImportSource", "last": "type:WorkerRosterSyncJobInput" },
+    { "owner": "D23-launch-implementation", "first": "type:WorkerAdminNotificationSeverity", "last": "type:WorkerImplementationChecklistItem" },
+    { "owner": "D21-data-governance", "first": "type:WorkerReportExportMetrics", "last": "type:WorkerReportExport" },
+    { "owner": "D15-assignments-assessment", "first": "type:WorkerAssignmentCreationInput", "last": "type:WorkerAssignmentCreationInput" },
+    { "owner": "D14-curriculum-templates", "first": "type:WorkerTemplateAssignmentClassroom", "last": "type:WorkerTemplateAssignmentClassroom" },
+    { "owner": "D16-lms-integration", "first": "type:WorkerLmsIntegration", "last": "type:WorkerLmsIntegration" },
+    { "owner": "D15-assignments-assessment", "first": "type:WorkerTemplateAssignmentSecurityPolicy", "last": "type:WorkerAssignmentDeliveryReadiness" },
+    { "owner": "P05-audit-observability", "first": "const:serviceName", "last": "const:serviceName" },
+    { "owner": "D13-roster-people", "first": "const:rosterSyncSources", "last": "const:rosterSyncImportRoles" },
+    { "owner": "P03-identity-authority", "first": "const:enterpriseRoles", "last": "const:enterprisePermissions" },
+    { "owner": "D10-identity-access", "first": "const:workerEnterpriseInvitationRoles", "last": "const:workerInvitationStaffStatuses" },
+    { "owner": "D14-curriculum-templates", "first": "const:tenantWideTemplateRoles", "last": "const:tenantWideTemplateRoles" },
+    { "owner": "D15-assignments-assessment", "first": "const:assignmentStatuses", "last": "const:approvalRequestTypes" },
+    { "owner": "D23-launch-implementation", "first": "const:adminNotificationSeverities", "last": "const:implementationStepCategories" },
+    { "owner": "D27-service-readiness", "first": "const:reviewTaskStatuses", "last": "const:reviewTaskTypes" },
+    { "owner": "D23-launch-implementation", "first": "const:launchWorkOrderCategories", "last": "const:launchWorkOrderSlaEventTypes" },
+    { "owner": "D24-customer-success-risk", "first": "const:customerSuccessMilestoneStatuses", "last": "const:customerSuccessLifecycleStages" },
+    { "owner": "D23-launch-implementation", "first": "const:launchReadinessCheckStatuses", "last": "const:launchReadinessCheckCategories" },
+    { "owner": "D12-tenant-administration", "first": "const:organizationUnitTypes", "last": "const:organizationUnitStatuses" },
+    { "owner": "D25-incident-operations", "first": "const:enterpriseIncidentSeverities", "last": "const:enterpriseIncidentSlaStatuses" },
+    { "owner": "D18-ai-governance", "first": "const:aiSafetyEvaluationStatuses", "last": "const:enterpriseAiJobModalities" },
+    { "owner": "D11-sso-directory", "first": "const:enterpriseTenantSsoStatuses", "last": "const:workerSsoProviders" },
+    { "owner": "D12-tenant-administration", "first": "const:workerTenantStatuses", "last": "const:workerTenantStatuses" },
+    { "owner": "D23-launch-implementation", "first": "const:workerDistrictLaunchUnitStatuses", "last": "const:workerDistrictLaunchUnitStatuses" },
+    { "owner": "D12-tenant-administration", "first": "const:workerTenantPlans", "last": "const:workerBillingStatuses" },
+    { "owner": "D24-customer-success-risk", "first": "const:tenantHealthStatuses", "last": "const:tenantHealthSignalStatuses" },
+    { "owner": "D12-tenant-administration", "first": "const:workerPlanLimitMetrics", "last": "const:workerPlanLimitEventStatuses" },
+    { "owner": "D22-compliance-policy", "first": "const:policyActions", "last": "const:policyRuleApprovalStatuses" },
+    { "owner": "D21-data-governance", "first": "const:reportExportStatuses", "last": "const:retentionRunStatuses" },
+    { "owner": "D24-customer-success-risk", "first": "const:riskRegisterOperationalRecordTypes", "last": "const:riskRegisterOperationalRecordTypes" },
+    { "owner": "D23-launch-implementation", "first": "const:launchEvidenceOperationalRecordTypes", "last": "const:launchEvidenceOperationalRecordTypes" },
+    { "owner": "D24-customer-success-risk", "first": "const:renewalEvidenceOperationalRecordTypes", "last": "const:renewalEvidenceOperationalRecordTypes" },
+    { "owner": "D11-sso-directory", "first": "const:idpDirectorySyncRunStatuses", "last": "const:idpDirectorySyncRunStatuses" },
+    { "owner": "D13-roster-people", "first": "const:workerRosterSyncFrequencies", "last": "const:workerRosterSyncFrequencies" },
+    { "owner": "D11-sso-directory", "first": "const:idpDirectoryEventStatuses", "last": "const:workerIdpDirectoryAdapters" },
+    { "owner": "D16-lms-integration", "first": "const:lmsReadinessRetryableRunsForUpdateSql", "last": "const:lmsReadinessRetryableRunsForUpdateSql" },
+    { "owner": "D23-launch-implementation", "first": "const:launchWorkOrderForUpdateSql", "last": "const:launchOperationsPolicyReadModelSql" },
+    { "owner": "D12-tenant-administration", "first": "const:tenantSecurityPolicyForUpdateSql", "last": "const:tenantSecurityPolicyUpdateSql" },
+    { "owner": "D11-sso-directory", "first": "const:ssoConfigurationForUpdateSql", "last": "const:ssoConfigurationForUpdateSql" },
+    { "owner": "D12-tenant-administration", "first": "const:tenantPlanForUpdateSql", "last": "const:organizationUnitForUpdateSql" },
+    { "owner": "D11-sso-directory", "first": "const:ssoHardeningDefaultOrganizationUnitSql", "last": "const:ssoHardeningDefaultOrganizationUnitSql" },
+    { "owner": "D23-launch-implementation", "first": "const:districtLaunchUnitStatusUpdateSql", "last": "const:districtLaunchUnitStatusUpdateSql" },
+    { "owner": "D11-sso-directory", "first": "const:ssoClaimsMappingsForUpdateSql", "last": "const:ssoClaimsMappingsForUpdateSql" },
+    { "owner": "D25-incident-operations", "first": "const:incidentForUpdateSql", "last": "const:incidentTargetOwnerForUpdateSql" },
+    { "owner": "D19-ai-jobs-outbox", "first": "const:aiJobApprovedModelConfigForSubmissionSql", "last": "const:aiJobCredentialLastUsedUpdateSql" },
+    { "owner": "D26-reporting-insights", "first": "const:analyticsReadModelSql", "last": "const:analyticsReadModelSql" },
+    { "owner": "D23-launch-implementation", "first": "const:implementationReadinessReadModelSql", "last": "const:districtLaunchClassroomsSql" },
+    { "owner": "D24-customer-success-risk", "first": "const:riskRegisterTenantProfileSql", "last": "const:riskRegisterOperationalReadModelSql" },
+    { "owner": "D26-reporting-insights", "first": "const:usageReportPlanUsageSql", "last": "const:usageReportPlanUsageSql" },
+    { "owner": "D24-customer-success-risk", "first": "const:renewalEvidenceCustomerSuccessPlanSql", "last": "const:tenantHealthForUpdateSql" },
+    { "owner": "D26-reporting-insights", "first": "const:usageReportAuditCountSql", "last": "const:usageReportRecentPolicyViolationsSql" },
+    { "owner": "D21-data-governance", "first": "const:reportExportEvidenceMetricsSql", "last": "const:reportExportEvidenceMetricsSql" },
+    { "owner": "D10-identity-access", "first": "const:userRolesDeleteSql", "last": "const:teacherSeatUserInsertSql" },
+    { "owner": "D13-roster-people", "first": "const:classroomCreateInsertSql", "last": "const:studentClassroomCountUpdateSql" },
+    { "owner": "P05-audit-observability", "first": "const:latestAuditHashForUpdateSql", "last": "const:latestAuditHashForUpdateSql" },
+    { "owner": "D10-identity-access", "first": "const:enterpriseSessionForRevokeSql", "last": "const:enterpriseSessionForRevokeSql" },
+    { "owner": "D15-assignments-assessment", "first": "const:approvalRequestForStatusForUpdateSql", "last": "const:approvalRequestForStatusForUpdateSql" },
+    { "owner": "D23-launch-implementation", "first": "const:launchReadinessChecklistItemsForUpdateSql", "last": "const:launchReadinessReviewTasksForPendingApprovalsForUpdateSql" },
+    { "owner": "D22-compliance-policy", "first": "const:policyViolationForStatusForUpdateSql", "last": "const:compliancePolicyOrganizationUnitCountSql" },
+    { "owner": "D15-assignments-assessment", "first": "const:approvalTemplateForUpdateSql", "last": "const:approvalSubmissionTenantPolicySql" },
+    { "owner": "D22-compliance-policy", "first": "const:workerPolicyDecisionInsertSql", "last": "const:workerPolicyDecisionInsertSql" },
+    { "owner": "P05-audit-observability", "first": "const:workerAuditLogInsertSql", "last": "const:workerAuditLogInsertSql" },
+    { "owner": "D14-curriculum-templates", "first": "const:templateGovernanceTemplateForUpdateSql", "last": "const:templateAssignmentClassroomForUpdateSql" },
+    { "owner": "D15-assignments-assessment", "first": "const:assignmentDeliveryAssignmentForUpdateSql", "last": "const:assignmentDeliveryUpdateSql" },
+    { "owner": "D24-customer-success-risk", "first": "const:adoptionReadinessAssignmentsForUpdateSql", "last": "const:adoptionReadinessAssignmentUpdateSql" },
+    { "owner": "D16-lms-integration", "first": "const:assignmentLmsSyncAssignmentForUpdateSql", "last": "const:lmsReadinessAssignmentsForUpdateSql" },
+    { "owner": "D14-curriculum-templates", "first": "const:templateAssignmentRequestedLmsIntegrationSql", "last": "const:templateAssignmentResourceInsertSql" },
+    { "owner": "P00-edge-composition", "first": "const:defaultApiWorkerDependencies", "last": "const:defaultApiWorkerDependencies" },
+    { "owner": "D15-assignments-assessment", "first": "function:approvalSubmissionInvalidRequest", "last": "function:approvalSubmissionInputFromRequest" },
+    { "owner": "D13-roster-people", "first": "const:rosterSyncJobBodyKeys", "last": "function:rosterSyncJobInputFromRequest" },
+    { "owner": "D15-assignments-assessment", "first": "function:assignmentCreationPayloadError", "last": "function:assignmentCreationInputFromRequest" },
+    { "owner": "D25-incident-operations", "first": "function:incidentUpdateSafeText", "last": "function:enterpriseIncidentCreateInputFromRequest" },
+    { "owner": "D12-tenant-administration", "first": "const:brandingTextPattern", "last": "function:tenantSecurityPolicyInputFromRequest" },
+    { "owner": "D11-sso-directory", "first": "function:ssoConfigurationInputFromRequest", "last": "function:nextWorkerRosterSyncRunAt" },
+    { "owner": "P04-mutation-safety", "first": "function:canonicalWorkerJson", "last": "function:canonicalWorkerJson" },
+    { "owner": "D12-tenant-administration", "first": "const:tenantPlanBillingEmailPattern", "last": "function:organizationUnitUpdateInputFromRequest" },
+    { "owner": "D22-compliance-policy", "first": "const:workerCompliancePolicyIdPattern", "last": "function:compliancePolicyRuleInputFromRequest" },
+    { "owner": "D24-customer-success-risk", "first": "function:customerSuccessMilestoneInputFromRequest", "last": "function:validatedCustomerSuccessMilestoneId" },
+    { "owner": "D10-identity-access", "first": "function:workerInvitationEmail", "last": "function:createTeacherSeatInputFromRequest" },
+    { "owner": "P03-identity-authority", "first": "function:normalizeWorkerStaffRoles", "last": "function:normalizeWorkerStaffRoles" },
+    { "owner": "P01-http-runtime", "first": "function:workerPathParam", "last": "const:workerUuidPattern" },
+    { "owner": "D18-ai-governance", "first": "const:aiProviderCredentialMetadataTicketPattern", "last": "function:aiProviderCredentialWriteInputFromRequest" },
+    { "owner": "P05-audit-observability", "first": "function:safeErrorType", "last": "function:safeErrorType" },
+    { "owner": "P06-shared-contracts", "first": "function:booleanValue", "last": "function:booleanValue" },
+    { "owner": "P03-identity-authority", "first": "function:enterpriseSessionPayloadError", "last": "function:enterpriseSessionFromRow" },
+    { "owner": "D15-assignments-assessment", "first": "function:approvalStatusError", "last": "function:syncWorkerTemplateApprovalStatus" },
+    { "owner": "D23-launch-implementation", "first": "function:adminNotificationInvalidPayload", "last": "function:implementationChecklistAuditMetadata" },
+    { "owner": "D21-data-governance", "first": "function:workerNonNegativeCount", "last": "function:reportExportRequestedAuditMetadata" },
+    { "owner": "D28-trust-procurement", "first": "function:procurementEvidenceStatus", "last": "function:buildEnterpriseTrustEvidencePacketFromPostgres" },
+    { "owner": "D16-lms-integration", "first": "function:retryableWorkerLmsSyncRunFromOperationalRow", "last": "function:retryableWorkerLmsSyncRunFromOperationalRow" },
+    { "owner": "D23-launch-implementation", "first": "function:launchWorkOrderPayloadError", "last": "const:defaultLaunchOperationsPolicy" },
+    { "owner": "D12-tenant-administration", "first": "const:defaultSchoolBranding", "last": "const:defaultTenantSecurityPolicy" },
+    { "owner": "D23-launch-implementation", "first": "function:policyIntegerHours", "last": "function:launchOperationsPolicyFromRow" },
+    { "owner": "D12-tenant-administration", "first": "function:schoolBrandingFromRow", "last": "function:assertTenantPlanCapacity" },
+    { "owner": "D23-launch-implementation", "first": "function:launchWorkOrderFromRow", "last": "function:launchWorkOrderUpdatedAuditMetadata" },
+    { "owner": "D25-incident-operations", "first": "function:incidentPayloadError", "last": "function:resolveWorkerEnterpriseIncidentTargetOwner" },
+    { "owner": "D27-service-readiness", "first": "function:reviewTaskPayloadError", "last": "function:buildReviewTaskQueueSummary" },
+    { "owner": "D18-ai-governance", "first": "function:aiSafetyEvaluationRowFromQueryRow", "last": "function:buildAiEvaluationRegressionReport" },
+    { "owner": "D22-compliance-policy", "first": "function:policyDecisionRuleEffect", "last": "function:policyDecisionFromQueryRow" },
+    { "owner": "D26-reporting-insights", "first": "function:analyticsRowFromQueryRow", "last": "function:analyticsRowFromQueryRow" },
+    { "owner": "D23-launch-implementation", "first": "function:implementationReadinessRowFromQueryRow", "last": "function:buildWorkerDistrictLaunchConsole" },
+    { "owner": "D26-reporting-insights", "first": "function:analyticsFromRow", "last": "function:usageOperationalRecordRowFromQueryRow" },
+    { "owner": "D17-ai-generation", "first": "function:resourceRecordArray", "last": "function:generatedResourceFromRow" },
+    { "owner": "D14-curriculum-templates", "first": "function:optionalSetValue", "last": "function:templateAssignmentLmsIntegrationFromRow" },
+    { "owner": "D15-assignments-assessment", "first": "function:assignmentRubricSettingsFromRow", "last": "function:assignmentDeliveryAuditMetadata" },
+    { "owner": "D24-customer-success-risk", "first": "function:completeAdoptionReadinessMilestonesInTransaction", "last": "function:adoptionReadinessHardenedAuditMetadata" },
+    { "owner": "D16-lms-integration", "first": "function:applyAssignmentLmsSync", "last": "function:hardenLmsReadinessInTransaction" },
+    { "owner": "D14-curriculum-templates", "first": "function:templateAssignmentResourceInput", "last": "function:buildWorkerTemplateLineageReport" },
+    { "owner": "D26-reporting-insights", "first": "function:studentRowFromQueryRow", "last": "function:generatedResourceFromStudentAssignmentRow" },
+    { "owner": "P05-audit-observability", "first": "function:workerAuditActorRoles", "last": "function:appendWorkerAuditLogEntry" },
+    { "owner": "D10-identity-access", "first": "function:invitationRowText", "last": "function:userRoleFromRow" },
+    { "owner": "D22-compliance-policy", "first": "function:applyWorkerPolicyViolationStatusUpdate", "last": "function:policyViolationWorkOrderCreatedAuditMetadata" },
+    { "owner": "D23-launch-implementation", "first": "function:workerLaunchApprovalWorkOrderCategory", "last": "function:commitTenantLaunchGateAuditAndReject" },
+    { "owner": "D24-customer-success-risk", "first": "function:customerSuccessMilestoneRecordWrite", "last": "function:customerSuccessMilestoneUpdatedAuditMetadata" },
+    { "owner": "D22-compliance-policy", "first": "function:defaultWorkerPolicyReadinessNote", "last": "function:insertWorkerPolicyDecision" },
+    { "owner": "D26-reporting-insights", "first": "function:studentAssignmentFromRow", "last": "function:policyViolationFromRow" },
+    { "owner": "D22-compliance-policy", "first": "function:compliancePolicyPositiveVersion", "last": "function:compliancePolicyRuleFromRow" },
+    { "owner": "D24-customer-success-risk", "first": "function:customerSuccessPlanFromRow", "last": "function:buildWorkerRiskRegister" },
+    { "owner": "D26-reporting-insights", "first": "function:usageReportFromRows", "last": "function:usageReportFromRows" },
+    { "owner": "D18-ai-governance", "first": "function:currentAiBudgetPeriod", "last": "function:aiProviderObservabilityWindowHours" },
+    { "owner": "D19-ai-jobs-outbox", "first": "function:aiJobSubmissionInputError", "last": "function:evaluateWorkerAiJobGovernance" },
+    { "owner": "D12-tenant-administration", "first": "function:tenantSecurityPolicyUpdatedAuditMetadata", "last": "function:tenantSecurityPolicyUpdatedAuditMetadata" },
+    { "owner": "D11-sso-directory", "first": "function:workerSsoDomain", "last": "function:ssoClaimsEvaluatedAuditMetadata" },
+    { "owner": "D12-tenant-administration", "first": "function:tenantPlanUpdatedAuditMetadata", "last": "function:tenantPlanUpdatedAuditMetadata" },
+    { "owner": "P05-audit-observability", "first": "function:scheduleRequestObservation", "last": "function:finalizedEarlyResponse" },
+    { "owner": "D19-ai-jobs-outbox", "first": "function:retryQueueMessage", "last": "function:handleAiOutboxDispatchQueueBatch" },
+    { "owner": "P03-identity-authority", "first": "const:assertTokenMatchesSessionAuthority,assertWorkerPermission,authorizeWorkerSessionForAnyRoute,authorizeWorkerSessionForRoute,readWorkerSessionAuthority,requiredWorkerSessionProof", "last": "const:assertTokenMatchesSessionAuthority,assertWorkerPermission,authorizeWorkerSessionForAnyRoute,authorizeWorkerSessionForRoute,readWorkerSessionAuthority,requiredWorkerSessionProof" },
+    { "owner": "P04-mutation-safety", "first": "const:claimWorkerIdempotencyKey,completeWorkerIdempotencyKey,workerEnterpriseRequestHash,workerIdempotencyKeyFromRequest", "last": "const:claimWorkerIdempotencyKey,completeWorkerIdempotencyKey,workerEnterpriseRequestHash,workerIdempotencyKeyFromRequest" },
+    { "owner": "D27-service-readiness", "first": "function:readEnterpriseSnapshotForWorkerResponse", "last": "function:readEnterpriseSnapshotForWorkerResponse" },
+    { "owner": "D19-ai-jobs-outbox", "first": "const:claimAiOutboxEventsInPostgres,recordAiOutboxDispatchResultFromQueueInPostgres,recordAiOutboxDispatchResultInPostgres,retryAiOutboxEventInPostgres", "last": "const:submitAiGenerationJobToPostgres" },
+    { "owner": "D17-ai-generation", "first": "const:generateResourceInPostgres", "last": "const:generateResourceInPostgres" },
+    { "owner": "D20-ai-media-webhooks", "first": "const:mutateAiMediaAssetLifecycleInPostgres", "last": "const:mutateAiMediaAssetLifecycleInPostgres" },
+    { "owner": "D18-ai-governance", "first": "const:rollbackAiModelConfigPolicyInPostgres,upsertAiModelConfigInPostgres,upsertAiProviderCredentialInPostgres", "last": "const:hardenAiSafetyReadinessInPostgres" },
+    { "owner": "D11-sso-directory", "first": "const:createEnterpriseSsoSessionInPostgres", "last": "const:createEnterpriseSsoSessionInPostgres" },
+    { "owner": "D10-identity-access", "first": "const:acceptEnterpriseInvitationInPostgres,createEnterpriseInvitationInPostgres,revokeEnterpriseInvitationInPostgres", "last": "const:acceptEnterpriseInvitationInPostgres,createEnterpriseInvitationInPostgres,revokeEnterpriseInvitationInPostgres" },
+    { "owner": "D13-roster-people", "first": "const:createClassroomInPostgres,createStudentInPostgres,createTeacherSeatInPostgres", "last": "const:createClassroomInPostgres,createStudentInPostgres,createTeacherSeatInPostgres" },
+    { "owner": "D10-identity-access", "first": "const:completeAccessReviewInPostgres,createAccessReviewInPostgres,hardenAccessReviewReadinessInPostgres", "last": "const:createSessionPolicyExceptionApprovalInPostgres,updateSessionPolicyExceptionStatusInPostgres" },
+    { "owner": "D11-sso-directory", "first": "const:evaluateSsoClaimsInPostgres,hardenSsoReadinessInPostgres,updateSsoConfigurationInPostgres,upsertSsoClaimMappingInPostgres", "last": "const:evaluateSsoClaimsInPostgres,hardenSsoReadinessInPostgres,updateSsoConfigurationInPostgres,upsertSsoClaimMappingInPostgres" },
+    { "owner": "D14-curriculum-templates", "first": "const:createTemplateVersionInPostgres,publishTemplateFromApprovalInPostgres,recordTemplateUseInPostgres,rollbackTemplateVersionInPostgres,updateTemplateGovernanceInPostgres", "last": "const:createTemplateVersionInPostgres,publishTemplateFromApprovalInPostgres,recordTemplateUseInPostgres,rollbackTemplateVersionInPostgres,updateTemplateGovernanceInPostgres" },
+    { "owner": "D15-assignments-assessment", "first": "const:createAssignmentInPostgres,createTemplateAssignmentInPostgres,upsertAssignmentRubricInPostgres", "last": "const:createAssignmentSubmissionInPostgres,reviewAssignmentSubmissionInPostgres,updateAssignmentDeliveryInPostgres" },
+    { "owner": "D16-lms-integration", "first": "const:hardenLmsReadinessInPostgres,retryLmsSyncRunInPostgres,syncAssignmentToLmsInPostgres", "last": "const:hardenLmsReadinessInPostgres,retryLmsSyncRunInPostgres,syncAssignmentToLmsInPostgres" },
+    { "owner": "D15-assignments-assessment", "first": "const:createApprovalSubmissionInPostgres,updateApprovalStatusInPostgres", "last": "const:createApprovalSubmissionInPostgres,updateApprovalStatusInPostgres" },
+    { "owner": "D14-curriculum-templates", "first": "const:createCurriculumStandardInPostgres,updateCurriculumStandardInPostgres", "last": "const:createCurriculumStandardInPostgres,updateCurriculumStandardInPostgres" },
+    { "owner": "D13-roster-people", "first": "const:runRosterImportInPostgres,runRosterSyncJobInPostgres,updateAdminNotificationStatusInPostgres,updateImplementationChecklistItemInPostgres,updateRosterImportIssueStatusInPostgres,upsertRosterSyncJobInPostgres", "last": "const:runRosterImportInPostgres,runRosterSyncJobInPostgres,updateAdminNotificationStatusInPostgres,updateImplementationChecklistItemInPostgres,updateRosterImportIssueStatusInPostgres,upsertRosterSyncJobInPostgres" },
+    { "owner": "D20-ai-media-webhooks", "first": "const:enqueueFalAiOutboxEvent", "last": "const:processFalAiWebhookInPostgres" },
+    { "owner": "D10-identity-access", "first": "const:processClerkWebhookInPostgres", "last": "const:processClerkWebhookInPostgres" },
+    { "owner": "D23-launch-implementation", "first": "const:applyDistrictLaunchUnitActionInPostgres", "last": "const:applyDistrictLaunchUnitActionInPostgres" },
+    { "owner": "D11-sso-directory", "first": "const:hardenIdpDirectoryReadinessInPostgres,runIdpDirectoryEventRetryInPostgres,runIdpDirectorySyncInPostgres,runIdpDirectorySyncJobInPostgres,runIdpDirectoryWebhookInPostgres,upsertIdpDirectorySyncJobInPostgres", "last": "const:hardenIdpDirectoryReadinessInPostgres,runIdpDirectoryEventRetryInPostgres,runIdpDirectorySyncInPostgres,runIdpDirectorySyncJobInPostgres,runIdpDirectoryWebhookInPostgres,upsertIdpDirectorySyncJobInPostgres" },
+    { "owner": "D21-data-governance", "first": "const:createDataExportInPostgres,createDataRetentionRunInPostgres,createDataSubjectRequestInPostgres,createReportExportInPostgres,hardenDataGovernanceReadinessInPostgres,updateDataSubjectRequestStatusInPostgres", "last": "const:createDataExportInPostgres,createDataRetentionRunInPostgres,createDataSubjectRequestInPostgres,createReportExportInPostgres,hardenDataGovernanceReadinessInPostgres,updateDataSubjectRequestStatusInPostgres" },
+    { "owner": "D12-tenant-administration", "first": "const:createOrganizationUnitInPostgres,updateLaunchOperationsPolicyInPostgres,updateOrganizationUnitInPostgres,updateSchoolBrandingInPostgres,updateTenantExportPolicyInPostgres,updateTenantPlanInPostgres,updateTenantSecurityPolicyInPostgres,updateWorkspaceModeInPostgres", "last": "const:createOrganizationUnitInPostgres,updateLaunchOperationsPolicyInPostgres,updateOrganizationUnitInPostgres,updateSchoolBrandingInPostgres,updateTenantExportPolicyInPostgres,updateTenantPlanInPostgres,updateTenantSecurityPolicyInPostgres,updateWorkspaceModeInPostgres" },
+    { "owner": "D23-launch-implementation", "first": "const:reviewLaunchWorkOrderSlaInPostgres,runLaunchSlaMonitorInPostgres,updateLaunchWorkOrderInPostgres", "last": "const:reviewLaunchWorkOrderSlaInPostgres,runLaunchSlaMonitorInPostgres,updateLaunchWorkOrderInPostgres" },
+    { "owner": "D22-compliance-policy", "first": "const:createPolicyViolationWorkOrdersInPostgres,reviewTenantHealthInPostgres,updateCompliancePolicyRuleInPostgres,updateCustomerSuccessMilestoneInPostgres,updatePolicyViolationStatusInPostgres", "last": "const:createPolicyViolationWorkOrdersInPostgres,reviewTenantHealthInPostgres,updateCompliancePolicyRuleInPostgres,updateCustomerSuccessMilestoneInPostgres,updatePolicyViolationStatusInPostgres" },
+    { "owner": "D25-incident-operations", "first": "const:createEnterpriseIncidentInPostgres,updateEnterpriseIncidentInPostgres", "last": "const:createEnterpriseIncidentInPostgres,updateEnterpriseIncidentInPostgres" },
+    { "owner": "D24-customer-success-risk", "first": "const:createRiskRemediationPlanInPostgres", "last": "const:createRiskRemediationPlanInPostgres" },
+    { "owner": "D27-service-readiness", "first": "const:readAccessibilitySummaryFromPostgres,readContinuitySummaryFromPostgres,readLegalPrivacySummaryFromPostgres,readServiceHealthSummaryFromPostgres,readSupportSlaSummaryFromPostgres", "last": "const:readAccessibilitySummaryFromPostgres,readContinuitySummaryFromPostgres,readLegalPrivacySummaryFromPostgres,readServiceHealthSummaryFromPostgres,readSupportSlaSummaryFromPostgres" },
+    { "owner": "P05-audit-observability", "first": "const:readAuditLogFromPostgres,readAuditLogIntegrityFromPostgres", "last": "const:readAuditLogFromPostgres,readAuditLogIntegrityFromPostgres" },
+    { "owner": "D28-trust-procurement", "first": "const:readIdpDirectoryReadinessFromPostgres,readProcurementReadinessFromPostgres,readSsoReadinessFromPostgres,readTrustEvidenceFromPostgres", "last": "const:readIdpDirectoryReadinessFromPostgres,readProcurementReadinessFromPostgres,readSsoReadinessFromPostgres,readTrustEvidenceFromPostgres" },
+    { "owner": "D27-service-readiness", "first": "const:readEnterpriseIncidentQueueFromPostgres,readLaunchWorkOrderQueueFromPostgres,readLmsSyncQueueFromPostgres,readReviewTaskQueueFromPostgres", "last": "const:readEnterpriseIncidentQueueFromPostgres,readLaunchWorkOrderQueueFromPostgres,readLmsSyncQueueFromPostgres,readReviewTaskQueueFromPostgres" },
+    { "owner": "D18-ai-governance", "first": "const:readAiEvaluationRegressionReportFromPostgres,readAiOperationsEvidenceFromPostgres,readAiPolicyDecisionsFromPostgres,readAiProviderCredentialsFromPostgres,readAiProviderObservabilityFromPostgres,readAiSafetyEvaluationSummaryFromPostgres", "last": "const:readAiEvaluationRegressionReportFromPostgres,readAiOperationsEvidenceFromPostgres,readAiPolicyDecisionsFromPostgres,readAiProviderCredentialsFromPostgres,readAiProviderObservabilityFromPostgres,readAiSafetyEvaluationSummaryFromPostgres" },
+    { "owner": "D19-ai-jobs-outbox", "first": "const:readAiBudgetFromPostgres,readAiGenerationJobFromPostgres,readAiGenerationJobsFromPostgres,readAiMediaAssetForAccessFromPostgres,readAiMediaAssetsFromPostgres,readAiModelConfigsFromPostgres,readAiOutboxEventsFromPostgres", "last": "const:readAiBudgetFromPostgres,readAiGenerationJobFromPostgres,readAiGenerationJobsFromPostgres,readAiMediaAssetForAccessFromPostgres,readAiMediaAssetsFromPostgres,readAiModelConfigsFromPostgres,readAiOutboxEventsFromPostgres" },
+    { "owner": "D26-reporting-insights", "first": "const:readCurriculumCoverageFromPostgres,readProgressAnalyticsFromPostgres,readRiskRegisterFromPostgres,readStudentAssignmentsFromPostgres,readTemplateLineageFromPostgres", "last": "const:readGeneratedResourcesFromPostgres,readUsageReportFromPostgres" },
+    { "owner": "D23-launch-implementation", "first": "const:readAnalyticsFromPostgres,readDistrictLaunchConsoleFromPostgres,readImplementationReadinessFromPostgres,readLaunchEvidenceFromPostgres,readRenewalEvidenceFromPostgres", "last": "const:activateTenantLaunchInPostgres,createLaunchApprovalWorkOrdersInPostgres,hardenAdoptionReadinessInPostgres,hardenLaunchApprovalInPostgres,hardenLaunchReadinessInPostgres,hardenPolicyReadinessInPostgres,hardenRenewalReadinessInPostgres,signOffTenantLaunchInPostgres" },
+    { "owner": "P00-edge-composition", "first": "function:createApiWorkerApp", "last": "export:default" }
+  ],
+  "integrationTestFallbackOwners": [
+    { "sourcePath": "cloudflare/api-worker.test.ts", "title": "exposes the Cloudflare Queue consumer and keeps AI outbox dispatch disabled by default", "owner": "D19-ai-jobs-outbox" },
+    { "sourcePath": "cloudflare/api-worker.test.ts", "title": "rejects invalid AI outbox dispatch queue messages before opening PostgreSQL", "owner": "D19-ai-jobs-outbox" },
+    { "sourcePath": "cloudflare/api-worker.test.ts", "title": "records AI outbox dispatch queue provider gaps as PostgreSQL retry transitions", "owner": "D19-ai-jobs-outbox" },
+    { "sourcePath": "cloudflare/api-worker.test.ts", "title": "rolls back AI outbox dispatch queue database failures and retries the Queue message", "owner": "D19-ai-jobs-outbox" }
+  ],
+  "aggregateVerifierChecks": [
+    "cloudflare-api-worker-behavior-tests"
+  ],
+  "verifierChecksWithoutRuntimeDetails": [
+    "cloudflare-api-production-hostname-guard",
+    "cloudflare-api-wrangler-config",
+    "cloudflare-api-worker-source",
+    "cloudflare-api-worker-entrypoint-line-budget",
+    "cloudflare-api-worker-route-inventory",
+    "cloudflare-api-worker-empty-json-object-body-limit",
+    "cloudflare-api-worker-access-review-hardening-completion-note-type-guard",
+    "cloudflare-api-worker-shell-dead-type-boundary",
+    "cloudflare-api-worker-rate-limit-route-boundary",
+    "cloudflare-api-package-scripts"
+  ],
+  "verifierCheckOwners": [
+    {
+      "name": "cloudflare-api-production-hostname-guard",
+      "owner": "P01-http-runtime"
+    },
+    {
+      "name": "cloudflare-api-wrangler-config",
+      "owner": "P01-http-runtime"
+    },
+    {
+      "name": "cloudflare-api-worker-source",
+      "owner": "P00-edge-composition"
+    },
+    {
+      "name": "cloudflare-api-worker-entrypoint-line-budget",
+      "owner": "P00-edge-composition"
+    },
+    {
+      "name": "cloudflare-api-worker-route-inventory",
+      "owner": "P00-edge-composition"
+    },
+    {
+      "name": "cloudflare-api-worker-queue-boundary",
+      "owner": "D19-ai-jobs-outbox"
+    },
+    {
+      "name": "cloudflare-api-worker-clerk-webhook-write-model-boundary",
+      "owner": "D10-identity-access"
+    },
+    {
+      "name": "cloudflare-api-worker-clerk-webhook-primitives-boundary",
+      "owner": "D10-identity-access"
+    },
+    {
+      "name": "cloudflare-api-worker-ai-outbox-write-model-boundary",
+      "owner": "D19-ai-jobs-outbox"
+    },
+    {
+      "name": "cloudflare-api-worker-ai-job-submission-write-model-boundary",
+      "owner": "D19-ai-jobs-outbox"
+    },
+    {
+      "name": "cloudflare-api-worker-request-primitives-boundary",
+      "owner": "P01-http-runtime"
+    },
+    {
+      "name": "cloudflare-api-worker-empty-json-object-body-limit",
+      "owner": "P00-edge-composition"
+    },
+    {
+      "name": "cloudflare-api-worker-empty-json-object-primitives-boundary",
+      "owner": "P01-http-runtime"
+    },
+    {
+      "name": "cloudflare-api-worker-config-primitives-boundary",
+      "owner": "P01-http-runtime"
+    },
+    {
+      "name": "cloudflare-api-worker-runtime-guards-boundary",
+      "owner": "P01-http-runtime"
+    },
+    {
+      "name": "cloudflare-api-worker-errors-boundary",
+      "owner": "P01-http-runtime"
+    },
+    {
+      "name": "cloudflare-api-worker-query-primitives-boundary",
+      "owner": "P01-http-runtime"
+    },
+    {
+      "name": "cloudflare-api-worker-usage-report-query-primitives-boundary",
+      "owner": "D26-reporting-insights"
+    },
+    {
+      "name": "cloudflare-api-worker-app-rate-limit-boundary",
+      "owner": "P04-mutation-safety"
+    },
+    {
+      "name": "cloudflare-api-worker-config-boundary",
+      "owner": "P01-http-runtime"
+    },
+    {
+      "name": "cloudflare-api-worker-response-primitives-boundary",
+      "owner": "P01-http-runtime"
+    },
+    {
+      "name": "cloudflare-api-worker-crypto-primitives-boundary",
+      "owner": "P04-mutation-safety"
+    },
+    {
+      "name": "cloudflare-api-worker-secret-primitives-boundary",
+      "owner": "P04-mutation-safety"
+    },
+    {
+      "name": "cloudflare-api-worker-session-primitives-boundary",
+      "owner": "P03-identity-authority"
+    },
+    {
+      "name": "cloudflare-api-worker-sso-jwt-primitives-boundary",
+      "owner": "P03-identity-authority"
+    },
+    {
+      "name": "cloudflare-api-worker-webhook-primitives-boundary",
+      "owner": "P04-mutation-safety"
+    },
+    {
+      "name": "cloudflare-api-worker-webhook-event-primitives-boundary",
+      "owner": "P04-mutation-safety"
+    },
+    {
+      "name": "cloudflare-api-worker-media-asset-access-boundary",
+      "owner": "D20-ai-media-webhooks"
+    },
+    {
+      "name": "cloudflare-api-worker-media-asset-primitives-boundary",
+      "owner": "D20-ai-media-webhooks"
+    },
+    {
+      "name": "cloudflare-api-worker-ai-outbox-event-primitives-boundary",
+      "owner": "D19-ai-jobs-outbox"
+    },
+    {
+      "name": "cloudflare-api-worker-invitation-accept-primitives-boundary",
+      "owner": "D10-identity-access"
+    },
+    {
+      "name": "cloudflare-api-worker-ai-provider-credential-primitives-boundary",
+      "owner": "D18-ai-governance"
+    },
+    {
+      "name": "cloudflare-api-worker-ai-budget-primitives-boundary",
+      "owner": "D18-ai-governance"
+    },
+    {
+      "name": "cloudflare-api-worker-ai-model-config-primitives-boundary",
+      "owner": "D18-ai-governance"
+    },
+    {
+      "name": "cloudflare-api-worker-ai-model-config-write-primitives-boundary",
+      "owner": "D18-ai-governance"
+    },
+    {
+      "name": "cloudflare-api-worker-ai-job-primitives-boundary",
+      "owner": "D19-ai-jobs-outbox"
+    },
+    {
+      "name": "cloudflare-api-worker-ai-operations-evidence-primitives-boundary",
+      "owner": "D18-ai-governance"
+    },
+    {
+      "name": "cloudflare-api-worker-ai-provider-observability-primitives-boundary",
+      "owner": "D18-ai-governance"
+    },
+    {
+      "name": "cloudflare-api-worker-approval-submission-primitives-boundary",
+      "owner": "D15-assignments-assessment"
+    },
+    {
+      "name": "cloudflare-api-worker-approval-status-primitives-boundary",
+      "owner": "D15-assignments-assessment"
+    },
+    {
+      "name": "cloudflare-api-worker-assignment-rubric-primitives-boundary",
+      "owner": "D15-assignments-assessment"
+    },
+    {
+      "name": "cloudflare-api-worker-assignment-delivery-primitives-boundary",
+      "owner": "D15-assignments-assessment"
+    },
+    {
+      "name": "cloudflare-api-worker-assignment-lms-sync-primitives-boundary",
+      "owner": "D16-lms-integration"
+    },
+    {
+      "name": "cloudflare-api-worker-lms-readiness-primitives-boundary",
+      "owner": "D16-lms-integration"
+    },
+    {
+      "name": "cloudflare-api-worker-policy-violation-status-primitives-boundary",
+      "owner": "D22-compliance-policy"
+    },
+    {
+      "name": "cloudflare-api-worker-policy-violation-work-order-primitives-boundary",
+      "owner": "D22-compliance-policy"
+    },
+    {
+      "name": "cloudflare-api-worker-user-deprovision-primitives-boundary",
+      "owner": "D10-identity-access"
+    },
+    {
+      "name": "cloudflare-api-worker-launch-sla-monitor-primitives-boundary",
+      "owner": "D23-launch-implementation"
+    },
+    {
+      "name": "cloudflare-api-worker-launch-work-order-sla-review-primitives-boundary",
+      "owner": "D23-launch-implementation"
+    },
+    {
+      "name": "cloudflare-api-worker-launch-operations-policy-primitives-boundary",
+      "owner": "D23-launch-implementation"
+    },
+    {
+      "name": "cloudflare-api-worker-launch-approval-hardening-primitives-boundary",
+      "owner": "D23-launch-implementation"
+    },
+    {
+      "name": "cloudflare-api-worker-adoption-readiness-hardening-primitives-boundary",
+      "owner": "D24-customer-success-risk"
+    },
+    {
+      "name": "cloudflare-api-worker-renewal-readiness-hardening-primitives-boundary",
+      "owner": "D24-customer-success-risk"
+    },
+    {
+      "name": "cloudflare-api-worker-district-launch-unit-action-primitives-boundary",
+      "owner": "D23-launch-implementation"
+    },
+    {
+      "name": "cloudflare-api-worker-student-identity-primitives-boundary",
+      "owner": "D13-roster-people"
+    },
+    {
+      "name": "cloudflare-api-worker-classroom-identity-primitives-boundary",
+      "owner": "D13-roster-people"
+    },
+    {
+      "name": "cloudflare-api-worker-risk-remediation-plan-primitives-boundary",
+      "owner": "D24-customer-success-risk"
+    },
+    {
+      "name": "cloudflare-api-worker-ai-outbox-claim-primitives-boundary",
+      "owner": "D19-ai-jobs-outbox"
+    },
+    {
+      "name": "cloudflare-api-worker-ai-outbox-dispatch-result-primitives-boundary",
+      "owner": "D19-ai-jobs-outbox"
+    },
+    {
+      "name": "cloudflare-api-worker-ai-outbox-read-query-primitives-boundary",
+      "owner": "D19-ai-jobs-outbox"
+    },
+    {
+      "name": "cloudflare-api-worker-launch-readiness-hardening-primitives-boundary",
+      "owner": "D23-launch-implementation"
+    },
+    {
+      "name": "cloudflare-api-worker-access-review-creation-primitives-boundary",
+      "owner": "D10-identity-access"
+    },
+    {
+      "name": "cloudflare-api-worker-access-review-hardening-completion-note-type-guard",
+      "owner": "D10-identity-access"
+    },
+    {
+      "name": "cloudflare-api-worker-access-review-hardening-primitives-boundary",
+      "owner": "D10-identity-access"
+    },
+    {
+      "name": "cloudflare-api-worker-access-review-completion-primitives-boundary",
+      "owner": "D10-identity-access"
+    },
+    {
+      "name": "cloudflare-api-worker-user-roles-primitives-boundary",
+      "owner": "P03-identity-authority"
+    },
+    {
+      "name": "cloudflare-api-worker-role-permissions-primitives-boundary",
+      "owner": "P03-identity-authority"
+    },
+    {
+      "name": "cloudflare-api-worker-assignment-submission-primitives-boundary",
+      "owner": "D15-assignments-assessment"
+    },
+    {
+      "name": "cloudflare-api-worker-assignment-submission-review-primitives-boundary",
+      "owner": "D15-assignments-assessment"
+    },
+    {
+      "name": "cloudflare-api-worker-template-assignment-primitives-boundary",
+      "owner": "D14-curriculum-templates"
+    },
+    {
+      "name": "cloudflare-api-worker-template-use-primitives-boundary",
+      "owner": "D14-curriculum-templates"
+    },
+    {
+      "name": "cloudflare-api-worker-template-version-primitives-boundary",
+      "owner": "D14-curriculum-templates"
+    },
+    {
+      "name": "cloudflare-api-worker-fal-webhook-payload-primitives-boundary",
+      "owner": "D20-ai-media-webhooks"
+    },
+    {
+      "name": "cloudflare-api-worker-fal-webhook-write-model-boundary",
+      "owner": "D20-ai-media-webhooks"
+    },
+    {
+      "name": "cloudflare-api-worker-generate-resource-primitives-boundary",
+      "owner": "D17-ai-generation"
+    },
+    {
+      "name": "cloudflare-api-worker-generated-resource-history-query-primitives-boundary",
+      "owner": "D17-ai-generation"
+    },
+    {
+      "name": "cloudflare-api-worker-procurement-storage-service-primitives-boundary",
+      "owner": "D28-trust-procurement"
+    },
+    {
+      "name": "cloudflare-api-worker-adoption-readiness-runtime-primitives-boundary",
+      "owner": "D24-customer-success-risk"
+    },
+    {
+      "name": "cloudflare-api-worker-lms-sync-run-runtime-primitives-boundary",
+      "owner": "D16-lms-integration"
+    },
+    {
+      "name": "cloudflare-api-worker-lms-sync-run-hydration-primitives-boundary",
+      "owner": "D16-lms-integration"
+    },
+    {
+      "name": "cloudflare-api-worker-operational-record-persistence-boundary",
+      "owner": "P05-audit-observability"
+    },
+    {
+      "name": "cloudflare-api-worker-template-publish-primitives-boundary",
+      "owner": "D14-curriculum-templates"
+    },
+    {
+      "name": "cloudflare-api-worker-template-governance-primitives-boundary",
+      "owner": "D14-curriculum-templates"
+    },
+    {
+      "name": "cloudflare-api-worker-data-export-create-primitives-boundary",
+      "owner": "D21-data-governance"
+    },
+    {
+      "name": "cloudflare-api-worker-report-export-create-primitives-boundary",
+      "owner": "D21-data-governance"
+    },
+    {
+      "name": "cloudflare-api-worker-launch-work-order-update-primitives-boundary",
+      "owner": "D23-launch-implementation"
+    },
+    {
+      "name": "cloudflare-api-worker-generate-resource-write-model-boundary",
+      "owner": "D17-ai-generation"
+    },
+    {
+      "name": "cloudflare-api-worker-ai-media-lifecycle-write-model-boundary",
+      "owner": "D20-ai-media-webhooks"
+    },
+    {
+      "name": "cloudflare-api-worker-ai-media-lifecycle-primitives-boundary",
+      "owner": "D20-ai-media-webhooks"
+    },
+    {
+      "name": "cloudflare-api-worker-ai-provider-config-write-model-boundary",
+      "owner": "D18-ai-governance"
+    },
+    {
+      "name": "cloudflare-api-worker-ai-safety-hardening-write-model-boundary",
+      "owner": "D18-ai-governance"
+    },
+    {
+      "name": "cloudflare-api-worker-ai-safety-hardening-primitives-boundary",
+      "owner": "D18-ai-governance"
+    },
+    {
+      "name": "cloudflare-api-worker-sso-session-write-model-boundary",
+      "owner": "D11-sso-directory"
+    },
+    {
+      "name": "cloudflare-api-worker-invitation-write-model-boundary",
+      "owner": "D10-identity-access"
+    },
+    {
+      "name": "cloudflare-api-worker-roster-identity-write-model-boundary",
+      "owner": "D13-roster-people"
+    },
+    {
+      "name": "cloudflare-api-worker-access-review-write-model-boundary",
+      "owner": "D10-identity-access"
+    },
+    {
+      "name": "cloudflare-api-worker-user-access-control-write-model-boundary",
+      "owner": "D10-identity-access"
+    },
+    {
+      "name": "cloudflare-api-worker-session-policy-exception-write-model-boundary",
+      "owner": "D10-identity-access"
+    },
+    {
+      "name": "cloudflare-api-worker-session-policy-exception-primitives-boundary",
+      "owner": "D10-identity-access"
+    },
+    {
+      "name": "cloudflare-api-worker-demo-session-primitives-boundary",
+      "owner": "D10-identity-access"
+    },
+    {
+      "name": "cloudflare-api-worker-sso-governance-write-model-boundary",
+      "owner": "D11-sso-directory"
+    },
+    {
+      "name": "cloudflare-api-worker-template-write-model-boundary",
+      "owner": "D14-curriculum-templates"
+    },
+    {
+      "name": "cloudflare-api-worker-assignment-write-model-boundary",
+      "owner": "D15-assignments-assessment"
+    },
+    {
+      "name": "cloudflare-api-worker-submission-write-model-boundary",
+      "owner": "D15-assignments-assessment"
+    },
+    {
+      "name": "cloudflare-api-worker-lms-sync-write-model-boundary",
+      "owner": "D16-lms-integration"
+    },
+    {
+      "name": "cloudflare-api-worker-lms-sync-retry-primitives-boundary",
+      "owner": "D16-lms-integration"
+    },
+    {
+      "name": "cloudflare-api-worker-approvals-write-model-boundary",
+      "owner": "D15-assignments-assessment"
+    },
+    {
+      "name": "cloudflare-api-worker-curriculum-write-model-boundary",
+      "owner": "D14-curriculum-templates"
+    },
+    {
+      "name": "cloudflare-api-worker-curriculum-standard-primitives-boundary",
+      "owner": "D14-curriculum-templates"
+    },
+    {
+      "name": "cloudflare-api-worker-roster-operations-write-model-boundary",
+      "owner": "D13-roster-people"
+    },
+    {
+      "name": "cloudflare-api-worker-roster-import-issue-primitives-boundary",
+      "owner": "D13-roster-people"
+    },
+    {
+      "name": "cloudflare-api-worker-implementation-checklist-primitives-boundary",
+      "owner": "D23-launch-implementation"
+    },
+    {
+      "name": "cloudflare-api-worker-admin-notification-primitives-boundary",
+      "owner": "D23-launch-implementation"
+    },
+    {
+      "name": "cloudflare-api-worker-data-subject-request-primitives-boundary",
+      "owner": "D21-data-governance"
+    },
+    {
+      "name": "cloudflare-api-worker-data-subject-request-create-primitives-boundary",
+      "owner": "D21-data-governance"
+    },
+    {
+      "name": "cloudflare-api-worker-data-governance-hardening-primitives-boundary",
+      "owner": "D21-data-governance"
+    },
+    {
+      "name": "cloudflare-api-worker-data-retention-primitives-boundary",
+      "owner": "D21-data-governance"
+    },
+    {
+      "name": "cloudflare-api-worker-idp-directory-event-primitives-boundary",
+      "owner": "D11-sso-directory"
+    },
+    {
+      "name": "cloudflare-api-worker-workspace-mode-primitives-boundary",
+      "owner": "D12-tenant-administration"
+    },
+    {
+      "name": "cloudflare-api-worker-launch-input-primitives-boundary",
+      "owner": "D23-launch-implementation"
+    },
+    {
+      "name": "cloudflare-api-worker-launch-approval-work-orders-primitives-boundary",
+      "owner": "D23-launch-implementation"
+    },
+    {
+      "name": "cloudflare-api-worker-tenant-launch-activation-primitives-boundary",
+      "owner": "D23-launch-implementation"
+    },
+    {
+      "name": "cloudflare-api-worker-tenant-launch-sign-off-primitives-boundary",
+      "owner": "D23-launch-implementation"
+    },
+    {
+      "name": "cloudflare-api-worker-idp-directory-write-model-boundary",
+      "owner": "D11-sso-directory"
+    },
+    {
+      "name": "cloudflare-api-worker-data-governance-write-model-boundary",
+      "owner": "D21-data-governance"
+    },
+    {
+      "name": "cloudflare-api-worker-tenant-settings-write-model-boundary",
+      "owner": "D12-tenant-administration"
+    },
+    {
+      "name": "cloudflare-api-worker-launch-work-order-write-model-boundary",
+      "owner": "D23-launch-implementation"
+    },
+    {
+      "name": "cloudflare-api-worker-customer-compliance-write-model-boundary",
+      "owner": "D22-compliance-policy"
+    },
+    {
+      "name": "cloudflare-api-worker-incident-write-model-boundary",
+      "owner": "D25-incident-operations"
+    },
+    {
+      "name": "cloudflare-api-worker-risk-remediation-write-model-boundary",
+      "owner": "D24-customer-success-risk"
+    },
+    {
+      "name": "cloudflare-api-worker-launch-readiness-write-model-boundary",
+      "owner": "D23-launch-implementation"
+    },
+    {
+      "name": "cloudflare-api-worker-snapshot-boundary",
+      "owner": "D27-service-readiness"
+    },
+    {
+      "name": "cloudflare-api-worker-operational-summary-read-model-boundary",
+      "owner": "D27-service-readiness"
+    },
+    {
+      "name": "cloudflare-api-worker-audit-read-model-boundary",
+      "owner": "P05-audit-observability"
+    },
+    {
+      "name": "cloudflare-api-worker-trust-readiness-read-model-boundary",
+      "owner": "D28-trust-procurement"
+    },
+    {
+      "name": "cloudflare-api-worker-queue-read-model-boundary",
+      "owner": "D27-service-readiness"
+    },
+    {
+      "name": "cloudflare-api-worker-ai-governance-read-model-boundary",
+      "owner": "D18-ai-governance"
+    },
+    {
+      "name": "cloudflare-api-worker-ai-jobs-media-read-model-boundary",
+      "owner": "D19-ai-jobs-outbox"
+    },
+    {
+      "name": "cloudflare-api-worker-launch-analytics-read-model-boundary",
+      "owner": "D23-launch-implementation"
+    },
+    {
+      "name": "cloudflare-api-worker-instructional-read-model-boundary",
+      "owner": "D26-reporting-insights"
+    },
+    {
+      "name": "cloudflare-api-worker-report-read-model-boundary",
+      "owner": "D26-reporting-insights"
+    },
+    {
+      "name": "cloudflare-api-worker-session-authority-boundary",
+      "owner": "P03-identity-authority"
+    },
+    {
+      "name": "cloudflare-api-worker-idempotency-boundary",
+      "owner": "P04-mutation-safety"
+    },
+    {
+      "name": "cloudflare-api-worker-outbox-enqueue-boundary",
+      "owner": "D19-ai-jobs-outbox"
+    },
+    {
+      "name": "cloudflare-api-worker-shell-dead-type-boundary",
+      "owner": "P00-edge-composition"
+    },
+    {
+      "name": "cloudflare-api-worker-rate-limit-route-boundary",
+      "owner": "P04-mutation-safety"
+    },
+    {
+      "name": "cloudflare-api-worker-behavior-tests",
+      "owner": "P00-edge-composition"
+    },
+    {
+      "name": "cloudflare-api-package-scripts",
+      "owner": "P00-edge-composition"
+    }
+  ],
+  "forwardPortPlan": [
+    {
+      "owner": "D19-ai-jobs-outbox",
+      "dependency": "D18-ai-governance",
+      "state": "planned",
+      "targetPath": "cloudflare/api-worker/domains/ai-governance/public.ts",
+      "exportNames": ["decimalCents", "aiModelConfigModality", "aiModelConfigPolicyObject", "aiModelConfigProviderKey", "WorkerAiJobModality", "WorkerAiProviderKey"],
+      "testPath": "cloudflare/api-worker/domains/ai-governance/public.test.ts"
+    },
+    {
+      "owner": "D23-launch-implementation",
+      "dependency": "D22-compliance-policy",
+      "state": "planned",
+      "targetPath": "cloudflare/api-worker/domains/compliance-policy/public.ts",
+      "exportNames": ["CompliancePolicyDecisionPort"],
+      "testPath": "cloudflare/api-worker/domains/compliance-policy/public.test.ts"
+    },
+    {
+      "owner": "D23-launch-implementation",
+      "dependency": "D24-customer-success-risk",
+      "state": "planned",
+      "targetPath": "cloudflare/api-worker/domains/customer-success-risk/public.ts",
+      "exportNames": ["CustomerSuccessReadinessPort"],
+      "testPath": "cloudflare/api-worker/domains/customer-success-risk/public.test.ts"
+    },
+    {
+      "owner": "D26-reporting-insights",
+      "dependency": "D14-curriculum-templates",
+      "state": "planned",
+      "targetPath": "cloudflare/api-worker/domains/curriculum-templates/reporting-port.ts",
+      "exportNames": ["CurriculumTemplateReportingPort"],
+      "testPath": "cloudflare/api-worker/domains/curriculum-templates/reporting-port.test.ts"
+    },
+    {
+      "owner": "D26-reporting-insights",
+      "dependency": "D15-assignments-assessment",
+      "state": "planned",
+      "targetPath": "cloudflare/api-worker/domains/assignments-assessment/reporting-port.ts",
+      "exportNames": ["AssignmentAssessmentReportingPort"],
+      "testPath": "cloudflare/api-worker/domains/assignments-assessment/reporting-port.test.ts"
+    },
+    {
+      "owner": "D26-reporting-insights",
+      "dependency": "D16-lms-integration",
+      "state": "planned",
+      "targetPath": "cloudflare/api-worker/domains/lms-integration/reporting-port.ts",
+      "exportNames": ["LmsReportingPort"],
+      "testPath": "cloudflare/api-worker/domains/lms-integration/reporting-port.test.ts"
+    },
+    {
+      "owner": "D26-reporting-insights",
+      "dependency": "D24-customer-success-risk",
+      "state": "planned",
+      "targetPath": "cloudflare/api-worker/domains/customer-success-risk/reporting-port.ts",
+      "exportNames": ["CustomerSuccessReportingPort"],
+      "testPath": "cloudflare/api-worker/domains/customer-success-risk/reporting-port.test.ts"
+    },
+    {
+      "owner": "D28-trust-procurement",
+      "dependency": "D11-sso-directory",
+      "state": "planned",
+      "targetPath": "cloudflare/api-worker/domains/sso-directory/trust-port.ts",
+      "exportNames": ["SsoDirectoryTrustPort"],
+      "testPath": "cloudflare/api-worker/domains/sso-directory/trust-port.test.ts"
+    }
+  ],
+  "slicePlan": [
+    { "owner": "P06-shared-contracts", "replacementLines": 1, "state": "pending" },
+    { "owner": "P02-postgres-tenancy", "replacementLines": 4, "state": "pending" },
+    { "owner": "P04-mutation-safety", "replacementLines": 4, "state": "pending" },
+    { "owner": "P05-audit-observability", "replacementLines": 4, "state": "pending" },
+    { "owner": "P01-http-runtime", "replacementLines": 4, "state": "pending" },
+    { "owner": "P03-identity-authority", "replacementLines": 4, "state": "pending" },
+    { "owner": "D12-tenant-administration", "replacementLines": 8, "state": "pending" },
+    { "owner": "D19-ai-jobs-outbox", "replacementLines": 8, "state": "pending" },
+    { "owner": "D10-identity-access", "replacementLines": 8, "state": "pending" },
+    { "owner": "D25-incident-operations", "replacementLines": 8, "state": "pending" },
+    { "owner": "D13-roster-people", "replacementLines": 8, "state": "pending" },
+    { "owner": "D21-data-governance", "replacementLines": 8, "state": "pending" },
+    { "owner": "D27-service-readiness", "replacementLines": 8, "state": "pending" },
+    { "owner": "D23-launch-implementation", "replacementLines": 8, "state": "pending" },
+    { "owner": "D22-compliance-policy", "replacementLines": 8, "state": "pending" },
+    { "owner": "D26-reporting-insights", "replacementLines": 8, "state": "pending" },
+    { "owner": "D14-curriculum-templates", "replacementLines": 8, "state": "pending" },
+    { "owner": "D15-assignments-assessment", "replacementLines": 8, "state": "pending" },
+    { "owner": "D24-customer-success-risk", "replacementLines": 8, "state": "pending" },
+    { "owner": "D18-ai-governance", "replacementLines": 8, "state": "pending" },
+    { "owner": "D28-trust-procurement", "replacementLines": 8, "state": "pending" },
+    { "owner": "D11-sso-directory", "replacementLines": 8, "state": "pending" },
+    { "owner": "D16-lms-integration", "replacementLines": 8, "state": "pending" },
+    { "owner": "D17-ai-generation", "replacementLines": 8, "state": "pending" },
+    { "owner": "D20-ai-media-webhooks", "replacementLines": 8, "state": "pending" }
+  ]
+}

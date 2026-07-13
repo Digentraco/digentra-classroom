@@ -46,6 +46,9 @@ function falWebhookWriteConfig(
   return {
     aiFalWebhookWriteModelEnabled: true,
     tenantDataHyperdriveCacheDisabled: true,
+    workerAppRateLimitMax: 100,
+    workerAppRateLimitStore: "postgres",
+    workerAppRateLimitWindowMs: 60_000,
     ...overrides
   };
 }
@@ -410,6 +413,8 @@ describe("Worker fal.ai webhook write route", () => {
         "x-request-id": "req_provider_fal_001"
       },
       payload: falPayload(),
+      rateLimitConfig: harness.context.get("config"),
+      request: harness.context.req.raw,
       tenantExternalKey: "tenant_northview"
     });
   });

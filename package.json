@@ -135,6 +135,8 @@
     "cloudflare:approval-evidence:write": "node scripts/deploy/write-cloudflare-approval-evidence.mjs",
     "cloudflare:live-edge:evidence:collect": "node scripts/deploy/collect-cloudflare-live-edge-evidence.mjs",
     "verify:cloudflare-api-worker": "node scripts/verify/cloudflare-api-worker-contract.mjs",
+    "verify:cloudflare-api-worker-domain-ownership": "npm run verify:cloudflare-api-worker && npm run verify:cloudflare-api-worker-domain-ownership:analyze",
+    "verify:cloudflare-api-worker-domain-ownership:analyze": "vitest run server/enterprise/cloudflareApiWorkerDomainOwnershipContract.test.ts server/enterprise/cloudflareApiWorkerRequestTraceContract.test.ts server/enterprise/cloudflareApiWorkerRequestTraceGlobalSetup.test.ts server/enterprise/cloudflareApiWorkerRequestTraceSetup.test.ts && node scripts/verify/cloudflare-api-worker-domain-ownership-contract.mjs",
     "verify:cloudflare-hyperdrive-live": "node scripts/verify/cloudflare-hyperdrive-live-contract.mjs",
     "dev:cloudflare-api": "node scripts/dev/cloudflare-api-worker-dev.mjs",
     "local:api-worker:once": "node --import tsx scripts/dev/cloudflare-api-worker-http-bridge.ts",

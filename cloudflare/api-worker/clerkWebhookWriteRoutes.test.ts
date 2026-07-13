@@ -52,6 +52,9 @@ function clerkWebhookConfig(
 ): WorkerClerkWebhookWriteRoutesConfig {
   return {
     tenantDataHyperdriveCacheDisabled: true,
+    workerAppRateLimitMax: 100,
+    workerAppRateLimitStore: "postgres",
+    workerAppRateLimitWindowMs: 60_000,
     ...overrides
   };
 }
@@ -413,6 +416,8 @@ describe("Worker Clerk webhook write route", () => {
       event: payload.event,
       headers: harness.context.req.raw.headers,
       rawBody: payload.rawBody,
+      rateLimitConfig: harness.context.get("config"),
+      request: harness.context.req.raw,
       svixId: "msg_clerk_webhook_001",
       tenantExternalKey: "tenant_northview"
     });

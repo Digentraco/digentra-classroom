@@ -157,6 +157,7 @@ function validCloudflareDeploymentEvidence() {
         prePromotionCommands: [
           "npm run verify:cloudflare-deployment",
           "npm run verify:cloudflare-api-worker",
+          "npm run verify:cloudflare-api-worker-domain-ownership:analyze",
           "npm run verify:cloudflare-hyperdrive-live",
           "npm run deploy:cloudflare-api:dry-run"
         ],
@@ -192,6 +193,7 @@ function validCloudflareDeploymentEvidence() {
       "work/enterprise-production-readiness-report.json",
       "work/cloudflare-deployment-contract-report.json",
       "work/cloudflare-api-worker-contract-report.json",
+      "work/cloudflare-api-worker-domain-ownership-report.json",
       "work/cloudflare-hyperdrive-live-report.json",
       "work/cloudflare-edge-preview-smoke-report.json",
       "work/enterprise-database-promotion-evidence-report.json",
@@ -226,7 +228,7 @@ function validCloudflareDeploymentEvidence() {
     wrangler: {
       auditClean: true,
       checkCommand:
-        "npm run verify:cloudflare-deployment && npm run verify:cloudflare-api-worker && npm run verify:cloudflare-hyperdrive-live",
+        "npm run verify:cloudflare-deployment && npm run verify:cloudflare-api-worker && npm run verify:cloudflare-api-worker-domain-ownership:analyze && npm run verify:cloudflare-hyperdrive-live",
       checkPassed: true,
       deployCommand:
         "npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name digentra-classroom-edge --dry-run --outdir work/cloudflare-worker-dry-run",
@@ -755,6 +757,21 @@ describe("Cloudflare protected deployment contract", () => {
     expect(validation.workerVersionId).toBe("00000000-0000-4000-8000-000000000002");
   });
 
+  it("rejects protected deployment evidence without the Worker ownership report", () => {
+    const evidence = validCloudflareDeploymentEvidence();
+    evidence.sourceReports = evidence.sourceReports.filter(
+      (report) => report !== "work/cloudflare-api-worker-domain-ownership-report.json"
+    );
+
+    const validation = validateCloudflareProtectedDeploymentManifest(evidence, {
+      now,
+      signedArtifactEvidence: validSignedArtifactEvidence()
+    });
+
+    expect(validation.valid).toBe(false);
+    expect(validation.violations).toContain("cloudflare_deployment_source_reports_required");
+  });
+
   it("rejects signed Cloudflare worker artifact evidence that does not match the dry-run bundle digest", () => {
     const validation = validateCloudflareProtectedDeploymentManifest(
       validCloudflareDeploymentEvidence(),
@@ -1086,6 +1103,7 @@ jobs:
     steps:
       - run: npm run verify:cloudflare-deployment
       - run: npm run verify:cloudflare-api-worker
+      - run: npm run verify:cloudflare-api-worker-domain-ownership:analyze
       - run: npm run verify:cloudflare-hyperdrive-live
       - name: Sync Cloudflare API Worker runtime secrets
         run: printf '%s' "$ENTERPRISE_METRICS_ACCESS_TOKEN" | WRANGLER_LOG=none npx wrangler@latest secret put ENTERPRISE_METRICS_ACCESS_TOKEN --config wrangler.api.jsonc --env production
@@ -1139,6 +1157,7 @@ jobs:
             work/cloudflare-live-edge-evidence.json
             work/cloudflare-remote-resources-report.json
             work/cloudflare-api-worker-deployment-status.json
+            work/cloudflare-api-worker-domain-ownership-report.json
             work/cloudflare-api-worker-dry-run
             work/cloudflare-api-worker-version-capture.json
             work/cloudflare-api-worker-versions-before.json

@@ -220,6 +220,7 @@ async function main() {
         prePromotionCommands: [
           "npm run verify:cloudflare-deployment",
           "npm run verify:cloudflare-api-worker",
+          "npm run verify:cloudflare-api-worker-domain-ownership:analyze",
           "npm run verify:cloudflare-hyperdrive-live",
           "npm run deploy:cloudflare-api:dry-run"
         ],
@@ -251,6 +252,7 @@ async function main() {
       "work/enterprise-production-readiness-report.json",
       "work/cloudflare-deployment-contract-report.json",
       "work/cloudflare-api-worker-contract-report.json",
+      "work/cloudflare-api-worker-domain-ownership-report.json",
       "work/cloudflare-hyperdrive-live-report.json",
       "work/cloudflare-edge-preview-smoke-report.json",
       "work/enterprise-database-promotion-evidence-report.json",
@@ -277,7 +279,7 @@ async function main() {
     wrangler: {
       auditClean: true,
       checkCommand:
-        "npm run verify:cloudflare-deployment && npm run verify:cloudflare-api-worker && npm run verify:cloudflare-hyperdrive-live",
+        "npm run verify:cloudflare-deployment && npm run verify:cloudflare-api-worker && npm run verify:cloudflare-api-worker-domain-ownership:analyze && npm run verify:cloudflare-hyperdrive-live",
       checkPassed: true,
       deployCommand:
         `npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name ${workerName} --dry-run --outdir work/cloudflare-worker-dry-run`,

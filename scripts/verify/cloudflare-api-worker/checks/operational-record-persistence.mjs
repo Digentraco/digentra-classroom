@@ -74,7 +74,7 @@ const expectedFactoryCallDigests = {
   createCustomerComplianceWriteModel: "44cd6c52139f891f2eb38535b4bd6eb454f6fa8596b06e33bbf162c064ef7552",
   createDataGovernanceWriteModel: "e0e0ab5b3bf45bc5087888cd85d41bca70d50c406d2510b8ec3da095aef67860",
   createDistrictLaunchUnitActionPostgresWriteModel: "b5c78e9c7614f6c1de0e18f79c03e1221a372eec18a00d4c30743adc0c7e55e9",
-  createIdpDirectoryWriteModel: "8289b3cf39f6f1d4e4b830ef10a9ed10affd6b27e560a78f81480317342a9dad",
+  createIdpDirectoryWriteModel: "fde9f094e0d29e4cb728e2c67eb030d70291cabb3004a9b97b1f697703e1957b",
   createIncidentWriteModel: "3927be09ea03d56b50576b3cfb7cf9b2a5a3cfef00fbd9aaaea64ece0e7f48bd",
   createLaunchReadinessWriteModel: "796055f11e52e7a5a071145727a76288bfdb49ba7f8f428d96b09f87fe641f7c",
   createLaunchWorkOrderWriteModel: "f042840c2868116d893f67a6baefcb7bc40dd8adebcbd5074dc52c99263d370f",

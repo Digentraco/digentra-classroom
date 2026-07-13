@@ -20,7 +20,7 @@ type FakeOutboxEvent = {
 
 class TestAuthorizationError extends Error {
   constructor(
-    public readonly status: 403 | 404 | 409,
+    public readonly status: 403 | 404 | 409 | 429 | 503,
     public readonly code: string
   ) {
     super(code);
@@ -56,6 +56,12 @@ function processInput(
       "svix-timestamp": "1700000000"
     }),
     rawBody: JSON.stringify({ data: { id: "orgmem_123" }, type: "organizationMembership.created" }),
+    rateLimitConfig: {
+      workerAppRateLimitMax: 100,
+      workerAppRateLimitStore: "postgres",
+      workerAppRateLimitWindowMs: 60_000
+    },
+    request: new Request("https://worker.test/api/enterprise/clerk/webhook"),
     svixId: "msg_clerk_webhook_001",
     tenantExternalKey: "tenant_northview",
     ...overrides
@@ -187,11 +193,13 @@ function createHarness(
     id: "outbox_event_clerk_webhook_001",
     payload: input.payload
   }));
+  const enforceRateLimit = vi.fn(async () => undefined);
   const dependencies: ClerkWebhookPostgresWriteModelDependencies<FakeOutboxEvent> = {
     createAuthorizationError(status, code) {
       return new TestAuthorizationError(status, code);
     },
     enqueueOutboxEvent,
+    enforceRateLimit,
     serviceName: "digentra-classroom-api-test",
     tenantExternalKeyToUuid: vi.fn(async () => tenantUuid),
     ...overrides
@@ -199,6 +207,7 @@ function createHarness(
 
   return {
     dependencies,
+    enforceRateLimit,
     enqueueOutboxEvent,
     processClerkWebhookInPostgres: createClerkWebhookPostgresWriteModel(dependencies)
   };
@@ -214,6 +223,65 @@ describe("Clerk webhook Postgres write model", () => {
     expect(client.queries[0]?.text).toBe("BEGIN");
     expect(client.queries[1]?.text).toBe("SELECT set_config('app.tenant_id', $1, true)");
     expect(client.queries[1]?.values).toEqual([tenantUuid]);
+  });
+
+  it("rate-limits the signed Clerk delivery after tenant GUC and before replay registration", async () => {
+    const events: string[] = [];
+    const client = createFakeClient({
+      onQuery(call) {
+        events.push(`query:${call.text.split("\n")[0]}`);
+      }
+    });
+    const enforceRateLimit = vi.fn(async () => {
+      events.push("rate-limit");
+    });
+    const harness = createHarness(
+      { enforceRateLimit } as unknown as Partial<
+        ClerkWebhookPostgresWriteModelDependencies<FakeOutboxEvent>
+      >
+    );
+    const input = processInput({ createPostgresClient: () => client });
+
+    await harness.processClerkWebhookInPostgres(input);
+
+    expect(enforceRateLimit).toHaveBeenCalledWith({
+      client,
+      config: input.rateLimitConfig,
+      now: expect.any(Date),
+      operation: "clerk-webhook",
+      request: input.request,
+      tenantExternalKey: "tenant_northview"
+    });
+    expect(events.slice(0, 4)).toEqual([
+      "query:BEGIN",
+      "query:SELECT set_config('app.tenant_id', $1, true)",
+      "rate-limit",
+      "query:"
+    ]);
+  });
+
+  it("rolls back before Clerk replay, outbox, or status writes when rate limiting denies", async () => {
+    const client = createFakeClient();
+    const rateLimitError = new TestAuthorizationError(429, "worker_rate_limit_exceeded");
+    const harness = createHarness(
+      {
+        enforceRateLimit: vi.fn(async () => {
+          throw rateLimitError;
+        })
+      } as unknown as Partial<ClerkWebhookPostgresWriteModelDependencies<FakeOutboxEvent>>
+    );
+
+    await expect(
+      harness.processClerkWebhookInPostgres(
+        processInput({ createPostgresClient: () => client })
+      )
+    ).rejects.toBe(rateLimitError);
+    expect(client.queries.map((call) => call.text)).toEqual([
+      "BEGIN",
+      "SELECT set_config('app.tenant_id', $1, true)",
+      "ROLLBACK"
+    ]);
+    expect(harness.enqueueOutboxEvent).not.toHaveBeenCalled();
   });
 
   it("processes a new webhook: insert, outbox enqueue, status update, in order", async () => {
@@ -460,6 +528,7 @@ describe("Clerk webhook Postgres write model", () => {
     const dependencies: ClerkWebhookPostgresWriteModelDependencies<FakeOutboxEvent> = {
       createAuthorizationError: (status, code) => new TestAuthorizationError(status, code),
       enqueueOutboxEvent: vi.fn(),
+      enforceRateLimit: vi.fn(),
       serviceName: "isolated-test-service",
       tenantExternalKeyToUuid: vi.fn()
     };

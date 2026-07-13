@@ -12261,7 +12261,7 @@ describe("Cloudflare API Worker", () => {
   it("serves the first migrated read-only health endpoint with enterprise headers", async () => {
     const executionContext = context();
     const response = await apiWorker.fetch(
-      new Request("https://api.digentra.example/api/enterprise/health", {
+      new Request("https://api.digentra.example/healthz", {
         headers: {
           Origin: "https://app.digentra.example"
         }
@@ -12295,7 +12295,7 @@ describe("Cloudflare API Worker", () => {
 
   it("rejects hosts outside the API Worker allowlist", async () => {
     const response = await apiWorker.fetch(
-      new Request("https://evil.digentra.example/api/enterprise/health"),
+      new Request("https://evil.digentra.example/healthz"),
       env,
       context()
     );
@@ -12309,7 +12309,7 @@ describe("Cloudflare API Worker", () => {
 
   it("fails closed when a raw database URL is accidentally bound to the Worker", async () => {
     const response = await apiWorker.fetch(
-      new Request("https://api.digentra.example/api/enterprise/health"),
+      new Request("https://api.digentra.example/healthz"),
       ({
         ...env,
         DATABASE_URL: "postgres://must-not-be-in-worker-env"
@@ -12395,6 +12395,28 @@ describe("Cloudflare API Worker", () => {
       service: "digentra-classroom-api"
     });
     expect(response.status).toBe(200);
+  });
+
+  it("serves every reviewed Worker health and readiness alias", async () => {
+    const responses = await Promise.all([
+      apiWorker.fetch(
+        new Request("https://api.digentra.example/healthz"),
+        env,
+        context()
+      ),
+      apiWorker.fetch(
+        new Request("https://api.digentra.example/api/healthz"),
+        env,
+        context()
+      ),
+      apiWorker.fetch(
+        new Request("https://api.digentra.example/api/readyz"),
+        env,
+        context()
+      )
+    ]);
+
+    expect(responses.map((response) => response.status)).toEqual([200, 200, 503]);
   });
 
   it("serves root readiness with live Hyperdrive database proof", async () => {

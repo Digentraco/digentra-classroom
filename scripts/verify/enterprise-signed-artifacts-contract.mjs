@@ -3,6 +3,11 @@ import { createReadStream } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import {
+  analyzeCloudflareApiWorkerDomainOwnership,
+  cloudflareApiWorkerOwnershipPrerequisiteDigest,
+  loadCloudflareApiWorkerDomainOwnershipInput
+} from "./cloudflare-api-worker-domain-ownership-contract.mjs";
 
 const rootDir = process.cwd();
 const packagePath = path.join(rootDir, "package.json");
@@ -35,17 +40,21 @@ const requiredWorkflowTokens = [
   "--signer-workflow \"github.com/$GITHUB_REPOSITORY/.github/workflows/enterprise-readiness.yml\"",
   "--format=json > work/enterprise-signed-artifacts-report-attestation.json",
   "npm run verify:cloudflare-api-worker",
+  "npm run verify:cloudflare-api-worker-domain-ownership:analyze",
   "npm run verify:cloudflare-hyperdrive-live",
   "npm run deploy:cloudflare-api:dry-run",
   "enterprise-signed-artifact-reports",
   "work/enterprise-signed-artifacts-report.json",
   "work/enterprise-signed-artifacts-report-attestation.json",
   "work/cloudflare-api-worker-contract-report.json",
+  "work/cloudflare-api-worker-domain-ownership-report.json",
   "work/cloudflare-hyperdrive-live-report.json",
   "work/cloudflare-api-worker-dry-run",
   "work/cloudflare-api-worker-dry-run.log"
 ];
 const protectedReleaseJobName = "cloudflare-protected-deployment:";
+const minimumSignedArtifactsJobTimeoutMinutes = 60;
+const minimumProtectedReleaseJobTimeoutMinutes = 120;
 const protectedReleaseEvidenceDownloadStep =
   "Download signed artifact evidence manifest";
 const protectedReleaseSignedArtifactGateStep =
@@ -59,6 +68,7 @@ const requiredProtectedReleaseWorkflowTokens = [
   "ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH: work/enterprise-signed-artifacts-evidence.json",
   "REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS: \"true\"",
   "npm run verify:cloudflare-api-worker",
+  "npm run verify:cloudflare-api-worker-domain-ownership:analyze",
   "npm run verify:cloudflare-hyperdrive-live",
   "npm run deploy:cloudflare-api:dry-run",
   protectedReleaseEvidenceDownloadStep,
@@ -82,6 +92,7 @@ const requiredSourceReports = [
 ];
 const requiredCloudflareApiWorkerSecurityEvidencePaths = [
   "apiWorkerContractReportPath",
+  "apiWorkerDomainOwnershipReportPath",
   "apiWorkerDryRunBundlePath",
   "apiWorkerDryRunLogPath",
   "hyperdriveLiveReportPath"
@@ -118,6 +129,20 @@ const trustedTimestampSourceTokens = new Set([
 
 function isRecord(value) {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function canonicalJson(value) {
+  if (Array.isArray(value)) return value.map(canonicalJson);
+  if (!isRecord(value)) return value;
+  return Object.fromEntries(
+    Object.keys(value)
+      .sort()
+      .map((key) => [key, canonicalJson(value[key])])
+  );
+}
+
+function canonicalEqual(left, right) {
+  return JSON.stringify(canonicalJson(left)) === JSON.stringify(canonicalJson(right));
 }
 
 function nonEmptyString(value) {
@@ -416,6 +441,24 @@ function workflowJobBody(workflow, jobName) {
     : jobBody.slice(0, nextJobMatch.index + 1);
 }
 
+function workflowJobHasExclusiveMinimumTimeout(workflow, jobName, minimumMinutes) {
+  const jobBody = workflowJobBody(workflow, jobName);
+  const timeoutMatches = [
+    ...jobBody.matchAll(/^    timeout-minutes:\s*([0-9]+)\s*$/gmu)
+  ];
+
+  if (timeoutMatches.length !== 1) {
+    return false;
+  }
+
+  const timeoutMinutes = Number(timeoutMatches[0][1]);
+
+  return (
+    Number.isSafeInteger(timeoutMinutes) &&
+    timeoutMinutes >= minimumMinutes
+  );
+}
+
 export function enterpriseSignedArtifactsRequired(env = process.env) {
   return (
     envFlagEnabled(env.REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS) ||
@@ -432,6 +475,16 @@ export function enterpriseSignedArtifactsRequired(env = process.env) {
 export function validateSignedArtifactWorkflow(workflow) {
   const signedArtifactsJob = workflowJobBody(workflow, "signed-artifacts");
   const missing = requiredWorkflowTokens.filter((token) => !signedArtifactsJob.includes(token));
+
+  if (
+    !workflowJobHasExclusiveMinimumTimeout(
+      workflow,
+      "signed-artifacts",
+      minimumSignedArtifactsJobTimeoutMinutes
+    )
+  ) {
+    missing.push("signed_artifacts_job_timeout_minutes_minimum_60");
+  }
 
   return {
     missing,
@@ -451,8 +504,10 @@ function stepBody(workflow, stepName) {
 }
 
 export function validateSignedArtifactProtectedReleaseWorkflow(workflow) {
-  const protectedJobIndex = workflow?.indexOf(protectedReleaseJobName) ?? -1;
-  const protectedJob = protectedJobIndex >= 0 ? workflow.slice(protectedJobIndex) : "";
+  const protectedJob = workflowJobBody(
+    workflow,
+    "cloudflare-protected-deployment"
+  );
   const signedArtifactGateIndex =
     protectedJob.indexOf(`- name: ${protectedReleaseSignedArtifactGateStep}`);
   const unitGateIndex = protectedJob.indexOf(`- name: ${protectedReleaseUnitGateStep}`);
@@ -471,6 +526,16 @@ export function validateSignedArtifactProtectedReleaseWorkflow(workflow) {
   const releaseGateStepBody = stepBody(protectedJob, protectedReleaseGateStep);
   const missing = requiredProtectedReleaseWorkflowTokens.filter((token) => !protectedJob.includes(token));
   const orderViolations = [];
+
+  if (
+    !workflowJobHasExclusiveMinimumTimeout(
+      workflow,
+      "cloudflare-protected-deployment",
+      minimumProtectedReleaseJobTimeoutMinutes
+    )
+  ) {
+    missing.push("protected_release_job_timeout_minutes_minimum_120");
+  }
 
   if (
     signedArtifactGateIndex < 0 ||
@@ -1122,6 +1187,7 @@ export function validateSignedArtifactEvidenceManifest(manifest, options = {}) {
 
 export async function validateSignedArtifactLocalArtifactIntegrity(manifest, options = {}) {
   const rootDirForArtifacts = options.rootDir ?? rootDir;
+  const rootDirForSource = options.sourceRootDir ?? rootDir;
   const now = options.now ?? new Date().toISOString();
   const checks = [];
   const violations = [];
@@ -1287,7 +1353,9 @@ export async function validateSignedArtifactLocalArtifactIntegrity(manifest, opt
 
   const apiSecurityEvidence = await validateCloudflareApiWorkerSecurityEvidenceLocalIntegrity(
     manifest,
-    rootDirForArtifacts
+    rootDirForArtifacts,
+    rootDirForSource,
+    options
   );
   checks.push(...apiSecurityEvidence.checks);
   violations.push(...apiSecurityEvidence.violations);
@@ -1300,16 +1368,75 @@ export async function validateSignedArtifactLocalArtifactIntegrity(manifest, opt
 }
 
 function validateCloudflareApiWorkerContractPayload(payload) {
+  const prerequisiteDigest = payload?.ownershipPrerequisiteDigest;
+  const checks = Array.isArray(payload?.checks) ? payload.checks : [];
+  const checkNames = checks.map((check) => check?.name);
+  const behaviorCheck = checks.find(
+    (check) => check?.name === "cloudflare-api-worker-behavior-tests"
+  );
   return Boolean(
     isRecord(payload) &&
       payload.ok === true &&
+      payload.ownershipInputsStable === true &&
+      /^[a-f0-9]{64}$/u.test(prerequisiteDigest ?? "") &&
+      payload.ownershipPrerequisiteDigestBefore === prerequisiteDigest &&
+      payload.ownershipPrerequisiteDigestAfter === prerequisiteDigest &&
       isRecord(payload.summary) &&
       payload.summary.failed === 0 &&
+      payload.summary.passed === checks.length &&
+      payload.summary.total === checks.length &&
       Number.isInteger(payload.summary.total) &&
       payload.summary.total > 0 &&
-      Array.isArray(payload.checks) &&
-      payload.checks.some((check) => check?.name === "cloudflare-api-worker-route-inventory") &&
-      payload.checks.every((check) => check?.status === "passed")
+      checks.some((check) => check?.name === "cloudflare-api-worker-route-inventory") &&
+      behaviorCheck?.status === "passed" &&
+      isRecord(behaviorCheck.details?.assertionEvidence) &&
+      behaviorCheck.details.assertionEvidence.schema ===
+        "digentra-cloudflare-api-worker-passed-assertions-v1" &&
+      isRecord(behaviorCheck.details?.requestTrace) &&
+      behaviorCheck.details.requestTrace.valid === true &&
+      behaviorCheck.details.requestTrace.traceChannel === "hmac-sha256-v1" &&
+      checkNames.every((name) => typeof name === "string" && name.length > 0) &&
+      new Set(checkNames).size === checks.length &&
+      checks.every((check) => check?.status === "passed")
+  );
+}
+
+function validateCloudflareApiWorkerDomainOwnershipPayload(payload) {
+  const prerequisiteDigest = payload?.ownershipPrerequisiteDigest;
+  const computedDigests = isRecord(payload?.computedDigests)
+    ? payload.computedDigests
+    : {};
+  const inventories = isRecord(payload?.inventories) ? payload.inventories : {};
+  const perDomain = isRecord(payload?.perDomain) ? payload.perDomain : {};
+  return Boolean(
+    isRecord(payload) &&
+      payload.schema === "digentra-cloudflare-api-worker-domain-ownership-v1" &&
+      payload.ok === true &&
+      payload.ownershipInputsStable === true &&
+      /^[a-f0-9]{64}$/u.test(prerequisiteDigest ?? "") &&
+      payload.ownershipPrerequisiteDigestBefore === prerequisiteDigest &&
+      payload.ownershipPrerequisiteDigestAfter === prerequisiteDigest &&
+      Object.keys(computedDigests).length >= 20 &&
+      Object.values(computedDigests).every((digest) =>
+        /^[a-f0-9]{64}$/u.test(digest)
+      ) &&
+      isRecord(payload.evidence) &&
+      Number.isInteger(payload.evidence.domains) &&
+      payload.evidence.domains > 0 &&
+      Object.keys(perDomain).length === payload.evidence.domains &&
+      Object.values(perDomain).every(isRecord) &&
+      Object.keys(inventories).length >= 10 &&
+      Object.values(inventories).every(Array.isArray) &&
+      inventories.effectiveRoutes?.length === payload.evidence.effectiveRoutes &&
+      inventories.runtimeSources?.length === payload.evidence.runtimeSources &&
+      inventories.integrationTests?.length === payload.evidence.integrationTests &&
+      inventories.verifierChecks?.length === payload.evidence.verifierChecks &&
+      payload.evidence.unowned === 0 &&
+      payload.evidence.overlapping === 0 &&
+      payload.reportPath ===
+        "work/cloudflare-api-worker-domain-ownership-report.json" &&
+      Array.isArray(payload.violations) &&
+      payload.violations.length === 0
   );
 }
 
@@ -1362,7 +1489,9 @@ async function directoryContainsFile(dirPath) {
 
 async function validateCloudflareApiWorkerSecurityEvidenceLocalIntegrity(
   manifest,
-  rootDirForArtifacts
+  rootDirForArtifacts,
+  rootDirForSource,
+  options = {}
 ) {
   const checks = [];
   const violations = [];
@@ -1419,6 +1548,11 @@ async function validateCloudflareApiWorkerSecurityEvidenceLocalIntegrity(
       validate: validateCloudflareApiWorkerContractPayload,
       violation: "signed_artifact_cloudflare_api_worker_contract_report_invalid"
     },
+    apiWorkerDomainOwnershipReportPath: {
+      validate: validateCloudflareApiWorkerDomainOwnershipPayload,
+      violation:
+        "signed_artifact_cloudflare_api_worker_domain_ownership_report_invalid"
+    },
     apiWorkerDryRunLogPath: {
       validate: validateCloudflareApiWorkerDryRunLogPayload,
       violation: "signed_artifact_cloudflare_api_worker_dry_run_log_invalid"
@@ -1428,6 +1562,7 @@ async function validateCloudflareApiWorkerSecurityEvidenceLocalIntegrity(
       violation: "signed_artifact_cloudflare_api_worker_hyperdrive_report_invalid"
     }
   };
+  const evidencePayloads = {};
 
   for (const [field, validator] of Object.entries(validators)) {
     const evidencePath = apiArtifact.securityEvidence[field];
@@ -1454,6 +1589,7 @@ async function validateCloudflareApiWorkerSecurityEvidenceLocalIntegrity(
 
     try {
       const payload = await readEvidencePayload(resolvedEvidencePath);
+      evidencePayloads[field] = payload;
       check.status = validator.validate(payload) ? "passed" : "failed";
 
       if (check.status === "failed") {
@@ -1469,6 +1605,116 @@ async function validateCloudflareApiWorkerSecurityEvidenceLocalIntegrity(
 
     checks.push(check);
   }
+
+  const workerPrerequisiteDigest =
+    evidencePayloads.apiWorkerContractReportPath?.ownershipPrerequisiteDigest;
+  const ownershipPrerequisiteDigest =
+    evidencePayloads.apiWorkerDomainOwnershipReportPath
+      ?.ownershipPrerequisiteDigest;
+  const prerequisiteBindingCheck = {
+    artifactId: apiArtifact.id,
+    field: "apiWorkerOwnershipPrerequisiteBinding",
+    status: "failed"
+  };
+  if (
+    /^[a-f0-9]{64}$/u.test(workerPrerequisiteDigest ?? "") &&
+    ownershipPrerequisiteDigest === workerPrerequisiteDigest
+  ) {
+    prerequisiteBindingCheck.status = "passed";
+  } else {
+    violations.push(
+      "signed_artifact_cloudflare_api_worker_ownership_prerequisite_mismatch"
+    );
+  }
+  checks.push(prerequisiteBindingCheck);
+
+  const currentSourceBindingCheck = {
+    artifactId: apiArtifact.id,
+    field: "apiWorkerCurrentSourcePrerequisiteBinding",
+    status: "failed"
+  };
+  try {
+    const currentSourcePrerequisiteDigest =
+      await cloudflareApiWorkerOwnershipPrerequisiteDigest(rootDirForSource);
+    currentSourceBindingCheck.currentSourcePrerequisiteDigest =
+      currentSourcePrerequisiteDigest;
+    if (
+      workerPrerequisiteDigest === currentSourcePrerequisiteDigest &&
+      ownershipPrerequisiteDigest === currentSourcePrerequisiteDigest
+    ) {
+      currentSourceBindingCheck.status = "passed";
+    } else {
+      violations.push(
+        "signed_artifact_cloudflare_api_worker_current_source_mismatch"
+      );
+    }
+  } catch {
+    violations.push(
+      "signed_artifact_cloudflare_api_worker_current_source_unavailable"
+    );
+  }
+  checks.push(currentSourceBindingCheck);
+
+  const reanalysisCheck = {
+    artifactId: apiArtifact.id,
+    field: "apiWorkerDomainOwnershipReanalysis",
+    status: "failed"
+  };
+  try {
+    const reanalyze =
+      options.domainOwnershipReanalyzer ??
+      (async ({ sourceRootDir, workerReport }) => {
+        const input = await loadCloudflareApiWorkerDomainOwnershipInput(
+          sourceRootDir,
+          { workerVerifierReport: workerReport }
+        );
+        return analyzeCloudflareApiWorkerDomainOwnership(input);
+      });
+    const reanalysis = await reanalyze({
+      ownershipReport:
+        evidencePayloads.apiWorkerDomainOwnershipReportPath,
+      sourceRootDir: rootDirForSource,
+      workerReport: evidencePayloads.apiWorkerContractReportPath
+    });
+    const currentSourcePrerequisiteDigestAfter =
+      await cloudflareApiWorkerOwnershipPrerequisiteDigest(rootDirForSource);
+    reanalysisCheck.status = Boolean(
+      reanalysis?.valid === true &&
+        currentSourcePrerequisiteDigestAfter === workerPrerequisiteDigest &&
+        canonicalEqual(
+          evidencePayloads.apiWorkerDomainOwnershipReportPath?.computedDigests,
+          reanalysis.computedDigests
+        ) &&
+        canonicalEqual(
+          evidencePayloads.apiWorkerDomainOwnershipReportPath?.evidence,
+          reanalysis.evidence
+        ) &&
+        canonicalEqual(
+          evidencePayloads.apiWorkerDomainOwnershipReportPath?.inventories,
+          reanalysis.inventories
+        ) &&
+        canonicalEqual(
+          evidencePayloads.apiWorkerDomainOwnershipReportPath?.perDomain,
+          reanalysis.perDomain
+        ) &&
+        canonicalEqual(
+          evidencePayloads.apiWorkerDomainOwnershipReportPath?.violations,
+          reanalysis.violations
+        )
+    )
+      ? "passed"
+      : "failed";
+    if (reanalysisCheck.status === "failed") {
+      violations.push(
+        "signed_artifact_cloudflare_api_worker_domain_ownership_reanalysis_mismatch"
+      );
+    }
+  } catch {
+    violations.push(
+      "signed_artifact_cloudflare_api_worker_domain_ownership_reanalysis_unavailable"
+    );
+  }
+  checks.push(reanalysisCheck);
 
   return {
     checks,

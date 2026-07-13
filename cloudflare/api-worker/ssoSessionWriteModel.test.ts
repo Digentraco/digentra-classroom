@@ -16,7 +16,7 @@ type QueryCall = {
 
 class TestAuthorizationError extends Error {
   constructor(
-    public readonly status: 403 | 404 | 409 | 503,
+    public readonly status: 403 | 404 | 409 | 429 | 503,
     public readonly code: string
   ) {
     super(code);
@@ -261,6 +261,7 @@ function createHarness(overrides: Partial<SsoSessionWriteModelDependencies> = {}
 
     return staffFromDbRow(row as Record<string, unknown>);
   });
+  const enforceRateLimit = vi.fn(async () => undefined);
   const normalizeStaffRoles = vi.fn((roles: EnterpriseRole[]) => roles);
   const operationalRecordRowFromQueryRow = vi.fn((row: unknown) => row);
   const planUsageFromRow = vi.fn(async () => ({ ok: true }));
@@ -282,6 +283,7 @@ function createHarness(overrides: Partial<SsoSessionWriteModelDependencies> = {}
     enterpriseSessionFromRow,
     existingStaffForUpdateSql,
     existingStaffFromRow,
+    enforceRateLimit,
     normalizeStaffRoles,
     operationalRecordRowFromQueryRow,
     planUsageFromRow,
@@ -306,6 +308,7 @@ function createHarness(overrides: Partial<SsoSessionWriteModelDependencies> = {}
     assertInvitationSeatCapacity,
     buildSsoClaimsEvaluation,
     dependencies,
+    enforceRateLimit,
     existingStaffFromRow,
     resolveSsoClaimMappingOrganizationUnit,
     ...createSsoSessionWriteModel(dependencies)
@@ -318,6 +321,11 @@ function baseInput(overrides: Record<string, unknown> = {}) {
     connectionString: "postgres://user:secret-password@host/db",
     createPostgresClient: vi.fn(),
     now,
+    rateLimitConfig: {
+      workerAppRateLimitMax: 100,
+      workerAppRateLimitStore: "postgres" as const,
+      workerAppRateLimitWindowMs: 60_000
+    },
     request: new Request("https://worker.test/api/enterprise/sso/sessions", { method: "POST" }),
     requestBody: {
       claims: { email: "teacher@northview.edu" },
@@ -343,6 +351,66 @@ describe("createEnterpriseSsoSessionInPostgres", () => {
     expect(client.queries[0]?.text).toBe("BEGIN");
     expect(client.queries[1]?.text).toBe("SELECT set_config('app.tenant_id', $1, true)");
     expect(client.queries[1]?.values).toEqual([tenantUuid]);
+  });
+
+  it("rate-limits the verified SSO bootstrap identity after tenant GUC and before write locks", async () => {
+    const events: string[] = [];
+    const client = createFakeClient({
+      onQuery(call) {
+        events.push(`query:${call.text}`);
+      }
+    });
+    const enforceRateLimit = vi.fn(async () => {
+      events.push("rate-limit");
+    });
+    const harness = createHarness(
+      { enforceRateLimit } as unknown as Partial<SsoSessionWriteModelDependencies>
+    );
+
+    await harness.createEnterpriseSsoSessionInPostgres({
+      ...baseInput(),
+      createPostgresClient: () => client
+    });
+
+    expect(enforceRateLimit).toHaveBeenCalledWith({
+      client,
+      config: baseInput().rateLimitConfig,
+      now,
+      operation: "sso-bootstrap",
+      request: baseInput().request,
+      tenantExternalKey
+    });
+    expect(events.slice(0, 4)).toEqual([
+      "query:BEGIN",
+      "query:SELECT set_config('app.tenant_id', $1, true)",
+      "rate-limit",
+      `query:${emailLockSql}`
+    ]);
+  });
+
+  it("rolls back before SSO locks, users, sessions, or audit when bootstrap rate limiting denies", async () => {
+    const client = createFakeClient();
+    const rateLimitError = new TestAuthorizationError(429, "worker_rate_limit_exceeded");
+    const harness = createHarness(
+      {
+        enforceRateLimit: vi.fn(async () => {
+          throw rateLimitError;
+        })
+      } as unknown as Partial<SsoSessionWriteModelDependencies>
+    );
+
+    await expect(
+      harness.createEnterpriseSsoSessionInPostgres({
+        ...baseInput(),
+        createPostgresClient: () => client
+      })
+    ).rejects.toBe(rateLimitError);
+    expect(client.queries.map((call) => call.text)).toEqual([
+      "BEGIN",
+      "SELECT set_config('app.tenant_id', $1, true)",
+      "ROLLBACK"
+    ]);
+    expect(harness.appendAuditLogEntry).not.toHaveBeenCalled();
   });
 
   it("acquires the email lock before reading the tenant profile", async () => {
@@ -787,6 +855,7 @@ describe("createEnterpriseSsoSessionInPostgres", () => {
       enterpriseSessionFromRow: vi.fn(),
       existingStaffForUpdateSql,
       existingStaffFromRow: vi.fn(),
+      enforceRateLimit: vi.fn(),
       normalizeStaffRoles: vi.fn(),
       operationalRecordRowFromQueryRow: vi.fn(),
       planUsageFromRow: vi.fn(),

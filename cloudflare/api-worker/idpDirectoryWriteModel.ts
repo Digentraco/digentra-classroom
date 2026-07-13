@@ -10,6 +10,7 @@ import {
 import type { PostgresClientLike } from "./postgresTransaction";
 import { withWorkerPostgresTransaction } from "./postgresTransaction";
 import type { WorkerRetryIdpDirectoryEventInput } from "./idpDirectoryEventPrimitives";
+import type { WorkerAppRateLimitConfig } from "./appRateLimit";
 
 export type { WorkerRetryIdpDirectoryEventInput } from "./idpDirectoryEventPrimitives";
 
@@ -682,7 +683,15 @@ export type IdpDirectoryWriteModelDependencies<Config> = {
     tenantExternalKey: string;
   }): WorkerSsoClaimsEvaluationResult;
   canonicalWorkerJson(value: unknown): string;
-  createAuthorizationError(status: 400 | 401 | 403 | 404 | 409 | 503, code: string): Error;
+  createAuthorizationError(status: 400 | 401 | 403 | 404 | 409 | 429 | 503, code: string): Error;
+  enforceRateLimit(input: {
+    client: PostgresClientLike;
+    config: WorkerAppRateLimitConfig;
+    now: Date;
+    operation: "idp-directory-webhook";
+    request: Request;
+    tenantExternalKey: string;
+  }): Promise<void>;
   enterpriseSessionFromRow(row: EnterpriseSessionRow, tenantExternalKey: string): EnterpriseSession;
   nextWorkerRosterSyncRunAt(frequency: WorkerRosterSyncFrequency, from: Date): string | undefined;
   planUsageFromRow(row: UsageOperationalRecordRow, tenantExternalKey: string): Promise<WorkerPlanUsageSnapshot>;
@@ -799,6 +808,7 @@ export function createIdpDirectoryWriteModel<Config>(
     connectionString: string;
     createPostgresClient(connectionString: string): PostgresClientLike;
     now: Date;
+    rateLimitConfig: WorkerAppRateLimitConfig;
     request: Request;
     requestBody: WorkerRunIdpDirectoryWebhookInput;
     requestId: string;
@@ -2796,6 +2806,7 @@ export function createIdpDirectoryWriteModel<Config>(
     connectionString: string;
     createPostgresClient(connectionString: string): PostgresClientLike;
     now: Date;
+    rateLimitConfig: WorkerAppRateLimitConfig;
     request: Request;
     requestBody: WorkerRunIdpDirectoryWebhookInput;
     requestId: string;
@@ -2865,6 +2876,14 @@ export function createIdpDirectoryWriteModel<Config>(
           secret,
           signature: input.requestBody.signature,
           timestamp: input.requestBody.timestamp
+        });
+        await dependencies.enforceRateLimit({
+          client,
+          config: input.rateLimitConfig,
+          now: input.now,
+          operation: "idp-directory-webhook",
+          request: input.request,
+          tenantExternalKey: input.tenantExternalKey
         });
 
         const authority = workerIdpDirectoryWebhookAuthority(job);

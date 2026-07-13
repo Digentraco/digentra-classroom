@@ -1,6 +1,7 @@
 import { hyperdriveConfigured } from "./requestPrimitives";
+import type { WorkerAppRateLimitConfig } from "./appRateLimit";
 
-export type WorkerClerkWebhookWriteRoutesConfig = {
+export type WorkerClerkWebhookWriteRoutesConfig = WorkerAppRateLimitConfig & {
   tenantDataHyperdriveCacheDisabled: boolean;
 };
 
@@ -63,6 +64,8 @@ type ProcessClerkWebhookInput<
   event: Event;
   headers: Headers;
   rawBody: string;
+  rateLimitConfig: WorkerAppRateLimitConfig;
+  request: Request;
   svixId: string;
   tenantExternalKey: string;
 };
@@ -224,6 +227,8 @@ export function registerWorkerClerkWebhookWriteRoutes<
         event: payload.event,
         headers: c.req.raw.headers,
         rawBody: payload.rawBody,
+        rateLimitConfig: c.get("config"),
+        request: c.req.raw,
         svixId,
         tenantExternalKey
       });

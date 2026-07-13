@@ -1,6 +1,7 @@
 import { hyperdriveConfigured, validatedTenantExternalKey } from "./requestPrimitives";
+import type { WorkerAppRateLimitConfig } from "./appRateLimit";
 
-export type WorkerFalWebhookWriteRoutesConfig = {
+export type WorkerFalWebhookWriteRoutesConfig = WorkerAppRateLimitConfig & {
   aiFalWebhookWriteModelEnabled: boolean;
   tenantDataHyperdriveCacheDisabled: boolean;
 };
@@ -58,6 +59,8 @@ type ProcessFalWebhookInput<
   createPostgresClient: Dependencies["createPostgresClient"];
   headers: Record<string, string | undefined>;
   payload: Payload;
+  rateLimitConfig: WorkerAppRateLimitConfig;
+  request: Request;
   tenantExternalKey: string;
 };
 
@@ -225,6 +228,8 @@ export function registerWorkerFalWebhookWriteRoutes<
           "x-request-id": c.req.raw.headers.get("X-Request-Id") ?? undefined
         },
         payload,
+        rateLimitConfig: c.get("config"),
+        request: c.req.raw,
         tenantExternalKey: guardResult.tenantExternalKey
       });
 

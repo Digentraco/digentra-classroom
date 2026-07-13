@@ -319,7 +319,11 @@ import {
   templateRollbackInputFromRequest,
   templateVersionInputFromRequest
 } from "./api-worker/templateVersionPrimitives";
-import { enforceWorkerAppRateLimit } from "./api-worker/appRateLimit";
+import {
+  enforceWorkerAppRateLimit,
+  enforceWorkerEnterpriseNetworkRateLimit,
+  workerTrustedNetworkPeer
+} from "./api-worker/appRateLimit";
 import { aiMediaAssetLifecycleInputFromRequest } from "./api-worker/aiMediaLifecyclePrimitives";
 import { aiSafetyHardeningInputFromRequest } from "./api-worker/aiSafetyHardeningPrimitives";
 import {
@@ -16402,13 +16406,7 @@ function boundedAuditRequestId(requestId: string): string {
 }
 
 function requestIpAddressForAudit(request: Request): string | null {
-  const candidate =
-    request.headers.get("CF-Connecting-IP") ??
-    request.headers.get("X-Real-IP") ??
-    request.headers.get("X-Forwarded-For")?.split(",")[0];
-  const trimmed = candidate?.trim();
-
-  return trimmed && trimmed.length <= 64 ? trimmed : null;
+  return workerTrustedNetworkPeer(request);
 }
 
 function requestUserAgentForAudit(request: Request): string | null {
@@ -20986,6 +20984,7 @@ const { createEnterpriseSsoSessionInPostgres } = createSsoSessionWriteModel({
   enterpriseSessionFromRow,
   existingStaffForUpdateSql: enterpriseInvitationExistingStaffForUpdateSql,
   existingStaffFromRow: workerInvitationExistingStaffFromRow,
+  enforceRateLimit: enforceWorkerEnterpriseNetworkRateLimit,
   normalizeStaffRoles: normalizeWorkerStaffRoles,
   operationalRecordRowFromQueryRow: usageOperationalRecordRowFromQueryRow,
   planUsageFromRow,
@@ -21422,6 +21421,7 @@ const { processFalAiWebhookInPostgres } = createFalWebhookPostgresWriteModel({
     return new WorkerAuthorizationError(status, code);
   },
   enqueueOutboxEvent: enqueueFalAiOutboxEvent,
+  enforceRateLimit: enforceWorkerEnterpriseNetworkRateLimit,
   jobReadModelSql: aiGenerationJobReadModelSql,
   serviceName,
   tenantExternalKeyToUuid: workerLegacyIdToUuid
@@ -21432,6 +21432,7 @@ const processClerkWebhookInPostgres = createClerkWebhookPostgresWriteModel({
     return new WorkerAuthorizationError(status, code);
   },
   enqueueOutboxEvent: enqueueFalAiOutboxEvent,
+  enforceRateLimit: enforceWorkerEnterpriseNetworkRateLimit,
   serviceName,
   tenantExternalKeyToUuid: workerLegacyIdToUuid
 });
@@ -21476,6 +21477,7 @@ const {
     return new WorkerAuthorizationError(status, code);
   },
   enterpriseSessionFromRow,
+  enforceRateLimit: enforceWorkerEnterpriseNetworkRateLimit,
   idpDirectoryPayloadFromRow,
   idpDirectoryReadinessRowFromQueryRow,
   idpDirectoryReadinessSql,

@@ -1,6 +1,7 @@
 import { hyperdriveConfigured, validatedTenantExternalKey } from "./requestPrimitives";
+import type { WorkerAppRateLimitConfig } from "./appRateLimit";
 
-export type WorkerIdpDirectoryWebhookWriteRoutesConfig = {
+export type WorkerIdpDirectoryWebhookWriteRoutesConfig = WorkerAppRateLimitConfig & {
   idpDirectoryWebhookWriteModelEnabled: boolean;
   tenantDataHyperdriveCacheDisabled: boolean;
 };
@@ -50,6 +51,7 @@ type IdpDirectoryWebhookWriteInput<
   connectionString: string;
   createPostgresClient: Dependencies["createPostgresClient"];
   now: Date;
+  rateLimitConfig: WorkerAppRateLimitConfig;
   request: Request;
   requestBody: RequestBody;
   requestId: string;
@@ -197,6 +199,7 @@ export function registerWorkerIdpDirectoryWebhookWriteRoutes<
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
         createPostgresClient: input.dependencies.createPostgresClient,
         now: input.now(),
+        rateLimitConfig: c.get("config"),
         request: c.req.raw,
         requestBody,
         requestId,

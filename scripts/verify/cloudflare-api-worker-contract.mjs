@@ -1,7 +1,12 @@
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import {
+  createHash,
+  randomUUID
+} from "node:crypto";
 import fs from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { checkApiWorkerLmsSyncRunHydrationPrimitivesBoundary } from "./cloudflare-api-worker/checks/lms-sync-run-hydration.mjs";
 import { checkApiWorkerLmsSyncRunRuntimePrimitivesBoundary } from "./cloudflare-api-worker/checks/lms-sync-run-runtime.mjs";
@@ -12,6 +17,13 @@ import { checkApiWorkerReportExportCreatePrimitivesBoundary } from "./cloudflare
 import { checkApiWorkerLaunchWorkOrderUpdatePrimitivesBoundary } from "./cloudflare-api-worker/checks/launch-work-order-update-primitives.mjs";
 import { checkApiWorkerTemplateGovernancePrimitivesBoundary } from "./cloudflare-api-worker/checks/template-governance-primitives.mjs";
 import { checkApiWorkerTemplatePublishPrimitivesBoundary } from "./cloudflare-api-worker/checks/template-publish-primitives.mjs";
+import { cloudflareApiWorkerOwnershipPrerequisiteRecords } from "./cloudflare-api-worker-domain-ownership-contract.mjs";
+import {
+  summarizeWorkerTestDiagnostics,
+  verifyWorkerRequestTraceEnvelope,
+  workerRequestTraceSequencesValid
+} from "./cloudflare-api-worker/request-trace-contract.mjs";
+import { workerRequestTraceVerifierAuthorizationPrefix } from "./cloudflare-api-worker/request-trace-global-setup.mjs";
 
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "cloudflare-api-worker-contract-report.json");
@@ -26,7 +38,19 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
 // Revalidated at Slice S44bt (2026-07-11): verifier count 24,676 lines.
-const apiWorkerMaxLines = 24700;
+const apiWorkerMaxLines = 24678;
+
+function ownershipPrerequisiteDigest(records) {
+  return createHash("sha256")
+    .update(
+      JSON.stringify(
+        records
+          .map((record) => `${record.path}|${record.sha256}`)
+          .sort()
+      )
+    )
+    .digest("hex");
+}
 const enterpriseApiContractPath = path.join(
   rootDir,
   "src",
@@ -2214,6 +2238,28 @@ const apiWorkerOutboxEnqueueTestPath = path.join(
   "outboxEnqueue.test.ts"
 );
 const apiWorkerTestPath = path.join(rootDir, "cloudflare", "api-worker.test.ts");
+const apiWorkerRequestTraceTestSetupPath = path.join(
+  rootDir,
+  "scripts",
+  "verify",
+  "cloudflare-api-worker",
+  "request-trace-test-setup.ts"
+);
+const apiWorkerRequestTraceContractPath = path.join(
+  rootDir,
+  "scripts",
+  "verify",
+  "cloudflare-api-worker",
+  "request-trace-contract.mjs"
+);
+const apiWorkerRequestTraceGlobalSetupPath = path.join(
+  rootDir,
+  "scripts",
+  "verify",
+  "cloudflare-api-worker",
+  "request-trace-global-setup.mjs"
+);
+const vitestConfigPath = path.join(rootDir, "vitest.config.ts");
 const apiWorkerQueueTestPath = path.join(
   rootDir,
   "cloudflare",
@@ -2503,8 +2549,8 @@ const expectedEnterpriseApiRouteCounts = {
   movedRoutes: 138,
   total: 138,
   workerDeclarations: 146,
-  workerEffectiveRoutes: 149,
-  workerOnlyRoutes: 11,
+  workerEffectiveRoutes: 148,
+  workerOnlyRoutes: 10,
   workerByMethod: {
     DELETE: 1,
     GET: 41,
@@ -2656,7 +2702,6 @@ const expectedWorkerApiRoutes = [
 ];
 
 const expectedWorkerOnlyRoutes = [
-  "GET /api/enterprise/health",
   "GET /api/healthz",
   "GET /api/readyz",
   "GET /health",
@@ -3576,7 +3621,6 @@ function checkApiWorkerSource(source) {
     "/health",
     "/ready",
     "/metrics",
-    "/api/enterprise/health",
     "/api/enterprise/audit-log",
     "/api/enterprise/audit-log/integrity",
     "/api/enterprise/analytics",
@@ -4476,7 +4520,7 @@ function checkApiWorkerSource(source) {
   }
 
   return passed("cloudflare-api-worker-source", {
-    readOnlyEndpoint: "/api/enterprise/health"
+    readOnlyEndpoint: "/healthz"
   });
 }
 
@@ -15032,7 +15076,9 @@ function checkApiWorkerAppRateLimitBoundary(
   const requiredWorkerFragments = [
     "./api-worker/appRateLimit",
     "enforceAppRateLimit: enforceWorkerAppRateLimit",
-    "return enforceWorkerAppRateLimit({"
+    "return enforceWorkerAppRateLimit({",
+    "workerTrustedNetworkPeer",
+    "return workerTrustedNetworkPeer(request);"
   ];
   const forbiddenWorkerFragments = [
     "const workerRateLimitRequestIdPattern =",
@@ -15040,7 +15086,9 @@ function checkApiWorkerAppRateLimitBoundary(
     "const workerAppRateLimitCounterSql =",
     "function safeWorkerRateLimitRef(",
     "function safeWorkerRateLimitRequestId(",
-    "async function enforceWorkerAppRateLimit("
+    "async function enforceWorkerAppRateLimit(",
+    'request.headers.get("X-Forwarded-For")',
+    'request.headers.get("X-Real-IP")'
   ];
   const requiredAppRateLimitFragments = [
     "./cryptoPrimitives",
@@ -15052,12 +15100,35 @@ function checkApiWorkerAppRateLimitBoundary(
     "RETURNING request_count AS \"requestCount\"",
     "const workerRateLimitRequestIdPattern =",
     "const workerRateLimitIdentityRefPattern =",
+    "const workerTrustedNetworkPeerPattern =",
     "function safeWorkerRateLimitRef(",
     "function safeWorkerRateLimitRequestId(",
+    "export type WorkerEnterpriseNetworkRateLimitOperation =",
+    '| "sso-bootstrap"',
+    '| "clerk-webhook"',
+    '| "fal-webhook"',
+    '| "idp-directory-webhook"',
+    "export function workerTrustedNetworkPeer(",
+    'request.headers.get("CF-Connecting-IP")',
+    "function workerEnterpriseNetworkRateLimitRequestMatchesOperation(",
+    'path === "/api/enterprise/auth/sso-session"',
+    'path === "/api/enterprise/clerk/webhook"',
+    'path === "/api/enterprise/ai/webhooks/fal"',
+    "workerIdpDirectoryWebhookPathPattern.test(path)",
     "export async function enforceWorkerAppRateLimit(",
+    "export async function enforceWorkerEnterpriseNetworkRateLimit(",
     "workerAppRateLimitStore === \"disabled\"",
+    "workerTrustedNetworkPeer(input.request)",
+    "workerRateLimitIdentityRefPattern.test(tenantExternalKey)",
+    "workerEnterpriseNetworkRateLimitRequestMatchesOperation(",
+    "sha256Hex(trustedPeer)",
+    "sha256Hex(tenantExternalKey)",
+    ":operation:${input.operation}:tenant:sha256:${tenantHash}",
     "sha256:${await sha256Hex(scopeKeyPreview)}",
-    "Number.isFinite(requestCount)",
+    'typeof requestCountValue !== "number"',
+    "!Number.isSafeInteger(requestCountValue)",
+    "requestCountValue < 1",
+    "assertWorkerRateLimitCount(",
     "new WorkerAuthorizationError(503, \"worker_rate_limit_unavailable\")",
     "new WorkerAuthorizationError(429, \"worker_rate_limit_exceeded\")"
   ];
@@ -15066,7 +15137,10 @@ function checkApiWorkerAppRateLimitBoundary(
     ".end(",
     'client.query("BEGIN")',
     'client.query("COMMIT")',
-    'client.query("ROLLBACK")'
+    'client.query("ROLLBACK")',
+    'request.headers.get("X-Forwarded-For")',
+    'request.headers.get("X-Real-IP")',
+    "input.networkPeer"
   ];
   const requiredAppRateLimitTestFragments = [
     "Worker app rate limit",
@@ -15074,7 +15148,14 @@ function checkApiWorkerAppRateLimitBoundary(
     "increments a deterministic tenant/actor/window scope",
     "redacts malformed identity references and request ids before persistence",
     "returns the bounded 429 response error after the limit is exceeded",
-    "fails closed when PostgreSQL does not return a finite request count"
+    "fails closed when PostgreSQL does not return a finite request count",
+    "accepts only Cloudflare's bounded connecting peer and ignores spoofable forwarding headers",
+    "rate-limits SSO bootstrap by hashed peer, tenant, and operation without persisting raw identifiers",
+    "isolates network counters across tenants and protected operations",
+    "fails closed before PostgreSQL when no trusted Cloudflare peer is available",
+    "fails closed when the declared operation does not match the request route",
+    "fails SSO bootstrap closed when its PostgreSQL network counter exceeds the limit",
+    "fails the network limiter closed for $label"
   ];
   const missingWorkerFragments = requiredWorkerFragments.filter(
     (fragment) => !apiWorkerSource.includes(fragment)
@@ -35733,40 +35814,28 @@ function checkApiWorkerRateLimitRouteBoundary(
   });
 }
 
-function checkApiWorkerBehaviorTests(behaviorReport) {
+function checkApiWorkerBehaviorTests(behaviorReport, requestTrace) {
   if (!behaviorReport?.valid) {
     return failed("cloudflare-api-worker-behavior-tests", {
+      assertionEvidence: behaviorReport?.assertionEvidence,
       command: behaviorReport?.command,
+      diagnostics: behaviorReport?.diagnostics,
       exitCode: behaviorReport?.exitCode,
+      requestTrace,
       reportPath: behaviorReport?.reportPath,
-      stderr: behaviorReport?.stderr,
-      stdout: behaviorReport?.stdout,
       summary: behaviorReport?.summary
     });
   }
 
   return passed("cloudflare-api-worker-behavior-tests", {
+    assertionEvidence: behaviorReport.assertionEvidence,
     command: behaviorReport.command,
     reporterCompatibility: behaviorReport.reporterCompatibility,
     reportPath: behaviorReport.reportPath,
+    requestTrace,
     summary: behaviorReport.summary,
     testCommandPaths: behaviorReport.testCommandPaths
   });
-}
-
-function truncateOutput(value, maxLength = 12000) {
-  if (typeof value !== "string") {
-    return "";
-  }
-
-  if (value.length <= maxLength) {
-    return value;
-  }
-
-  const headLength = Math.floor(maxLength * 0.45);
-  const tailLength = maxLength - headLength;
-
-  return `${value.slice(0, headLength)}...<truncated>...\n${value.slice(-tailLength)}`;
 }
 
 function parseVitestJsonReport(stdout) {
@@ -35804,12 +35873,59 @@ function extractVitestDotSummary(stdout) {
   };
 }
 
-function normalizeBehaviorTestPath(fileName) {
+export function normalizeBehaviorTestPath(fileName, options = {}) {
   if (typeof fileName !== "string" || !fileName.trim()) return undefined;
-  const resolved = path.resolve(fileName);
-  const relative = path.relative(rootDir, resolved);
-  if (relative.startsWith("..") || path.isAbsolute(relative)) return undefined;
-  return relative;
+  const pathApi = options.pathApi ?? path;
+  const workingRoot = options.rootDir ?? rootDir;
+  const resolved = pathApi.resolve(workingRoot, fileName);
+  const relative = pathApi.relative(workingRoot, resolved);
+  if (relative.startsWith("..") || pathApi.isAbsolute(relative)) return undefined;
+  const normalized = relative.replaceAll("\\", "/");
+  return pathApi.sep === "\\" ? normalized.toLowerCase() : normalized;
+}
+
+export function parseWorkerRequestTraceAuthorizationFromStdout(
+  stdout,
+  expectedRunId
+) {
+  if (typeof stdout !== "string" || typeof expectedRunId !== "string") {
+    return undefined;
+  }
+  const authorizationLines = stdout
+    .replace(/\r\n?/gu, "\n")
+    .split("\n")
+    .filter((line) =>
+      line.startsWith(workerRequestTraceVerifierAuthorizationPrefix)
+    );
+  if (authorizationLines.length !== 1) return undefined;
+
+  try {
+    const authorization = JSON.parse(
+      authorizationLines[0].slice(
+        workerRequestTraceVerifierAuthorizationPrefix.length
+      )
+    );
+    if (
+      !authorization ||
+      typeof authorization !== "object" ||
+      Array.isArray(authorization) ||
+      JSON.stringify(Object.keys(authorization).sort()) !==
+        JSON.stringify(["runId", "secretHex"]) ||
+      authorization.runId !== expectedRunId ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(
+        authorization.runId
+      ) ||
+      !/^[a-f0-9]{64}$/u.test(authorization.secretHex)
+    ) {
+      return undefined;
+    }
+    return Object.freeze({
+      runId: authorization.runId,
+      secretHex: authorization.secretHex
+    });
+  } catch {
+    return undefined;
+  }
 }
 
 function vitestFileResultsFromJson(report) {
@@ -35834,8 +35950,236 @@ function vitestFileResultsFromJson(report) {
   });
 }
 
-async function runCloudflareApiWorkerBehaviorTests() {
-  const args = [
+function passedVitestAssertionEvidence(testFileResults) {
+  const files = testFileResults
+    .map((testFile) => ({
+      path: testFile.path,
+      titleSha256: testFile.assertions
+        .filter(
+          (assertion) =>
+            assertion.status === "passed" && typeof assertion.title === "string"
+        )
+        .map((assertion) =>
+          createHash("sha256").update(assertion.title).digest("hex")
+        )
+        .sort()
+    }))
+    .filter((testFile) => typeof testFile.path === "string")
+    .sort((left, right) => left.path.localeCompare(right.path));
+  const records = files
+    .flatMap((testFile) =>
+      testFile.titleSha256.map(
+        (titleSha256) => `${testFile.path}|${titleSha256}`
+      )
+    )
+    .sort();
+
+  return {
+    digest: createHash("sha256").update(JSON.stringify(records)).digest("hex"),
+    files,
+    schema: "digentra-cloudflare-api-worker-passed-assertions-v1",
+    total: records.length
+  };
+}
+
+function workerRequestTraceReportFromStdout(
+  stdout,
+  apiWorkerTestSource,
+  requestTraceTestSetupSource,
+  requestTraceContractSource,
+  requestTraceGlobalSetupSource,
+  vitestConfigSource,
+  traceAuthorization
+) {
+  const prefix = "DIGENTRA_WORKER_REQUEST_TRACE ";
+  const records = [];
+  const invalidEnvelopeLines = [];
+  let traceLine = 0;
+  for (const line of String(stdout ?? "").replace(/\r\n?/gu, "\n").split("\n")) {
+    const index = line.indexOf(prefix);
+    if (index < 0) continue;
+    traceLine += 1;
+    try {
+      const envelope = JSON.parse(line.slice(index + prefix.length));
+      const verification = verifyWorkerRequestTraceEnvelope(
+        envelope,
+        traceAuthorization
+      );
+      if (verification.valid) records.push(verification.payload);
+      else invalidEnvelopeLines.push(traceLine);
+    } catch {
+      invalidEnvelopeLines.push(traceLine);
+    }
+  }
+  return {
+    contractPath: "scripts/verify/cloudflare-api-worker/request-trace-contract.mjs",
+    contractSha256: createHash("sha256")
+      .update(requestTraceContractSource)
+      .digest("hex"),
+    harnessPath: "scripts/verify/cloudflare-api-worker/request-trace-test-setup.ts",
+    harnessSha256: createHash("sha256")
+      .update(requestTraceTestSetupSource)
+      .digest("hex"),
+    globalSetupPath:
+      "scripts/verify/cloudflare-api-worker/request-trace-global-setup.mjs",
+    globalSetupSha256: createHash("sha256")
+      .update(requestTraceGlobalSetupSource)
+      .digest("hex"),
+    invalidEnvelopeLines,
+    records,
+    runId: traceAuthorization.runId,
+    schema: "digentra-cloudflare-api-worker-request-trace-v3",
+    sourcePath: "cloudflare/api-worker.test.ts",
+    sourceSha256: createHash("sha256").update(apiWorkerTestSource).digest("hex"),
+    traceChannel: "hmac-sha256-v1",
+    vitestConfigPath: "vitest.config.ts",
+    vitestConfigSha256: createHash("sha256").update(vitestConfigSource).digest("hex")
+  };
+}
+
+function normalizeWorkerRequestTrace(
+  traceReport,
+  apiWorkerTestSource,
+  requestTraceTestSetupSource,
+  requestTraceContractSource,
+  requestTraceGlobalSetupSource,
+  vitestConfigSource,
+  testFileResults
+) {
+  const workerTestResult = testFileResults.find(
+    (testFile) => testFile.path === "cloudflare/api-worker.test.ts"
+  );
+  const passedAssertionEntries =
+    (workerTestResult?.assertions ?? [])
+      .filter(
+        (assertion) =>
+          assertion.status === "passed" &&
+          typeof assertion.fullName === "string" &&
+          typeof assertion.title === "string"
+      )
+      .map((assertion) => [
+        createHash("sha256").update(assertion.fullName).digest("hex"),
+        {
+          titleSha256: createHash("sha256").update(assertion.title).digest("hex")
+        }
+      ]);
+  const passedAssertions = new Map(passedAssertionEntries);
+  const passedAssertionHashesUnique =
+    passedAssertions.size === passedAssertionEntries.length;
+  const records = Array.isArray(traceReport?.records) ? traceReport.records : [];
+  const invalidRecords = Array.isArray(traceReport?.invalidEnvelopeLines)
+    ? [...traceReport.invalidEnvelopeLines]
+    : ["invalid-envelope-index"];
+  if (!workerRequestTraceSequencesValid(records)) {
+    invalidRecords.push("sequence-drift");
+  }
+  const targetMap = new Map();
+  for (const [index, record] of records.entries()) {
+    const assertion = passedAssertions.get(record?.testFullNameSha256);
+    const valid = Boolean(
+      assertion &&
+        typeof record.method === "string" &&
+        /^(?:DELETE|GET|PATCH|POST|PUT)$/u.test(record.method) &&
+        typeof record.requestTargetSha256 === "string" &&
+        /^[a-f0-9]{64}$/u.test(record.requestTargetSha256) &&
+        Number.isInteger(record.status) &&
+        record.status >= 100 &&
+        record.status <= 599
+    );
+    if (!valid) {
+      invalidRecords.push(`record-${index}`);
+      continue;
+    }
+    const key = `${record.testFullNameSha256}|${record.method}|${record.requestTargetSha256}`;
+    const target = targetMap.get(key) ?? {
+      method: record.method,
+      requestTargetSha256: record.requestTargetSha256,
+      sourcePath: "cloudflare/api-worker.test.ts",
+      statuses: [],
+      testFullNameSha256: record.testFullNameSha256,
+      titleSha256: assertion.titleSha256
+    };
+    if (!target.statuses.includes(record.status)) target.statuses.push(record.status);
+    targetMap.set(key, target);
+  }
+  const targets = [...targetMap.values()]
+    .map((target) => ({
+      ...target,
+      statuses: target.statuses.sort((left, right) => left - right)
+    }))
+    .sort((left, right) =>
+      `${left.testFullNameSha256}|${left.method}|${left.requestTargetSha256}`.localeCompare(
+        `${right.testFullNameSha256}|${right.method}|${right.requestTargetSha256}`
+      )
+    );
+  const targetRecords = targets.map(
+    (target) =>
+      `${target.sourcePath}|${target.testFullNameSha256}|${target.titleSha256}|${target.method}|${target.requestTargetSha256}|${target.statuses.join(",")}`
+  );
+  const sourceSha256 = createHash("sha256").update(apiWorkerTestSource).digest("hex");
+  const harnessSha256 = createHash("sha256")
+    .update(requestTraceTestSetupSource)
+    .digest("hex");
+  const contractSha256 = createHash("sha256")
+    .update(requestTraceContractSource)
+    .digest("hex");
+  const globalSetupSha256 = createHash("sha256")
+    .update(requestTraceGlobalSetupSource)
+    .digest("hex");
+  const vitestConfigSha256 = createHash("sha256")
+    .update(vitestConfigSource)
+    .digest("hex");
+  return {
+    contractPath: "scripts/verify/cloudflare-api-worker/request-trace-contract.mjs",
+    contractSha256,
+    executionMode: "vitest-setup-runtime",
+    harnessPath: "scripts/verify/cloudflare-api-worker/request-trace-test-setup.ts",
+    harnessSha256,
+    globalSetupPath:
+      "scripts/verify/cloudflare-api-worker/request-trace-global-setup.mjs",
+    globalSetupSha256,
+    invalidRecords,
+    rawCalls: records.length,
+    sourcePath: "cloudflare/api-worker.test.ts",
+    sourceSha256,
+    targetDigest: createHash("sha256")
+      .update(JSON.stringify([...targetRecords].sort()))
+      .digest("hex"),
+    targets,
+    traceChannel: "hmac-sha256-v1",
+    vitestConfigPath: "vitest.config.ts",
+    vitestConfigSha256,
+    valid:
+      traceReport?.schema === "digentra-cloudflare-api-worker-request-trace-v3" &&
+      traceReport?.traceChannel === "hmac-sha256-v1" &&
+      traceReport?.contractPath ===
+        "scripts/verify/cloudflare-api-worker/request-trace-contract.mjs" &&
+      traceReport?.contractSha256 === contractSha256 &&
+      traceReport?.harnessPath ===
+        "scripts/verify/cloudflare-api-worker/request-trace-test-setup.ts" &&
+      traceReport?.harnessSha256 === harnessSha256 &&
+      traceReport?.globalSetupPath ===
+        "scripts/verify/cloudflare-api-worker/request-trace-global-setup.mjs" &&
+      traceReport?.globalSetupSha256 === globalSetupSha256 &&
+      traceReport?.sourcePath === "cloudflare/api-worker.test.ts" &&
+      traceReport?.sourceSha256 === sourceSha256 &&
+      traceReport?.vitestConfigPath === "vitest.config.ts" &&
+      traceReport?.vitestConfigSha256 === vitestConfigSha256 &&
+      passedAssertionHashesUnique &&
+      records.length > 0 &&
+      invalidRecords.length === 0 &&
+      targets.length > 0
+  };
+}
+
+async function runCloudflareApiWorkerBehaviorTests(
+  apiWorkerTestSource,
+  requestTraceTestSetupSource,
+  requestTraceContractSource,
+  requestTraceGlobalSetupSource,
+  vitestConfigSource
+) {
+  const behaviorArgs = [
     "run",
     "test:unit",
     "--",
@@ -35844,44 +36188,131 @@ async function runCloudflareApiWorkerBehaviorTests() {
     "--reporter=dot",
     "--reporter=json"
   ];
-  const childResult = await new Promise((resolve) => {
-    const child = spawn("npm", args, {
-      cwd: rootDir,
-      env: process.env,
-      stdio: ["ignore", "pipe", "pipe"]
-    });
-    let stdout = "";
-    let stderr = "";
+  const traceArgs = [
+    "run",
+    "test:unit",
+    "--",
+    "--run",
+    "cloudflare/api-worker.test.ts",
+    "--reporter=dot",
+    "--reporter=json"
+  ];
+  const runVitest = (args, env) =>
+    new Promise((resolve) => {
+      const child = spawn("npm", args, {
+        cwd: rootDir,
+        env,
+        stdio: ["ignore", "pipe", "pipe"]
+      });
+      let stdout = "";
+      let stderr = "";
 
-    child.stdout.on("data", (chunk) => {
-      stdout += chunk.toString();
-    });
-    child.stderr.on("data", (chunk) => {
-      stderr += chunk.toString();
-    });
-    child.on("close", (exitCode, signal) => {
-      resolve({
-        exitCode,
-        signal,
-        stderr,
-        stdout
+      child.stdout.on("data", (chunk) => {
+        stdout += chunk.toString();
+      });
+      child.stderr.on("data", (chunk) => {
+        stderr += chunk.toString();
+      });
+      child.on("close", (exitCode, signal) => {
+        resolve({ exitCode, signal, stderr, stdout });
+      });
+      child.on("error", (error) => {
+        resolve({
+          error: error.message,
+          exitCode: 1,
+          signal: undefined,
+          stderr: "",
+          stdout: ""
+        });
       });
     });
-    child.on("error", (error) => {
-      resolve({
-        error: error.message,
-        exitCode: 1,
-        signal: undefined,
-        stderr: "",
-        stdout: ""
-      });
+  const behaviorEnv = { ...process.env };
+  delete behaviorEnv.DIGENTRA_WORKER_REQUEST_TRACE_MODE;
+  delete behaviorEnv.DIGENTRA_WORKER_REQUEST_TRACE_RUN_ID;
+  delete behaviorEnv.DIGENTRA_WORKER_REQUEST_TRACE_AUTH_DIR;
+  const childResult = await runVitest(behaviorArgs, behaviorEnv);
+  const traceAuthorizationDirectory = await fs.mkdtemp(
+    path.join(tmpdir(), "digentra-worker-request-trace-")
+  );
+  const traceAuthorization = {
+    runId: randomUUID(),
+    secretHex: ""
+  };
+  let traceChildResult;
+  try {
+    traceChildResult = await runVitest(traceArgs, {
+      ...behaviorEnv,
+      DIGENTRA_WORKER_REQUEST_TRACE_AUTH_DIR: traceAuthorizationDirectory,
+      DIGENTRA_WORKER_REQUEST_TRACE_MODE: "verified",
+      DIGENTRA_WORKER_REQUEST_TRACE_RUN_ID: traceAuthorization.runId
     });
-  });
+    const emittedTraceAuthorization =
+      parseWorkerRequestTraceAuthorizationFromStdout(
+        traceChildResult.stdout,
+        traceAuthorization.runId
+      );
+    if (emittedTraceAuthorization) {
+      traceAuthorization.secretHex = emittedTraceAuthorization.secretHex;
+    } else {
+      traceChildResult.error = [
+        traceChildResult.error,
+        "trace authorization unavailable"
+      ]
+        .filter(Boolean)
+        .join("\n");
+    }
+  } finally {
+    await fs.rm(traceAuthorizationDirectory, { force: true, recursive: true });
+  }
   const vitestJsonReport = parseVitestJsonReport(childResult.stdout);
+  const traceVitestJsonReport = parseVitestJsonReport(traceChildResult.stdout);
   const legacyDotSummary = extractVitestDotSummary(childResult.stdout);
   const testFileResults = vitestFileResultsFromJson(vitestJsonReport);
+  const assertionEvidence = passedVitestAssertionEvidence(testFileResults);
+  const traceTestFileResults = vitestFileResultsFromJson(traceVitestJsonReport);
+  const requestTraceReport = workerRequestTraceReportFromStdout(
+    traceChildResult.stdout,
+    apiWorkerTestSource,
+    requestTraceTestSetupSource,
+    requestTraceContractSource,
+    requestTraceGlobalSetupSource,
+    vitestConfigSource,
+    traceAuthorization
+  );
+  const requestTrace = normalizeWorkerRequestTrace(
+    requestTraceReport,
+    apiWorkerTestSource,
+    requestTraceTestSetupSource,
+    requestTraceContractSource,
+    requestTraceGlobalSetupSource,
+    vitestConfigSource,
+    traceTestFileResults
+  );
   const actualTestPaths = testFileResults.map((testFile) => testFile.path);
-  const expectedTestPaths = new Set(apiWorkerBehaviorTestCommandPaths);
+  const expectedTestPaths = new Set(
+    apiWorkerBehaviorTestCommandPaths
+      .map((relativePath) => normalizeBehaviorTestPath(relativePath))
+      .filter((relativePath) => typeof relativePath === "string")
+  );
+  const expectedTestPathsValid =
+    expectedTestPaths.size === apiWorkerBehaviorTestCommandPaths.length;
+  const traceAssertions = traceTestFileResults.flatMap(
+    (testFile) => testFile.assertions
+  );
+  const traceExecutionValid = Boolean(
+    traceChildResult.exitCode === 0 &&
+      traceVitestJsonReport?.success === true &&
+      traceTestFileResults.length === 1 &&
+      traceTestFileResults[0]?.path === "cloudflare/api-worker.test.ts" &&
+      traceTestFileResults[0]?.status === "passed" &&
+      traceAssertions.length > 0 &&
+      traceAssertions.every((assertion) => assertion.status === "passed") &&
+      Number(traceVitestJsonReport?.numTotalTests) === traceAssertions.length &&
+      Number(traceVitestJsonReport?.numPassedTests) === traceAssertions.length &&
+      Number(traceVitestJsonReport?.numFailedTests ?? 0) === 0 &&
+      Number(traceVitestJsonReport?.numPendingTests ?? 0) === 0 &&
+      Number(traceVitestJsonReport?.numTodoTests ?? 0) === 0
+  );
   const testsTotal = testFileResults.reduce(
     (total, testFile) => total + testFile.assertions.length,
     0
@@ -35919,10 +36350,24 @@ async function runCloudflareApiWorkerBehaviorTests() {
     legacyDotSummary.testFilesTotal === summary.testFilesTotal &&
     legacyDotSummary.testsPassed === summary.testsPassed &&
     legacyDotSummary.testsTotal === summary.testsTotal &&
+    expectedTestPathsValid &&
     actualTestPaths.every((testPath) => testPath && expectedTestPaths.has(testPath)) &&
-    new Set(actualTestPaths).size === expectedTestPaths.size;
+    new Set(actualTestPaths).size === expectedTestPaths.size &&
+    assertionEvidence.files.length === expectedTestPaths.size &&
+    assertionEvidence.total === summary.testsPassed &&
+    traceExecutionValid &&
+    requestTrace.valid;
   const behaviorReport = {
-    command: ["npm", ...args].join(" "),
+    assertionEvidence: assertionEvidence,
+    command: ["npm", ...behaviorArgs].join(" "),
+    diagnostics: {
+      behaviorSpawnError: summarizeWorkerTestDiagnostics(childResult.error),
+      behaviorStderr: summarizeWorkerTestDiagnostics(childResult.stderr),
+      behaviorStdout: summarizeWorkerTestDiagnostics(childResult.stdout),
+      traceSpawnError: summarizeWorkerTestDiagnostics(traceChildResult.error),
+      traceStderr: summarizeWorkerTestDiagnostics(traceChildResult.stderr),
+      traceStdout: summarizeWorkerTestDiagnostics(traceChildResult.stdout)
+    },
     exitCode: childResult.exitCode,
     generatedAt: new Date().toISOString(),
     legacyDotSummary,
@@ -35932,21 +36377,46 @@ async function runCloudflareApiWorkerBehaviorTests() {
       legacyReporter: "dot",
       structuredReporter: "json"
     },
+    requestTrace,
     schema: "digentra-cloudflare-api-worker-runtime-behavior-v1",
-    stderr: truncateOutput(childResult.stderr),
-    stdout: truncateOutput(childResult.stdout),
     summary,
     testCommandPaths: apiWorkerBehaviorTestCommandPaths,
     testFileResults,
     testPaths: apiWorkerBehaviorTestCommandPaths.map((relativePath) =>
       path.join(rootDir, relativePath)
     ),
+    traceCommand: ["npm", ...traceArgs].join(" "),
+    traceExitCode: traceChildResult.exitCode,
+    traceExecutionValid,
     valid
   };
 
-  await fs.writeFile(behaviorReportPath, `${JSON.stringify(behaviorReport, null, 2)}\n`, "utf8");
-
-  return behaviorReport;
+  return {
+    behaviorReport: {
+      ...behaviorReport,
+      requestTrace: {
+        contractPath: requestTrace.contractPath,
+        contractSha256: requestTrace.contractSha256,
+        executionMode: requestTrace.executionMode,
+        harnessPath: requestTrace.harnessPath,
+        harnessSha256: requestTrace.harnessSha256,
+        globalSetupPath: requestTrace.globalSetupPath,
+        globalSetupSha256: requestTrace.globalSetupSha256,
+        invalidRecords: requestTrace.invalidRecords,
+        rawCalls: requestTrace.rawCalls,
+        sourcePath: requestTrace.sourcePath,
+        sourceSha256: requestTrace.sourceSha256,
+        targetDigest: requestTrace.targetDigest,
+        targets: requestTrace.targets.length,
+        traceChannel: requestTrace.traceChannel,
+        valid: requestTrace.valid,
+        vitestConfigPath: requestTrace.vitestConfigPath,
+        vitestConfigSha256: requestTrace.vitestConfigSha256
+      }
+    },
+    persistedBehaviorReport: behaviorReport,
+    requestTrace
+  };
 }
 
 function checkPackageScripts(packageJson) {
@@ -35990,6 +36460,11 @@ function checkPackageScripts(packageJson) {
 }
 
 async function main() {
+  const ownershipPrerequisiteRecordsBefore =
+    await cloudflareApiWorkerOwnershipPrerequisiteRecords(rootDir);
+  const ownershipPrerequisiteDigestBefore = ownershipPrerequisiteDigest(
+    ownershipPrerequisiteRecordsBefore
+  );
   await fs.mkdir(path.dirname(reportPath), { recursive: true });
 
   const [
@@ -36739,7 +37214,27 @@ async function main() {
   const serverApiSources = await readServerApiSources();
   const config = JSON.parse(stripJsonComments(wranglerSource));
   const packageJson = JSON.parse(packageJsonSource);
-  const behaviorReport = await runCloudflareApiWorkerBehaviorTests();
+  const requestTraceTestSetupSource = await fs.readFile(
+    apiWorkerRequestTraceTestSetupPath,
+    "utf8"
+  );
+  const requestTraceContractSource = await fs.readFile(
+    apiWorkerRequestTraceContractPath,
+    "utf8"
+  );
+  const requestTraceGlobalSetupSource = await fs.readFile(
+    apiWorkerRequestTraceGlobalSetupPath,
+    "utf8"
+  );
+  const vitestConfigSource = await fs.readFile(vitestConfigPath, "utf8");
+  const { behaviorReport, persistedBehaviorReport, requestTrace } =
+    await runCloudflareApiWorkerBehaviorTests(
+      apiWorkerTestSource,
+      requestTraceTestSetupSource,
+      requestTraceContractSource,
+      requestTraceGlobalSetupSource,
+      vitestConfigSource
+    );
   const apiWorkerRouteSource = [
     apiWorkerSource,
     apiWorkerAiConfigReadRoutesSource,
@@ -37854,13 +38349,50 @@ async function main() {
       apiWorkerPostgresTransactionSource,
       apiWorkerPostgresTransactionTestSource
     ),
-    checkApiWorkerBehaviorTests(behaviorReport),
+    checkApiWorkerBehaviorTests(behaviorReport, requestTrace),
     checkPackageScripts(packageJson)
   ];
+  const ownershipPrerequisiteRecordsAfter =
+    await cloudflareApiWorkerOwnershipPrerequisiteRecords(rootDir);
+  const ownershipPrerequisiteDigestAfter = ownershipPrerequisiteDigest(
+    ownershipPrerequisiteRecordsAfter
+  );
+  const ownershipInputsStable =
+    JSON.stringify(ownershipPrerequisiteRecordsBefore) ===
+      JSON.stringify(ownershipPrerequisiteRecordsAfter) &&
+    ownershipPrerequisiteDigestBefore === ownershipPrerequisiteDigestAfter;
+  const inputStability = {
+    afterDigest: ownershipPrerequisiteDigestAfter,
+    beforeDigest: ownershipPrerequisiteDigestBefore,
+    stable: ownershipInputsStable
+  };
+  behaviorReport.inputStability = inputStability;
+  behaviorReport.valid = behaviorReport.valid && ownershipInputsStable;
+  persistedBehaviorReport.inputStability = inputStability;
+  persistedBehaviorReport.valid =
+    persistedBehaviorReport.valid && ownershipInputsStable;
+  const behaviorCheckIndex = checks.findIndex(
+    (check) => check.name === "cloudflare-api-worker-behavior-tests"
+  );
+  if (behaviorCheckIndex >= 0) {
+    checks[behaviorCheckIndex] = checkApiWorkerBehaviorTests(
+      behaviorReport,
+      requestTrace
+    );
+  }
+  await fs.writeFile(
+    behaviorReportPath,
+    `${JSON.stringify(persistedBehaviorReport, null, 2)}\n`,
+    "utf8"
+  );
   const failedChecks = checks.filter((check) => check.status !== "passed");
   const report = {
     generatedAt: new Date().toISOString(),
     ok: failedChecks.length === 0,
+    ownershipInputsStable,
+    ownershipPrerequisiteDigest: ownershipPrerequisiteDigestBefore,
+    ownershipPrerequisiteDigestAfter,
+    ownershipPrerequisiteDigestBefore,
     reportPath,
     summary: {
       failed: failedChecks.length,
@@ -37889,7 +38421,12 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exit(1);
-});
+if (
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
+  main().catch((error) => {
+    console.error(error);
+    process.exit(1);
+  });
+}

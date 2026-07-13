@@ -434,6 +434,12 @@ const baseChecks = [
     title: "Cloudflare API Worker Hyperdrive and Hono contract"
   },
   {
+    command: ["run", "verify:cloudflare-api-worker-domain-ownership:analyze"],
+    name: "cloudflare-api-worker-domain-ownership",
+    required: true,
+    title: "Cloudflare API Worker route, runtime, domain, database, test, and verifier ownership contract"
+  },
+  {
     command: ["run", "verify:cloudflare-deployment"],
     name: "cloudflare-deployment",
     required: true,

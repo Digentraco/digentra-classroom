@@ -73,7 +73,7 @@ locally without a Cloudflare account. The smoke verifies:
 
 `npm run smoke:cloudflare-api-worker-preview` exercises the Hono API Worker
 entrypoint directly, without starting the retired Express harness. The smoke
-verifies `/api/enterprise/health` CORS, Worker runtime provenance, host
+verifies `/healthz` CORS, Worker runtime provenance, host
 allowlisting, raw `DATABASE_URL` binding rejection, Hyperdrive-required
 readiness, and the tenant-data Hyperdrive query-cache fail-closed guard.
 
@@ -90,7 +90,7 @@ preflight while authorization still fails closed without a verified session.
 Worker HTTP harness. It verifies 12 enterprise surfaces render the Worker
 fail-closed recovery state, each surface exposes the retry control through an
 accessible button name, `/api/enterprise/*` tenant routes are observed as `503`
-from the browser, and `/api/enterprise/health` proves Cloudflare Worker runtime
+from the browser, and `/healthz` proves Cloudflare Worker runtime
 plus allowed-origin CORS. The API Worker uses
 `Cross-Origin-Resource-Policy: cross-origin` for JSON API responses so explicit
 credentialed CORS allowlist decisions are not blocked by browser resource
@@ -1282,8 +1282,8 @@ builds LMS queue and procurement/trust evidence from PostgreSQL before commit,
 and returns the existing snapshot-bearing response only after commit.
 Persistence, malformed authority, evidence-read, snapshot, or rollback failures
 do not fall back to JSON or leak Hyperdrive connection strings/session material.
-The current local contract reports 141 canonical routes, 145 Worker
-declarations, 148 effective Worker routes, 141 Express-equivalent routes moved,
+The current local contract reports 138 canonical routes, 146 Worker
+declarations, 148 effective Worker routes, 138 Express-equivalent routes moved,
 and 0 remaining read or write routes. Remaining production closure is no longer
 route migration; it is protected Cloudflare deployment, live Hyperdrive, live
 edge/session authority, runtime E2E, and production flag enablement evidence.

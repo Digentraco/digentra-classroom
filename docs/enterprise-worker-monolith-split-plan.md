@@ -93,7 +93,7 @@ authority work, and feature-parallelization rules are consolidated in
 The route layer is done. This plan is exclusively about the **command/query
 layer and the shell**.
 
-### 3a. Current status (2026-07-11, commit `9ee3ca39` -- Slice S44bt landed, Wave 10 continuing)
+### 3a. Current status (2026-07-12 -- S44bt landed, remaining work domain-rebaselined)
 
 Per section 2 rule 1, the verifier report is the source of truth; this table
 is a convenience snapshot refreshed at each wave close, not a replacement for
@@ -112,12 +112,13 @@ section 2 rule 2 regardless of this table.
 | Read models `read*FromPostgres` still inline | 0 | `rg -c '^async function read\w+FromPostgres\('` |
 | SQL constants `*Sql` still inline | 85 | `rg -c '^const \w+Sql = '` |
 | Route register calls (already modular) | 113 | `rg -c 'registerWorker\w+\(app'` |
-| Files under `cloudflare/api-worker/` | 503 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
-| Worker behavior tests (contract-scoped) | 252 files / 3,543 tests, all green | `work/cloudflare-api-worker-vitest-report.json` |
-| Full repo test suite | 684 files / 6,238 tests, all green | `npm test` |
+| Files under `cloudflare/api-worker/` | 504 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
+| Worker behavior tests (contract-scoped) | 253 files / 3,577 tests, all green | `work/cloudflare-api-worker-vitest-report.json` |
+| Full repo test suite | 690 files / 6,496 tests, all green | `npm test` |
 | Route migration status | 138 canonical, 138 moved, 0 missing writes | contract report (unchanged — route layer was already done) |
-| `verify:cloudflare-api-worker` checks | 147/147 passing | contract report |
-| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44bt landed) | this plan + hardening ledger |
+| `verify:cloudflare-api-worker` checks | 148/148 passing | contract report |
+| Remaining ownership baseline | 26 target packages / 25 package-closing waves / projected 1,235-line entrypoint | `work/cloudflare-api-worker-domain-ownership-report.json` |
+| Waves closed | Legacy Waves 1–9 plus S43 and S44a-S44bt; remaining work re-baselined by package ownership | this plan + domain map |
 
 Since baseline: entrypoint down 39,378 lines (-61.48%), 800 functions removed,
 97 `*InPostgres` commands and all 40 `read*FromPostgres` models extracted, 195 SQL
@@ -132,7 +133,96 @@ modules created (`clerkWebhookWriteModel.ts` through
 `instructionalReadModel.ts`, and `reportReadModel.ts`) plus the shared
 `sessionAuthority.ts`, `idempotency.ts`, and `outboxEnqueue.ts` modules.
 
+### 3b. Remaining-work domain rebaseline
+
+The historical slices below remain the evidence trail for work already landed.
+They no longer define the granularity of the remaining 24,676-to-2,000 split.
+The remaining work is governed by:
+
+- `docs/enterprise-worker-domain-map.md` for the human-reviewed package map,
+  control-flow matrix, aggregation debt, and package-closing ledger;
+- `docs/enterprise-worker-domain-ownership-map.json` for the canonical
+  machine-readable owners and SHA-256 digests;
+- `npm run verify:cloudflare-api-worker-domain-ownership` for the AST,
+  TypeChecker, runtime graph, route, OpenAPI, test, verifier, side-effect, SQL,
+  dependency, control and ratchet gate;
+- `work/cloudflare-api-worker-domain-ownership-report.json` for the expanded
+  current inventory.
+
+The rebaseline proves 1,256/1,256 top-level statements, 257/257 runtime
+sources with 689 closed ESM graph edges, 252/252 direct runtime-module tests,
+148/148 effective routes,
+138/138 OpenAPI operations, 113/113 direct registrars, 991/991 retained Worker
+integration tests (991 exact request targets; 987 route-derived owners and four
+exact queue-consumer source-path/title fallbacks), 148/148 exactly mapped Worker verifier checks
+(137 single-runtime owners, one explicit aggregate, and ten explicit
+no-runtime-detail checks), 97/97 side-effect
+operations and 85/85 SQL declarations have exactly one current owner. Eleven
+aggregate-module routes have an explicit different target owner, and nine
+aggregate top-level statements have all 46 target bindings enumerated. There
+are zero unowned or overlapping surfaces. Eighteen aggregate-current → target
+closure edges enforce package order, and a prerequisite SHA-256 rejects a
+Worker verifier report generated from stale proof inputs. The prerequisite
+manifest currently hashes 1,778 Cloudflare, server, client, verifier, OpenAPI,
+workflow, package/lock, TypeScript/Vitest, and Wrangler files; physical Worker
+runtime discovery independently rejects unreachable files, symlinks, and
+duplicate real paths.
+The runtime graph also resolves 102 cross-package owner pairs / 641 concrete
+imports and seals the 21 disallowed pairs / 51 imports as explicit migration
+debt. The dependency-first closure order leaves only eight later-package target
+ports and two current imports, down from 132 / 331 in the prior ordering. All
+252 direct tests must value-import their identically named module, the 146-case
+ownership/trace contract is clean-checkout hermetic, registrar `app` identity and
+direct control flow are TypeChecker/AST enforced, registrar calls require two
+arguments and a side-effect-free static options grammar, and their argument AST
+hashes are pinned outside the mutable manifest. Integration ownership uses
+the actual request method/path rather than unrelated URL literals, and canonical
+gate wiring is parsed structurally from the readiness AST and workflow YAML.
+Package IDs, classifications, and exact control floors are independently pinned
+outside the mutable ownership manifest, so a self-authored manifest rebaseline
+cannot downgrade an enterprise package or invent a control label.
+The test-only runtime trace preserves the original integration-test AST while
+proving exactly 1,003 actual fetch calls, 991 unique request targets, all 148
+effective routes, and 11 critical denial tests. It runs only the retained Worker
+integration file in a separate process. A pinned global setup creates the
+per-run secret only after Vitest configuration evaluation, stores one
+mode-0600 one-use signer copy for the harness, emits one schema-exact and
+run-bound verifier authorization record through the parent-captured stdout
+pipe before target modules load, and never passes the secret in the child
+environment. No verifier-key file remains readable by traced code. HMAC-SHA256 signs every sequence-bound
+record, and the collector accepts only the verifier-returned payload after a
+successful signature check. The trace persists only hashes of test identity and
+method/path targets plus bounded statuses—never raw paths, test names, bodies,
+headers, tokens, tenant/user identity, response payloads, or errors. Eleven Worker-native control
+proof sets expand to 1,003 exact route/control joins. Target-DAG/debt limits,
+eight forward-port contracts, pending/closed slice evidence, and readiness or
+workflow bypasses are separately fail-closed. The ownership analyzer also
+rehashes all prerequisite inputs after analysis and emits a non-signable failed
+report if any path or byte changed during the run.
+
+The remaining plan is 25 package-closing waves, starting with
+`P06-shared-contracts` and ending with `D20-ai-media-webhooks`. The order is
+verified
+against every aggregate-current → target-owner edge so no later aggregate
+cleanup can reopen an already closed target package, and every exercised later
+dependency must first expose its pinned final-path port. All 25 waves remain
+`pending` at this mapping checkpoint; changing one to `closed` requires exact
+source, test, export, composition, digest, line-ratchet, and frozen-port
+evidence rather than a narrative status change.
+A package-closing wave may contain several test-first atomic module commits,
+but it cannot close
+until its full route/application/domain/persistence/integration/test/verifier
+surface and every negative fixture are package-owned. The machine ledger
+requires every package closure to lower the entrypoint and projects a final
+1,235-line shell. Line-count-only micro-extractions are no longer accepted as
+package closure.
+
 ## 4. Target architecture
+
+The final directory architecture is the layered platform/domain package tree
+in `docs/enterprise-worker-domain-map.md`. The flat module list below records
+the current strangler state and historical extraction owners; it is not the
+final ownership layout.
 
 ```
 cloudflare/api-worker.ts            ← wiring shell only (target ≤ 2,000 lines, ratcheted)
@@ -3294,19 +3384,27 @@ Cloudflare remote state, managed PostgreSQL, production deployment, or live
 production evidence changed; this is local/static refactor evidence, not
 production approval.
 
+The 2026-07-13 route-control hardening removed the public enterprise health
+alias and made SSO/Clerk/fal.ai/IdP network counters depend only on a bounded
+`CF-Connecting-IP` peer plus hashed tenant and exact operation ownership. The
+entrypoint now measures 24,678 verifier-counted lines, so the ratchet is pinned
+to that exact value. `X-Forwarded-For` and `X-Real-IP` cannot become Worker
+rate-limit or audit authority, and route-operation drift, tenant-scope removal,
+or trusted-peer substitution fails the AST/TypeChecker ownership fixtures.
+
 ## 11. Line-count ratchet gate (added in Slice S1, tightened every wave)
 
 `scripts/verify/cloudflare-api-worker-contract.mjs` has a check
 `api-worker-entrypoint-line-budget`:
 
 ```js
-const apiWorkerMaxLines = 24700; // ratchet: lower after each wave, never raise
+const apiWorkerMaxLines = 24678; // exact current ratchet: lower, never raise
 ```
 
 - Fails when `apiWorkerSource.split("\n").length > apiWorkerMaxLines`.
-- Every wave-closing slice lowers the constant to the then-current line count
-  (rounded up to the next 100). Raising the constant is forbidden and must be
-  treated as a broken gate, not a config tweak.
+- Every wave-closing or entrypoint-reducing hardening slice lowers the constant
+  to the exact then-current verifier line count. Raising the constant is
+  forbidden and must be treated as a broken gate, not a config tweak.
 
 ### 11a. Verifier maintainability debt
 
@@ -3633,23 +3731,28 @@ S1 ratchet constant (section 11) in the same commit.
 
 ## 15. Definition of done
 
-1. All S1–S46 slices merged to `main`, each with its commit trio and green
-   gate set.
+1. All 25 package-closing waves in the canonical domain ownership manifest are
+   complete, with their test-first atomic module commits and green package
+   acceptance matrices.
 2. `rg -c '^async function \w+InPostgres\(' cloudflare/api-worker.ts` → 0;
    `rg -c '^async function read\w+FromPostgres\('` → 0;
    `rg -c '^const \w+Sql = '` → 0 (or documented residue with justification
    in the S46 ledger entry).
 3. Entrypoint at or below the final ratchet value; ratchet constant equals
    measured floor.
-4. `verify:cloudflare-api-worker` green with all new boundary checks;
-   full `npm test` green; route counts unchanged at 138/138/0.
+4. `verify:cloudflare-api-worker` and
+   `verify:cloudflare-api-worker-domain-ownership` are green; the full test
+   suite is green; 138 OpenAPI operations and all explicit Worker-only routes
+   retain exact AST/TypeChecker ownership.
 5. `AGENTS.md` bundle-budget line reflects the enforced gate.
-6. Security baseline + hardening ledger contain the S46 reconciliation
-   entries; no stale "monolith refactor pending" wording remains.
+6. Security baseline, split plan, daily continuity log and hardening ledger
+   contain the final package reconciliation; no stale monolith, duplicate,
+   compatibility-only, unowned test, or unowned verifier wording remains.
 
 ---
 
 _Plan owner: Digentra engineering. Planning and implementation: current primary
 model at extra-high. Additional review is user-requested, not a routine
 per-slice completion gate._
-_Created 2026-07-05 against commit `5eaab010`. Update in-place per section 2._
+_Created 2026-07-05 against commit `5eaab010`; remaining work domain-rebaselined
+2026-07-12. Update in-place per section 2._

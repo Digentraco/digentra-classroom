@@ -14,7 +14,7 @@ type QueryCall = {
 
 class TestAuthorizationError extends Error {
   constructor(
-    public readonly status: 400 | 403 | 404 | 409,
+    public readonly status: 400 | 403 | 404 | 409 | 429 | 503,
     public readonly code: string
   ) {
     super(code);
@@ -300,6 +300,12 @@ function baseProcessInput(overrides: Partial<ProcessFalWebhookInput> = {}): Proc
       request_id: "req_fal_001",
       status: "succeeded"
     },
+    rateLimitConfig: {
+      workerAppRateLimitMax: 100,
+      workerAppRateLimitStore: "postgres",
+      workerAppRateLimitWindowMs: 60_000
+    },
+    request: new Request("https://worker.test/api/enterprise/ai/webhooks/fal"),
     tenantExternalKey,
     ...overrides
   };
@@ -307,15 +313,18 @@ function baseProcessInput(overrides: Partial<ProcessFalWebhookInput> = {}): Proc
 
 function createHarness(overrides: Partial<FalWebhookWriteModelDependencies> = {}) {
   const createAuthorizationError = (
-    status: 400 | 403 | 404 | 409,
+    status: 400 | 403 | 404 | 409 | 429 | 503,
     code: string
   ) => new TestAuthorizationError(status, code);
   const { enqueueFalAiOutboxEvent } = createOutboxEnqueue({
     createAuthorizationError
   });
+  const enqueueFalAiOutboxEventSpy = vi.fn(enqueueFalAiOutboxEvent);
+  const enforceRateLimit = vi.fn(async () => undefined);
   const dependencies: FalWebhookWriteModelDependencies = {
     createAuthorizationError,
-    enqueueOutboxEvent: enqueueFalAiOutboxEvent,
+    enqueueOutboxEvent: enqueueFalAiOutboxEventSpy,
+    enforceRateLimit,
     jobReadModelSql,
     serviceName: "digentra-classroom-api-test",
     tenantExternalKeyToUuid: vi.fn(async () => tenantUuid),
@@ -324,6 +333,7 @@ function createHarness(overrides: Partial<FalWebhookWriteModelDependencies> = {}
 
   return {
     dependencies,
+    enforceRateLimit,
     enqueueFalAiOutboxEvent: dependencies.enqueueOutboxEvent,
     ...createFalWebhookPostgresWriteModel(dependencies)
   };
@@ -339,6 +349,63 @@ describe("Fal webhook Postgres write model", () => {
     expect(client.queries[0]?.text).toBe("BEGIN");
     expect(client.queries[1]?.text).toBe("SELECT set_config('app.tenant_id', $1, true)");
     expect(client.queries[1]?.values).toEqual([tenantUuid]);
+  });
+
+  it("rate-limits the signed fal delivery after tenant GUC and before replay registration", async () => {
+    const events: string[] = [];
+    const client = createFakeClient({
+      onQuery(call) {
+        events.push(`query:${call.text.split("\n")[0]}`);
+      }
+    });
+    const enforceRateLimit = vi.fn(async () => {
+      events.push("rate-limit");
+    });
+    const harness = createHarness(
+      { enforceRateLimit } as unknown as Partial<FalWebhookWriteModelDependencies>
+    );
+    const input = baseProcessInput({ createPostgresClient: () => client });
+
+    await harness.processFalAiWebhookInPostgres(input);
+
+    expect(enforceRateLimit).toHaveBeenCalledWith({
+      client,
+      config: input.rateLimitConfig,
+      now: expect.any(Date),
+      operation: "fal-webhook",
+      request: input.request,
+      tenantExternalKey
+    });
+    expect(events.slice(0, 4)).toEqual([
+      "query:BEGIN",
+      "query:SELECT set_config('app.tenant_id', $1, true)",
+      "rate-limit",
+      "query:"
+    ]);
+  });
+
+  it("rolls back before fal replay, job, budget, media, or outbox writes when rate limiting denies", async () => {
+    const client = createFakeClient();
+    const rateLimitError = new TestAuthorizationError(429, "worker_rate_limit_exceeded");
+    const harness = createHarness(
+      {
+        enforceRateLimit: vi.fn(async () => {
+          throw rateLimitError;
+        })
+      } as unknown as Partial<FalWebhookWriteModelDependencies>
+    );
+
+    await expect(
+      harness.processFalAiWebhookInPostgres(
+        baseProcessInput({ createPostgresClient: () => client })
+      )
+    ).rejects.toBe(rateLimitError);
+    expect(client.queries.map((call) => call.text)).toEqual([
+      "BEGIN",
+      "SELECT set_config('app.tenant_id', $1, true)",
+      "ROLLBACK"
+    ]);
+    expect(harness.enqueueFalAiOutboxEvent).not.toHaveBeenCalled();
   });
 
   it("processes a succeeded webhook: insert, job lookup, job update, budget commit, media upsert, two outbox events, status update", async () => {
@@ -760,6 +827,7 @@ describe("Fal webhook Postgres write model", () => {
     const dependencies: FalWebhookWriteModelDependencies = {
       createAuthorizationError: (status, code) => new TestAuthorizationError(status, code),
       enqueueOutboxEvent: vi.fn(),
+      enforceRateLimit: vi.fn(),
       jobReadModelSql,
       serviceName: "isolated-test-service",
       tenantExternalKeyToUuid: vi.fn()

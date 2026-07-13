@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 4,
+  "executionMode": "vitest-setup-runtime",
+  "traceChannel": "hmac-sha256-v1",
+  "contractPath": "scripts/verify/cloudflare-api-worker/request-trace-contract.mjs",
+  "contractSha256": "e85c814d419c2aef0749e68fc380b39ce211466df8f15c71ba9e14c677b82bed",
+  "harnessPath": "scripts/verify/cloudflare-api-worker/request-trace-test-setup.ts",
+  "harnessSha256": "900014692f423ac4a32bbdfa6e6d4d71825e1d2530a4c331f54989a6f14fc5fa",
+  "globalSetupPath": "scripts/verify/cloudflare-api-worker/request-trace-global-setup.mjs",
+  "globalSetupSha256": "1f2325c79ade86eca65b6f050db1762e88a9816a487fe64b225bf4b5f5ff95b6",
+  "vitestConfigPath": "vitest.config.ts",
+  "vitestConfigSha256": "a280718c26bbb348d69a6375d0cdeadf363702448df330077f4579727068a855",
+  "sourcePath": "cloudflare/api-worker.test.ts",
+  "sourceSha256": "18e80da771fa837f4288a87809f4c391264b3d4ad449ea17aa5e042c8fcfe062",
+  "rawCallCount": 1003,
+  "routeCoverageCount": 148,
+  "routeCoverageDigest": "522dbb205c8b80d2a5966357d3ceff1911ce78b924129c14fb66cb40a376e4bb",
+  "denialTestCount": 11,
+  "denialTestDigest": "d8d7b13239c464cbd360c35642f0184169741fc81f8471aef0fd4ba336d09fa2",
+  "targetCount": 991,
+  "targetDigest": "50aaef81ecb9934560245246584c6fa009fa495b264bdb35206526c22351d02c"
+}

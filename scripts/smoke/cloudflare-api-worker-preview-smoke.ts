@@ -106,7 +106,7 @@ async function main() {
 
   const checks = await Promise.all([
     runCheck("cloudflare-api-worker-health-preview", async () => {
-      const { body, executionContext, response } = await fetchApiWorker("/api/enterprise/health", baseEnv, {
+      const { body, executionContext, response } = await fetchApiWorker("/healthz", baseEnv, {
         headers: {
           Origin: "https://app.digentra.example"
         }
@@ -133,7 +133,7 @@ async function main() {
     }),
     runCheck("cloudflare-api-worker-host-allowlist-preview", async () => {
       const response = await apiWorker.fetch(
-        new Request("https://evil.digentra.example/api/enterprise/health", {
+        new Request("https://evil.digentra.example/healthz", {
           headers: {
             "X-Digentra-Request-Id": "api-worker-preview-host-allowlist"
           }
@@ -148,7 +148,7 @@ async function main() {
     }),
     runCheck("cloudflare-api-worker-forbidden-secret-binding-preview", async () => {
       const response = await apiWorker.fetch(
-        new Request("https://api.digentra.example/api/enterprise/health", {
+        new Request("https://api.digentra.example/healthz", {
           headers: {
             "X-Digentra-Request-Id": "api-worker-preview-forbidden-secret-binding"
           }

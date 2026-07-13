@@ -113,6 +113,9 @@ jobs:
       - name: Run Cloudflare API Worker contract
         run: npm run verify:cloudflare-api-worker
 
+      - name: Run Cloudflare API Worker domain ownership contract
+        run: npm run verify:cloudflare-api-worker-domain-ownership:analyze
+
       - name: Run browser E2E against Cloudflare API Worker runtime
         run: npm run test:e2e:enterprise-worker-runtime
 
@@ -448,7 +451,7 @@ jobs:
   signed-artifacts:
     name: Signed deployment artifact evidence
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 60
     permissions:
       contents: read
       id-token: write
@@ -471,6 +474,9 @@ jobs:
 
       - name: Validate Cloudflare API Worker contract
         run: npm run verify:cloudflare-api-worker
+
+      - name: Validate Cloudflare API Worker domain ownership contract
+        run: npm run verify:cloudflare-api-worker-domain-ownership:analyze
 
       - name: Run Cloudflare API Worker signed-artifact dry-run
         run: npm run deploy:cloudflare-api:dry-run | tee work/cloudflare-api-worker-dry-run.log
@@ -510,6 +516,7 @@ jobs:
             work/enterprise-signed-artifacts-report-attestation.json
             work/enterprise-signed-artifacts-evidence.json
             work/cloudflare-api-worker-contract-report.json
+            work/cloudflare-api-worker-domain-ownership-report.json
             work/cloudflare-hyperdrive-live-report.json
             work/cloudflare-api-worker-dry-run
             work/cloudflare-api-worker-dry-run.log
@@ -772,7 +779,7 @@ jobs:
       - session-authority-live-evidence
       - database-credential-isolation-live-evidence
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 120
     environment: cloudflare-production
     permissions:
       contents: read
@@ -953,6 +960,9 @@ jobs:
       - name: Validate Cloudflare API Worker production contract
         run: npm run verify:cloudflare-api-worker
 
+      - name: Validate Cloudflare API Worker production domain ownership contract
+        run: npm run verify:cloudflare-api-worker-domain-ownership:analyze
+
       - name: Run Cloudflare API Worker production dry-run
         run: npm run deploy:cloudflare-api:dry-run | tee work/cloudflare-api-worker-dry-run.log
 
@@ -1111,6 +1121,7 @@ jobs:
             work/cloudflare-wrangler-dry-run.log
             work/cloudflare-wrangler-version-upload.log
             work/cloudflare-api-worker-contract-report.json
+            work/cloudflare-api-worker-domain-ownership-report.json
             work/cloudflare-hyperdrive-live-report.json
             work/cloudflare-remote-resources-report.json
             work/cloudflare-api-worker-dry-run.log

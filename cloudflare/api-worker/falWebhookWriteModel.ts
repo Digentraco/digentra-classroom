@@ -1,4 +1,5 @@
 import type { PostgresClientLike } from "./postgresTransaction";
+import type { WorkerAppRateLimitConfig } from "./appRateLimit";
 import { withWorkerPostgresTransaction } from "./postgresTransaction";
 import { isRecord, nonEmptyString } from "./requestPrimitives";
 import { sha256Hex } from "./cryptoPrimitives";
@@ -192,7 +193,7 @@ RETURNING id::text AS id, $9::text AS tenant_external_key,
  * pattern used by every prior write-model slice.
  */
 export type FalWebhookWriteModelDependencies = {
-  createAuthorizationError(status: 400 | 403 | 404 | 409, code: string): Error;
+  createAuthorizationError(status: 400 | 403 | 404 | 409 | 429 | 503, code: string): Error;
   enqueueOutboxEvent(input: {
     aggregateId?: string;
     aggregateType: string;
@@ -202,6 +203,14 @@ export type FalWebhookWriteModelDependencies = {
     tenantExternalKey: string;
     tenantUuid: string;
   }): Promise<EnterpriseOutboxEvent>;
+  enforceRateLimit(input: {
+    client: PostgresClientLike;
+    config: WorkerAppRateLimitConfig;
+    now: Date;
+    operation: "fal-webhook";
+    request: Request;
+    tenantExternalKey: string;
+  }): Promise<void>;
   jobReadModelSql: string;
   serviceName: string;
   tenantExternalKeyToUuid(
@@ -215,6 +224,8 @@ export type ProcessFalWebhookInput = {
   createPostgresClient(connectionString: string): PostgresClientLike;
   headers: Record<string, unknown>;
   payload: Record<string, unknown>;
+  rateLimitConfig: WorkerAppRateLimitConfig;
+  request: Request;
   tenantExternalKey: string;
 };
 
@@ -433,6 +444,14 @@ export function createFalWebhookPostgresWriteModel(
       rollbackError: "ai_fal_webhook_write_model_rollback_failed",
       run: async (client) => {
         await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+        await dependencies.enforceRateLimit({
+          client,
+          config: input.rateLimitConfig,
+          now: new Date(),
+          operation: "fal-webhook",
+          request: input.request,
+          tenantExternalKey: input.tenantExternalKey
+        });
 
         const safeHeaders = sanitizeFalWebhookHeadersForPersistence(input.headers);
         const safeWebhookPayload = sanitizeFalWebhookPayloadForPersistence(input.payload);
