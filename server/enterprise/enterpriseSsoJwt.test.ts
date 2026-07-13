@@ -13,6 +13,8 @@ const originalEnv: Record<string, string | undefined> = {
   DEPLOYMENT_TARGET: process.env.DEPLOYMENT_TARGET,
   ENTERPRISE_SSO_JWT_ALLOWED_ALGORITHMS: process.env.ENTERPRISE_SSO_JWT_ALLOWED_ALGORITHMS,
   ENTERPRISE_SSO_JWT_AUDIENCE: process.env.ENTERPRISE_SSO_JWT_AUDIENCE,
+  ENTERPRISE_SSO_JWT_CLOCK_SKEW_SECONDS:
+    process.env.ENTERPRISE_SSO_JWT_CLOCK_SKEW_SECONDS,
   ENTERPRISE_SSO_JWT_ISSUER: process.env.ENTERPRISE_SSO_JWT_ISSUER,
   ENTERPRISE_SSO_JWT_PUBLIC_KEY: process.env.ENTERPRISE_SSO_JWT_PUBLIC_KEY,
   ENTERPRISE_SSO_JWT_TENANT_CLAIM: process.env.ENTERPRISE_SSO_JWT_TENANT_CLAIM,
@@ -254,6 +256,21 @@ describe("enterprise SSO JWT verification", () => {
         token: signJwt({ digentra_tenant_id: "tenant_other" })
       })
     ).toThrow("Enterprise SSO JWT tenant claim is invalid.");
+  });
+
+  it("fails closed when the JWT clock-skew configuration is not a bounded integer", () => {
+    const token = signJwt();
+
+    for (const invalidClockSkew of ["", "not-a-number", "60.5", "-1", "301"]) {
+      process.env.ENTERPRISE_SSO_JWT_CLOCK_SKEW_SECONDS = invalidClockSkew;
+
+      expect(() =>
+        verifyEnterpriseSsoJwt({
+          expectedTenantId: "tenant_unit",
+          token
+        })
+      ).toThrow("Enterprise SSO JWT clock skew configuration is invalid.");
+    }
   });
 
   it("rejects unsigned algorithms and invalid signatures", () => {

@@ -150,6 +150,24 @@ describe("Worker SSO JWT primitives", () => {
     ).rejects.toThrow("401:sso_jwt_tenant_claim_invalid");
   });
 
+  it("fails closed when the JWT clock-skew configuration is not a bounded integer", async () => {
+    const { env, token } = await signedRs256Jwt();
+
+    for (const invalidClockSkew of ["", "not-a-number", "60.5", "-1", "301"]) {
+      await expect(
+        verifyWorkerSsoJwt({
+          createError,
+          env: {
+            ...env,
+            ENTERPRISE_SSO_JWT_CLOCK_SKEW_SECONDS: invalidClockSkew
+          },
+          expectedTenantId: "tenant_enterprise",
+          token
+        })
+      ).rejects.toThrow("503:sso_jwt_clock_skew_invalid");
+    }
+  });
+
   it("fails closed on missing JWKS, issuer/audience config, and invalid email/name claims", async () => {
     const { env, token } = await signedRs256Jwt({
       payload: {

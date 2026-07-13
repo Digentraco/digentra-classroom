@@ -94,6 +94,21 @@ describe("enterprise SSO live evidence contract", () => {
     );
   });
 
+  it("fails closed when the live-evidence token window is not a bounded integer", async () => {
+    const token = signJwt();
+
+    for (const invalidWindow of ["", "not-a-number", "3600.5", "59", "86401"]) {
+      await expect(
+        verifyEnterpriseSsoLiveEvidence({
+          ...liveEvidenceEnv(token),
+          ENTERPRISE_SSO_LIVE_EVIDENCE_MAX_TOKEN_SECONDS: invalidWindow
+        })
+      ).rejects.toThrow(
+        "ENTERPRISE_SSO_LIVE_EVIDENCE_MAX_TOKEN_SECONDS must be an integer between 60 and 86400."
+      );
+    }
+  });
+
   it("builds a secret-free operator template that cannot satisfy live evidence", () => {
     const template = buildEnterpriseSsoLiveEvidenceTemplate({
       generatedAt: "2026-07-01T12:00:00.000Z"

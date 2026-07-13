@@ -134,6 +134,25 @@ function subjectDigest(subject) {
   return `sha256:${createHash("sha256").update(subject, "utf8").digest("hex")}`;
 }
 
+function liveEvidenceMaxTokenSeconds(env) {
+  const configured = env.ENTERPRISE_SSO_LIVE_EVIDENCE_MAX_TOKEN_SECONDS;
+
+  if (configured === undefined) {
+    return 3600;
+  }
+
+  const normalized = configured.trim();
+  const parsed = /^\d+$/u.test(normalized) ? Number(normalized) : Number.NaN;
+
+  if (!Number.isSafeInteger(parsed) || parsed < 60 || parsed > 86_400) {
+    throw new Error(
+      "ENTERPRISE_SSO_LIVE_EVIDENCE_MAX_TOKEN_SECONDS must be an integer between 60 and 86400."
+    );
+  }
+
+  return parsed;
+}
+
 function hasForbiddenSecretMaterial(value) {
   const text = JSON.stringify(value ?? "");
 
@@ -289,10 +308,7 @@ export async function verifyEnterpriseSsoLiveEvidence(env = process.env) {
   const issuer = stringClaim(payload, "iss");
   const exp = numericClaim(payload, "exp");
   const iat = numericClaim(payload, "iat");
-  const maxLifetimeSeconds = Math.min(
-    Math.max(Number(env.ENTERPRISE_SSO_LIVE_EVIDENCE_MAX_TOKEN_SECONDS ?? 3600), 60),
-    86_400
-  );
+  const maxLifetimeSeconds = liveEvidenceMaxTokenSeconds(env);
 
   if (!subject) {
     throw new Error("Live SSO evidence token subject is required.");

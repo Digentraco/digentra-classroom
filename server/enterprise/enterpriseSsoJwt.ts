@@ -278,6 +278,32 @@ function audienceValues(payload: EnterpriseSsoJwtPayload): string[] {
   return [];
 }
 
+function enterpriseSsoJwtClockSkewSeconds(env: NodeJS.ProcessEnv): number {
+  const configured = env.ENTERPRISE_SSO_JWT_CLOCK_SKEW_SECONDS;
+
+  if (configured === undefined) {
+    return 60;
+  }
+
+  const normalized = configured.trim();
+  if (!/^\d+$/u.test(normalized)) {
+    throw new AuthorizationError(
+      503,
+      "Enterprise SSO JWT clock skew configuration is invalid."
+    );
+  }
+
+  const parsed = Number(normalized);
+  if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > 300) {
+    throw new AuthorizationError(
+      503,
+      "Enterprise SSO JWT clock skew configuration is invalid."
+    );
+  }
+
+  return parsed;
+}
+
 function assertStandardClaims(input: {
   env: NodeJS.ProcessEnv;
   expectedTenantId: string;
@@ -286,10 +312,7 @@ function assertStandardClaims(input: {
   const issuer = input.env.ENTERPRISE_SSO_JWT_ISSUER?.trim();
   const audiences = splitList(input.env.ENTERPRISE_SSO_JWT_AUDIENCE);
   const nowSeconds = Date.now() / 1000;
-  const skewSeconds = Math.min(
-    Math.max(Number(input.env.ENTERPRISE_SSO_JWT_CLOCK_SKEW_SECONDS ?? 60), 0),
-    300
-  );
+  const skewSeconds = enterpriseSsoJwtClockSkewSeconds(input.env);
   const exp = numericDate(input.payload, "exp");
   const nbf = numericDate(input.payload, "nbf");
   const iat = numericDate(input.payload, "iat");

@@ -283,6 +283,29 @@ function workerSsoJwtAudiences(payload: Record<string, unknown>): string[] {
   return [];
 }
 
+function workerSsoJwtClockSkewSeconds(
+  env: WorkerSsoJwtEnv,
+  createError: SsoJwtErrorFactory
+): number {
+  const configured = env.ENTERPRISE_SSO_JWT_CLOCK_SKEW_SECONDS;
+
+  if (configured === undefined) {
+    return 60;
+  }
+
+  const normalized = configured.trim();
+  if (!/^\d+$/u.test(normalized)) {
+    throw createError(503, "sso_jwt_clock_skew_invalid");
+  }
+
+  const parsed = Number(normalized);
+  if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > 300) {
+    throw createError(503, "sso_jwt_clock_skew_invalid");
+  }
+
+  return parsed;
+}
+
 function assertWorkerSsoJwtStandardClaims(input: {
   createError: SsoJwtErrorFactory;
   env: WorkerSsoJwtEnv;
@@ -292,10 +315,7 @@ function assertWorkerSsoJwtStandardClaims(input: {
   const issuer = input.env.ENTERPRISE_SSO_JWT_ISSUER?.trim();
   const audiences = workerSsoJwtList(input.env.ENTERPRISE_SSO_JWT_AUDIENCE);
   const nowSeconds = Date.now() / 1000;
-  const skewSeconds = Math.min(
-    Math.max(Number(input.env.ENTERPRISE_SSO_JWT_CLOCK_SKEW_SECONDS ?? 60), 0),
-    300
-  );
+  const skewSeconds = workerSsoJwtClockSkewSeconds(input.env, input.createError);
   const exp = workerSsoJwtNumericDate(input.payload, "exp");
   const nbf = workerSsoJwtNumericDate(input.payload, "nbf");
   const iat = workerSsoJwtNumericDate(input.payload, "iat");
