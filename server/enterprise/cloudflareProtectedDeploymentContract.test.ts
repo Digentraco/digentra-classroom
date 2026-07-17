@@ -1165,15 +1165,29 @@ describe("Cloudflare protected deployment contract", () => {
       valid: false
     });
 
-    const missingSecretSync = validWorkflow.replace(
-      /\n      - name: Sync Cloudflare API Worker runtime secrets[\s\S]*?(?=\n      - name: Deploy Cloudflare API Worker production version)/u,
+    const missingCandidateSecretsFile = validWorkflow.replace(
+      ' --secrets-file "$secrets_file"',
       ""
     );
 
-    expect(validateCloudflareProtectedDeploymentWorkflow(missingSecretSync)).toMatchObject({
+    expect(
+      validateCloudflareProtectedDeploymentWorkflow(missingCandidateSecretsFile)
+    ).toMatchObject({
       missing: expect.arrayContaining([
-        "Sync Cloudflare API Worker runtime secrets"
+        "cloudflare_api_worker_candidate_secrets_file_required"
       ]),
+      valid: false
+    });
+
+    const unsafeImmediateSecretDeploy = validWorkflow.replace(
+      "      - name: Capture Cloudflare API Worker versions after upload\n",
+      "      - name: Unsafe immediate secret deployment\n        run: printf '%s' \"$ENTERPRISE_METRICS_ACCESS_TOKEN\" | ./node_modules/.bin/wrangler secret put ENTERPRISE_METRICS_ACCESS_TOKEN --config wrangler.api.jsonc --env production\n\n      - name: Capture Cloudflare API Worker versions after upload\n"
+    );
+
+    expect(
+      validateCloudflareProtectedDeploymentWorkflow(unsafeImmediateSecretDeploy)
+    ).toMatchObject({
+      missing: expect.arrayContaining(["cloudflare_protected_secret_put_forbidden"]),
       valid: false
     });
 

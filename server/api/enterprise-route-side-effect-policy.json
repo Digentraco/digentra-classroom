@@ -127,18 +127,47 @@
       ]
     },
     {
-      "id": "identity-invitation-idp-idempotency-implemented",
+      "id": "identity-invitation-create-idempotency-implemented",
       "idempotency": {
         "status": "implemented",
-        "mechanism": "postgres_identity_invitation_idp_idempotency_helper"
+        "mechanism": "postgres_invitation_create_idempotency_helper"
       },
       "outbox": {
         "status": "not_required",
-        "mechanism": "synchronous_identity_invitation_idp_audit_ledger"
+        "mechanism": "synchronous_identity_invitation_audit_ledger"
       },
-      "rationale": "Enterprise invitation creation, IdP directory direct sync, sync job upsert, sync job run, and event retry routes require Idempotency-Key, bind validated request bodies plus route job/event ids into PostgreSQL idempotency request hashes, replay completed responses before duplicate invitations or directory sync artifacts, and complete or fail records around the synchronous identity/IdP audit ledger.",
+      "rationale": "Enterprise invitation creation requires Idempotency-Key, binds the validated request body into a PostgreSQL idempotency request hash, and owns invitation creation plus encrypted short-lived credential recovery in one transaction before completing or failing the idempotency record.",
       "operations": [
-        "postApiEnterpriseInvitations",
+        "postApiEnterpriseInvitations"
+      ]
+    },
+    {
+      "id": "identity-invitation-accept-idempotency-implemented",
+      "idempotency": {
+        "status": "implemented",
+        "mechanism": "postgres_invitation_accept_idempotency_helper"
+      },
+      "outbox": {
+        "status": "not_required",
+        "mechanism": "synchronous_identity_invitation_session_audit_ledger"
+      },
+      "rationale": "Enterprise invitation acceptance requires Idempotency-Key, binds the signed one-time proof into a PostgreSQL request hash, and atomically owns invitation acceptance, session creation, encrypted exact credential recovery, completion, and replay.",
+      "operations": [
+        "postApiEnterpriseAuthAcceptInvitation"
+      ]
+    },
+    {
+      "id": "identity-idp-idempotency-implemented",
+      "idempotency": {
+        "status": "implemented",
+        "mechanism": "postgres_identity_idp_idempotency_helper"
+      },
+      "outbox": {
+        "status": "not_required",
+        "mechanism": "synchronous_identity_idp_audit_ledger"
+      },
+      "rationale": "IdP directory direct sync, sync job upsert, sync job run, and event retry routes require Idempotency-Key, bind validated request bodies plus route job/event ids into PostgreSQL idempotency request hashes, replay completed responses before duplicate directory sync artifacts, and complete or fail records around the synchronous identity/IdP audit ledger.",
+      "operations": [
         "postApiEnterpriseSecurityIdpDirectorySync",
         "postApiEnterpriseSecurityIdpDirectorySyncEventsByEventIdRetry",
         "postApiEnterpriseSecurityIdpDirectorySyncJobs",
@@ -183,7 +212,6 @@
       },
       "rationale": "Auth bootstrap exchanges signed identity or invitation proof for PostgreSQL-backed Digentra sessions; session authority and revocation gates own replay/expiry posture.",
       "operations": [
-        "postApiEnterpriseAuthAcceptInvitation",
         "postApiEnterpriseAuthSsoSession"
       ]
     },

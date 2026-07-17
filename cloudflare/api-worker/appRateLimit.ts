@@ -8,6 +8,7 @@ export type WorkerAppRateLimitConfig = {
 };
 
 export type WorkerEnterpriseNetworkRateLimitOperation =
+  | "invitation-accept"
   | "sso-bootstrap"
   | "clerk-webhook"
   | "fal-webhook"
@@ -190,6 +191,8 @@ function workerEnterpriseNetworkRateLimitRequestMatchesOperation(
   const path = new URL(request.url).pathname;
 
   switch (operation) {
+    case "invitation-accept":
+      return path === "/api/enterprise/auth/accept-invitation";
     case "sso-bootstrap":
       return path === "/api/enterprise/auth/sso-session";
     case "clerk-webhook":
@@ -199,6 +202,67 @@ function workerEnterpriseNetworkRateLimitRequestMatchesOperation(
     case "idp-directory-webhook":
       return workerIdpDirectoryWebhookPathPattern.test(path);
   }
+}
+
+export async function enforceWorkerInvitationFailureRateLimit(input: {
+  client: WorkerAppRateLimitClient;
+  config: WorkerAppRateLimitConfig;
+  invitationId: string;
+  now: Date;
+  request: Request;
+  tenantExternalKey: string;
+}): Promise<void> {
+  if (input.config.workerAppRateLimitStore === "disabled") {
+    return;
+  }
+
+  const trustedPeer = workerTrustedNetworkPeer(input.request);
+  const tenantExternalKey = input.tenantExternalKey.trim();
+  const invitationId = input.invitationId.trim();
+
+  if (
+    !trustedPeer ||
+    !workerRateLimitIdentityRefPattern.test(tenantExternalKey) ||
+    !workerRateLimitIdentityRefPattern.test(invitationId) ||
+    !workerEnterpriseNetworkRateLimitRequestMatchesOperation(
+      input.request,
+      "invitation-accept"
+    )
+  ) {
+    throw new WorkerAuthorizationError(503, "worker_rate_limit_unavailable");
+  }
+
+  const { nowMs, resetAt, windowStart } = workerRateLimitWindow(
+    input.config,
+    input.now
+  );
+  const [networkPeerHash, tenantHash, invitationHash] = await Promise.all([
+    sha256Hex(trustedPeer),
+    sha256Hex(tenantExternalKey),
+    sha256Hex(invitationId)
+  ]);
+  const scopeKeyPreview =
+    `network:sha256:${networkPeerHash}:route:enterprise-api:operation:invitation-accept-failure:` +
+    `tenant:sha256:${tenantHash}:invitation:sha256:${invitationHash}`;
+  const scopeKeyHash = `sha256:${await sha256Hex(scopeKeyPreview)}`;
+  const failureLimit = Math.max(1, Math.min(5, input.config.workerAppRateLimitMax));
+  const result = await input.client.query(
+    workerEnterpriseNetworkRateLimitCounterSql,
+    [
+      scopeKeyHash,
+      scopeKeyPreview,
+      windowStart,
+      resetAt,
+      failureLimit,
+      input.config.workerAppRateLimitWindowMs,
+      safeWorkerRateLimitRequestId(
+        input.request.headers.get("X-Digentra-Request-Id") ?? undefined
+      ),
+      nowMs
+    ]
+  );
+
+  assertWorkerRateLimitCount(result.rows[0]?.requestCount, failureLimit);
 }
 
 export async function enforceWorkerAppRateLimit(input: {

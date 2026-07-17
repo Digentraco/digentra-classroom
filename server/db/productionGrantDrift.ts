@@ -170,7 +170,7 @@ const runtimeTablePrivilegeMatrix: Record<string, readonly TablePrivilege[]> = {
   enterprise_sessions: ["SELECT", "INSERT", "UPDATE", "DELETE"],
   enterprise_student_submissions: ["SELECT", "INSERT", "UPDATE"],
   enterprise_tenants: ["SELECT", "INSERT", "UPDATE"],
-  enterprise_user_roles: ["SELECT", "INSERT", "DELETE"],
+  enterprise_user_roles: ["SELECT", "INSERT", "UPDATE", "DELETE"],
   enterprise_users: ["SELECT", "INSERT", "UPDATE"],
   enterprise_webhook_events: ["SELECT", "INSERT", "UPDATE"]
 };

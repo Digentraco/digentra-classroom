@@ -131,6 +131,7 @@ describe("enterprise database readiness verifier", () => {
               "policy-decision-integrity-postgres",
               "integration-integrity-postgres",
               "identity-access-lifecycle-integrity-postgres",
+              "legacy-invitation-credential-cutover-postgres",
               "roster-classroom-lifecycle-integrity-postgres",
               "learning-delivery-lifecycle-integrity-postgres",
               "session-lifecycle-integrity-postgres",
@@ -291,6 +292,8 @@ describe("enterprise database readiness verifier", () => {
         }),
         expect.objectContaining({
           details: expect.objectContaining({
+            credentialRecoveryRetention:
+              "clear-at-expiry-in-tenant-scoped-skip-locked-batches",
             defaultRetentionDays: 30,
             pruneCommand: "npm run db:prune-idempotency",
             pruneScript: "scripts/db/pruneApiIdempotencyKeys.ts",
@@ -306,6 +309,12 @@ describe("enterprise database readiness verifier", () => {
             hashAlgorithm: "sha256",
             liveGate: "api-idempotency-request-hash-postgres",
             migration: "027_validate_api_idempotency_request_hash.sql",
+            recoveryCustodyConstraint:
+              "enterprise_api_idempotency_keys_recovery_custody_check",
+            recoveryCustodyMigration:
+              "117_invitation_creation_credential_recovery.sql",
+            recoveryCustodyExtensionMigration:
+              "122_sso_session_credential_recovery.sql",
             secretBoundaryConstraint:
               "enterprise_api_idempotency_keys_response_secret_boundary_check",
             secretBoundaryMigration: "099_event_replay_json_secret_boundary.sql",
@@ -407,11 +416,15 @@ describe("enterprise database readiness verifier", () => {
             constraints: expect.arrayContaining([
               "enterprise_user_roles_grant_actor_check",
               "enterprise_invitations_identity_payload_check",
+              "enterprise_invitations_token_preview_digest_check",
               "enterprise_invitations_status_timestamp_check",
               "enterprise_access_reviews_review_evidence_check"
             ]),
             liveGate: "identity-access-lifecycle-integrity-postgres",
             migration: "040_validate_identity_access_lifecycle_integrity.sql",
+            credentialCutoverMigration:
+              "120_repair_legacy_pending_invitation_credential_revocation.sql",
+            credentialDigestMigration: "116_invitation_acceptance_code_digest.sql",
             tables: expect.arrayContaining([
               "enterprise_user_roles",
               "enterprise_invitations",

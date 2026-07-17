@@ -2,75 +2,78 @@
   "schemaVersion": 1,
   "baseline": {
     "aggregateClosureEdges": 18,
-    "behaviorTestFiles": 253,
-    "closedSlices": 0,
+    "behaviorTestFiles": 276,
+    "closedSlices": 1,
     "currentDependencyDebtEdges": 21,
     "currentDependencyDebtImports": 51,
-    "currentDependencyEdges": 102,
-    "currentDependencyImports": 641,
-    "directRuntimeModules": 252,
-    "directModuleTests": 252,
+    "currentDependencyEdges": 108,
+    "currentDependencyImports": 667,
+    "crossRuntimeBehaviorTestFiles": 14,
+    "directRuntimeModules": 261,
+    "directModuleTests": 261,
     "effectiveRoutes": 148,
     "enterpriseGateWiringOccurrences": 4,
     "executedDenialTests": 11,
-    "executedRequestTargets": 991,
+    "executedRequestTargets": 992,
     "executedRouteCoverage": 148,
     "entrypointLineBudget": 2000,
-    "fallbackIntegrationTests": 4,
+    "fallbackIntegrationTests": 5,
     "forwardDependencyImports": 2,
     "forwardDependencyPortEdges": 8,
     "forwardPortContracts": 8,
-    "integrationRequestTargets": 991,
+    "integrationRequestTargets": 992,
     "integrationTestFiles": 1,
-    "integrationTests": 991,
+    "integrationTests": 992,
     "openApiOperations": 138,
     "registrarCalls": 113,
     "routeDeclarations": 146,
     "routeControlProofs": 1003,
     "routeDerivedIntegrationTests": 987,
     "routeTargetOverrides": 11,
-    "runtimeSources": 257,
-    "runtimeEdges": 689,
+    "runtimeSources": 270,
+    "runtimeEdges": 727,
     "sideEffectOperations": 97,
     "sqlDeclarations": 85,
     "topLevelTargetSplits": 9,
-    "topLevelStatements": 1256,
-    "verifierChecks": 148,
+    "topLevelStatements": 1249,
+    "verifierChecks": 151,
     "workerOnlyRoutes": 10,
     "workerControlProofs": 11,
-    "workerLines": 24678
+    "workerLines": 24514
   },
   "expectedDigests": {
     "aggregateClosureOrder": "66a176eb70f8c88374f2ac0701a43387a7fec6cbe3e271e7b772c45db6167a0e",
-    "compositionControlFlow": "e7fb35dbed145d50358ce803345677f89a61dba286999f2f5ba2b6d27191fcde",
-    "closedSliceContracts": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "compositionControlFlow": "9270c46b1812fbfe761a9f04812fe2767248185428538af6bc43295c4261d097",
+    "closedSliceContracts": "9728ec54c3ac2199113a757b9b1121609fba9ce66975ff98ecf83da547fc9020",
     "controlFlowOwnership": "a3ae5e5de377c6bd8501f0c9c76801222cc9a977aaee00da86dccfd2517431c8",
-    "currentDependencyOwnership": "5d296bc58f94bd225568cdaf0922d5c303e94fd9e1ae27aad561afb0ab10a370",
+    "crossRuntimeBehaviorTestOwnership": "8f0da3a25f311a6cc59541e97c36c56daff121f340975c5373d07ae0aa55cc00",
+    "currentDependencyOwnership": "4c7ac12f47938898d1106364a6c5b3d9f66e16d44bf2794ab2f832f695555a75",
     "dependencyEdges": "9a04933dd2ddcb09af738d4421aa4c55e654d37f3fc24d6866c3787c3ae71127",
     "domainPolicy": "3aca2d902f177a0c1e3e5707a3136ff833d52fb61eb03a61c31658fbde688b07",
-    "effectiveRouteOwnership": "79ad45c70da30beffa13290b608df5f320346eb911204cbe90b0c7f7492f6f3e",
+    "effectiveRouteOwnership": "8da319bf30a22b81dba97846c50bdae58c68324e95298b8b400a9e175a3b6a4a",
     "forwardDependencyPorts": "ac7038f431297cf173e74d31f10ffbf0b981c6f70a60372fe3e08af57cee89da",
     "forwardPortContracts": "0d434e2ab6309bea44c02f6720d7c236943d63d96b5b9b06cb9649296dd4c7fa",
-    "gateWiring": "6b08faf7adb0d10b707de49dec1bb7ff5af7dd95d65ae34dd07fd1a43d53bd4c",
-    "integrationTestOwnership": "da9951ae6e36a324893874f38ddffbbc7af1a02a1e2a6562d1d6dca77c1e0bd7",
+    "gateWiring": "8e1de91763674096d783b3d348ceba837136c3243ad9d67133d52c3aa3c2ab26",
+    "integrationTestOwnership": "92e4dd01150a07186d93e1c50272f7a801c2e53ccf7359d03c25924cabb93a3a",
     "openApiOwnership": "6d8c667f93fb689fc0ae995838b778b9a6e8102449484f6f96831689dde43db1",
-    "requestExecution": "39ba0d8e250c6fbe12e9d06d48ef36bcd0bf751a360f56daf844913da5d59378",
-    "registrarOwnership": "4e1e934af96a6ac96a0d22011f88700d32ce886b17aeb0e3438c67836d02960e",
-    "routeControlFlow": "1789de2311f9db262b2931ab5bc807c876c81fcd879378bb2579131b378b1621",
-    "routeControlProofs": "02c0682ca8562d7d2a4e57da3c9ac9e7fd9f08aeeb8e22343b1b473d69340f23",
-    "runtimeSourceOwnership": "0ef9e7893702a4f8f91dde702611988b8c56f6cd1b09e85749f45a22efca0877",
-    "runtimeGraph": "d379560ec428111f884dcd2a9fa02d042f0e168870aa8c06621dad44190f2c73",
+    "requestExecution": "6c069f47a802d3dff4ade1126bb7729b8ae604bce850c6b25630f6943aad40bf",
+    "registrarOwnership": "3d33dd47529c85c633e18e2c9a8f56f4589f3f66d6bd62a75602a4e3c6b31cd6",
+    "routeControlFlow": "d6308df1a64723114c3f136c5cf8ea200db453e002d2d770c23d6454489abd16",
+    "routeControlProofs": "c893264df5213494b6c7b3e283ed0713681d3a2a43498bf72f3751f07dae97e2",
+    "runtimeSourceOwnership": "5f1057e4f7ef862151be4e9cf613dd833fe2be73550297116fef4a5c7733084d",
+    "runtimeGraph": "0e28abc0ca26ec709d287147b4d4147678e2c9090f9314ae000ee616eb1dfc2c",
     "sideEffectOwnership": "4ad5d5ddc23d33c89761a41f6b88970d04d8105e6e7e5f5a09e09e043699aa59",
-    "slicePlan": "0738392f146ec370ada07605ee2c52cb37210e22c6be632008aac440d53d44ed",
+    "slicePlan": "b65b1a8c53debfe89ff5e6ab40826bae203389d6ffa2a6dd15dcad23133796c4",
     "sqlOwnership": "2d8ceac1a49aca44ac5b94a0c2e0d412194476ff599b826b409015d5d6e4bbc1",
     "topLevelTargetSplits": "71f850d2fe8c68897a28865545b58cf92f0bcfb5f05bbb02fee6156d1ca33fd7",
-    "topLevelOwnership": "e49209e916cf4493745f054d32bdc3fe6ae387aa8040733dc0570b7d9354ba44",
-    "verifierOwnership": "d14ea0603768e261f7ef48976e207b39fb0401dd67332af2f1b0cb5f7303838f",
+    "topLevelOwnership": "1a1463a21db31176baeb8d9a3ee63d846b62dbd8705c99dc73cdea719e82a80b",
+    "verifierOwnership": "341191cd411c3267562fedf5b5da71e9c9218060c4a76a01d60d0cbeb5ed96dd",
     "workerControlProofs": "01e4de662105c0bb870fca1bd2a46af9c4ecebcc2a2e1c576db1ac057c66761a"
   },
   "externalImportOwners": {
     "hono": "P01-http-runtime",
     "hono/cors": "P01-http-runtime",
+    "hono/route": "P01-http-runtime",
     "hono/secure-headers": "P01-http-runtime",
     "pg": "P02-postgres-tenancy"
   },
@@ -500,12 +503,12 @@
     }
   ],
   "runtimeModuleRules": [
-    { "owner": "P01-http-runtime", "patterns": ["^cloudflare/api-worker/(?:configPrimitives|emptyJsonObjectPrimitives|queryPrimitives|requestPrimitives|responsePrimitives|runtimeGuards|workerConfig|workerErrors)\\.ts$"] },
+    { "owner": "P01-http-runtime", "patterns": ["^cloudflare/api-worker/(?:configPrimitives|emptyJsonObjectPrimitives|queryPrimitives|requestPrimitives|responsePrimitives|runtimeGuards|unhandledErrorResponse|workerConfig|workerErrors)\\.ts$"] },
     { "owner": "P02-postgres-tenancy", "patterns": ["^cloudflare/api-worker/postgresTransaction\\.ts$"] },
-    { "owner": "P03-identity-authority", "patterns": ["^cloudflare/api-worker/(?:rolePermissionsPrimitives|sessionAuthority|sessionPrimitives|ssoJwtPrimitives|userRolesPrimitives)\\.ts$", "^src/features/enterprise/enterpriseSessionSecurityPolicy\\.ts$"] },
+    { "owner": "P03-identity-authority", "patterns": ["^cloudflare/api-worker/(?:rolePermissionsPrimitives|sessionAuthority|sessionPrimitives|ssoJwtPrimitives|userRolesPrimitives)\\.ts$", "^src/features/enterprise/enterpriseSession(?:Response|Security)Policy\\.ts$"] },
     { "owner": "P04-mutation-safety", "patterns": ["^cloudflare/api-worker/(?:appRateLimit|cryptoPrimitives|idempotency|secretPrimitives|webhookEventPrimitives|webhookPrimitives)\\.ts$"] },
-    { "owner": "P05-audit-observability", "patterns": ["^cloudflare/api-worker/(?:auditReadModel|auditReadRoutes|operationalRecordPersistence)\\.ts$"] },
-    { "owner": "P06-shared-contracts", "patterns": [] },
+    { "owner": "P05-audit-observability", "patterns": ["^cloudflare/api-worker/(?:auditReadModel|auditReadRoutes|operationalRecordPersistence|requestObservation)\\.ts$"] },
+    { "owner": "P06-shared-contracts", "patterns": ["^cloudflare/api-worker/platform/shared-contracts/(?:booleanValue|index)\\.ts$", "^src/features/enterprise/enterprise(?:InvitationAcceptanceIdempotencyContract|InvitationCredentialRecoveryContract|SecretTextRedaction)\\.ts$"] },
     { "owner": "D10-identity-access", "patterns": ["^cloudflare/api-worker/(?:accessControl|accessReview|clerkWebhook|demoSession|invitation|sessionPolicyException|sessionRevoke|teacherSeat|userAccessControl|userDeprovision).*\\.ts$"] },
     { "owner": "D11-sso-directory", "patterns": ["^cloudflare/api-worker/(?:idpDirectory|ssoClaim|ssoClaims|ssoConfiguration|ssoGovernance|ssoHardening|ssoSession).*\\.ts$"] },
     { "owner": "D12-tenant-administration", "patterns": ["^cloudflare/api-worker/(?:branding|organizationUnit|tenantExportPolicy|tenantPlan|tenantSecurityPolicy|tenantSettings|workspaceMode).*\\.ts$"] },
@@ -541,7 +544,7 @@
     { "owner": "D18-ai-governance", "first": "type:AiSafetyEvaluationStatus", "last": "type:AiProviderCredentialWriteInput" },
     { "owner": "D22-compliance-policy", "first": "type:PolicyRuleEffect", "last": "type:PolicyDecision" },
     { "owner": "D28-trust-procurement", "first": "type:EnterpriseProcurementReadinessStatus", "last": "type:LaunchReadinessCheckCategory" },
-    { "owner": "D11-sso-directory", "first": "type:EnterpriseTenantSsoStatus", "last": "type:WorkerSsoClaimsEvaluation" },
+    { "owner": "D11-sso-directory", "first": "type:EnterpriseTenantSsoStatus", "last": "type:WorkerRunIdpDirectoryWebhookInput" },
     { "owner": "D12-tenant-administration", "first": "type:WorkerTenantStatus", "last": "type:WorkerPlanLimitEventStatus" },
     { "owner": "D22-compliance-policy", "first": "type:PolicyAction", "last": "type:PolicyRuleApprovalStatus" },
     { "owner": "D21-data-governance", "first": "type:ReportExportStatus", "last": "type:RetentionRunStatus" },
@@ -666,7 +669,6 @@
     { "owner": "P01-http-runtime", "first": "function:workerPathParam", "last": "const:workerUuidPattern" },
     { "owner": "D18-ai-governance", "first": "const:aiProviderCredentialMetadataTicketPattern", "last": "function:aiProviderCredentialWriteInputFromRequest" },
     { "owner": "P05-audit-observability", "first": "function:safeErrorType", "last": "function:safeErrorType" },
-    { "owner": "P06-shared-contracts", "first": "function:booleanValue", "last": "function:booleanValue" },
     { "owner": "P03-identity-authority", "first": "function:enterpriseSessionPayloadError", "last": "function:enterpriseSessionFromRow" },
     { "owner": "D15-assignments-assessment", "first": "function:approvalStatusError", "last": "function:syncWorkerTemplateApprovalStatus" },
     { "owner": "D23-launch-implementation", "first": "function:adminNotificationInvalidPayload", "last": "function:implementationChecklistAuditMetadata" },
@@ -705,12 +707,12 @@
     { "owner": "D18-ai-governance", "first": "function:currentAiBudgetPeriod", "last": "function:aiProviderObservabilityWindowHours" },
     { "owner": "D19-ai-jobs-outbox", "first": "function:aiJobSubmissionInputError", "last": "function:evaluateWorkerAiJobGovernance" },
     { "owner": "D12-tenant-administration", "first": "function:tenantSecurityPolicyUpdatedAuditMetadata", "last": "function:tenantSecurityPolicyUpdatedAuditMetadata" },
-    { "owner": "D11-sso-directory", "first": "function:workerSsoDomain", "last": "function:ssoClaimsEvaluatedAuditMetadata" },
+    { "owner": "D11-sso-directory", "first": "function:readWorkerSsoClaimMappingsForEvaluation", "last": "function:workerSsoConfigurationOrDefault" },
     { "owner": "D12-tenant-administration", "first": "function:tenantPlanUpdatedAuditMetadata", "last": "function:tenantPlanUpdatedAuditMetadata" },
-    { "owner": "P05-audit-observability", "first": "function:scheduleRequestObservation", "last": "function:finalizedEarlyResponse" },
+    { "owner": "P05-audit-observability", "first": "function:finalizedEarlyResponse", "last": "function:finalizedEarlyResponse" },
     { "owner": "D19-ai-jobs-outbox", "first": "function:retryQueueMessage", "last": "function:handleAiOutboxDispatchQueueBatch" },
     { "owner": "P03-identity-authority", "first": "const:assertTokenMatchesSessionAuthority,assertWorkerPermission,authorizeWorkerSessionForAnyRoute,authorizeWorkerSessionForRoute,readWorkerSessionAuthority,requiredWorkerSessionProof", "last": "const:assertTokenMatchesSessionAuthority,assertWorkerPermission,authorizeWorkerSessionForAnyRoute,authorizeWorkerSessionForRoute,readWorkerSessionAuthority,requiredWorkerSessionProof" },
-    { "owner": "P04-mutation-safety", "first": "const:claimWorkerIdempotencyKey,completeWorkerIdempotencyKey,workerEnterpriseRequestHash,workerIdempotencyKeyFromRequest", "last": "const:claimWorkerIdempotencyKey,completeWorkerIdempotencyKey,workerEnterpriseRequestHash,workerIdempotencyKeyFromRequest" },
+    { "owner": "P04-mutation-safety", "first": "const:claimWorkerIdempotencyKey,completeWorkerIdempotencyKey,failWorkerIdempotencyKey,workerEnterpriseRequestHash,workerIdempotencyKeyFromRequest", "last": "const:claimWorkerIdempotencyKey,completeWorkerIdempotencyKey,failWorkerIdempotencyKey,workerEnterpriseRequestHash,workerIdempotencyKeyFromRequest" },
     { "owner": "D27-service-readiness", "first": "function:readEnterpriseSnapshotForWorkerResponse", "last": "function:readEnterpriseSnapshotForWorkerResponse" },
     { "owner": "D19-ai-jobs-outbox", "first": "const:claimAiOutboxEventsInPostgres,recordAiOutboxDispatchResultFromQueueInPostgres,recordAiOutboxDispatchResultInPostgres,retryAiOutboxEventInPostgres", "last": "const:submitAiGenerationJobToPostgres" },
     { "owner": "D17-ai-generation", "first": "const:generateResourceInPostgres", "last": "const:generateResourceInPostgres" },
@@ -751,10 +753,28 @@
     { "sourcePath": "cloudflare/api-worker.test.ts", "title": "exposes the Cloudflare Queue consumer and keeps AI outbox dispatch disabled by default", "owner": "D19-ai-jobs-outbox" },
     { "sourcePath": "cloudflare/api-worker.test.ts", "title": "rejects invalid AI outbox dispatch queue messages before opening PostgreSQL", "owner": "D19-ai-jobs-outbox" },
     { "sourcePath": "cloudflare/api-worker.test.ts", "title": "records AI outbox dispatch queue provider gaps as PostgreSQL retry transitions", "owner": "D19-ai-jobs-outbox" },
-    { "sourcePath": "cloudflare/api-worker.test.ts", "title": "rolls back AI outbox dispatch queue database failures and retries the Queue message", "owner": "D19-ai-jobs-outbox" }
+    { "sourcePath": "cloudflare/api-worker.test.ts", "title": "rolls back AI outbox dispatch queue database failures and retries the Queue message", "owner": "D19-ai-jobs-outbox" },
+    { "sourcePath": "cloudflare/api-worker.test.ts", "title": "fails closed with security headers when a route throws unexpectedly", "owner": "P01-http-runtime" }
+  ],
+  "crossRuntimeBehaviorTestOwners": [
+    { "sourcePath": "server/api/enterpriseIdentityAccessRoutes.test.ts", "owner": "D10-identity-access" },
+    { "sourcePath": "server/enterprise/authorization.test.ts", "owner": "P03-identity-authority" },
+    { "sourcePath": "server/enterprise/cloudflareApiWorkerInvitationAcceptCredentialCustodyContract.test.ts", "owner": "D10-identity-access" },
+    { "sourcePath": "server/enterprise/cloudflareApiWorkerInvitationCredentialCustodyContract.test.ts", "owner": "D10-identity-access" },
+    { "sourcePath": "server/enterprise/cloudflareApiWorkerRuntimeResponseBoundariesContract.test.ts", "owner": "P01-http-runtime" },
+    { "sourcePath": "server/enterprise/cloudflareApiWorkerSharedContractsOwnershipContract.test.ts", "owner": "P06-shared-contracts" },
+    { "sourcePath": "server/enterprise/cloudflareApiWorkerSsoClaimEvaluationOwnershipContract.test.ts", "owner": "D11-sso-directory" },
+    { "sourcePath": "server/enterprise/enterpriseApiSessionCustodyContract.test.ts", "owner": "P06-shared-contracts" },
+    { "sourcePath": "server/enterprise/enterpriseRepositoryIdentityAccess.test.ts", "owner": "D10-identity-access" },
+    { "sourcePath": "server/enterprise/enterpriseSessionCookies.test.ts", "owner": "P03-identity-authority" },
+    { "sourcePath": "src/features/enterprise/enterpriseApiAuthNativeBootstrap.test.ts", "owner": "P03-identity-authority" },
+    { "sourcePath": "src/features/enterprise/enterpriseApiContract.test.ts", "owner": "P06-shared-contracts" },
+    { "sourcePath": "src/features/enterprise/enterpriseApiRuntime.test.ts", "owner": "P03-identity-authority" },
+    { "sourcePath": "src/features/enterprise/enterpriseSessionResponsePolicy.test.ts", "owner": "P03-identity-authority" }
   ],
   "aggregateVerifierChecks": [
-    "cloudflare-api-worker-behavior-tests"
+    "cloudflare-api-worker-behavior-tests",
+    "cloudflare-api-worker-runtime-response-boundaries"
   ],
   "verifierChecksWithoutRuntimeDetails": [
     "cloudflare-api-production-hostname-guard",
@@ -1354,6 +1374,18 @@
       "owner": "P04-mutation-safety"
     },
     {
+      "name": "cloudflare-api-worker-runtime-response-boundaries",
+      "owner": "P00-edge-composition"
+    },
+    {
+      "name": "cloudflare-api-worker-sso-claim-evaluation-ownership",
+      "owner": "D11-sso-directory"
+    },
+    {
+      "name": "cloudflare-api-worker-shared-contracts-ownership",
+      "owner": "P06-shared-contracts"
+    },
+    {
       "name": "cloudflare-api-worker-behavior-tests",
       "owner": "P00-edge-composition"
     },
@@ -1429,7 +1461,33 @@
     }
   ],
   "slicePlan": [
-    { "owner": "P06-shared-contracts", "replacementLines": 1, "state": "pending" },
+    {
+      "owner": "P06-shared-contracts",
+      "replacementLines": 1,
+      "state": "closed",
+      "closedEvidence": {
+        "targetSourcePaths": [
+          "cloudflare/api-worker/platform/shared-contracts/booleanValue.ts",
+          "cloudflare/api-worker/platform/shared-contracts/index.ts"
+        ],
+        "contractTestPaths": [
+          "cloudflare/api-worker/platform/shared-contracts/booleanValue.test.ts",
+          "cloudflare/api-worker/platform/shared-contracts/index.test.ts"
+        ],
+        "exportedSymbols": [
+          { "sourcePath": "cloudflare/api-worker/platform/shared-contracts/booleanValue.ts", "name": "booleanValue" },
+          { "sourcePath": "cloudflare/api-worker/platform/shared-contracts/index.ts", "name": "booleanValue" },
+          { "sourcePath": "cloudflare/api-worker/platform/shared-contracts/index.ts", "name": "enterpriseInvitationAcceptanceCodeRegex" },
+          { "sourcePath": "cloudflare/api-worker/platform/shared-contracts/index.ts", "name": "enterpriseInvitationRoleValues" }
+        ],
+        "compositionBindings": [
+          { "sourcePath": "cloudflare/api-worker/platform/shared-contracts/index.ts", "imported": "booleanValue", "local": "booleanValue" },
+          { "sourcePath": "cloudflare/api-worker/platform/shared-contracts/index.ts", "imported": "enterpriseInvitationAcceptanceCodeRegex", "local": "enterpriseInvitationAcceptanceCodeRegex" },
+          { "sourcePath": "cloudflare/api-worker/platform/shared-contracts/index.ts", "imported": "enterpriseInvitationRoleValues", "local": "enterpriseInvitationRoleValues" }
+        ],
+        "expectedDigest": "e903321678a4bd1663d2259174101504c821cf3a47784712a18317b8a803af6a"
+      }
+    },
     { "owner": "P02-postgres-tenancy", "replacementLines": 4, "state": "pending" },
     { "owner": "P04-mutation-safety", "replacementLines": 4, "state": "pending" },
     { "owner": "P05-audit-observability", "replacementLines": 4, "state": "pending" },

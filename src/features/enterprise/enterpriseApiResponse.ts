@@ -12,6 +12,11 @@ export interface ParseEnterpriseResultWithSnapshotOptions
   failureMessagePrefix?: string;
 }
 
+export interface ParseEnterpriseContractResponseOptions<T> {
+  failureMessagePrefix: string;
+  parse: (payload: Record<string, unknown>) => T;
+}
+
 export interface EnterpriseResultWithSnapshot {
   snapshot: EnterpriseSnapshot;
 }
@@ -261,6 +266,34 @@ export async function parseEnterpriseResponsePayload<T>(
   }
 
   return payload[key] as T;
+}
+
+export async function parseEnterpriseContractResponse<T>(
+  response: Response,
+  options: ParseEnterpriseContractResponseOptions<T>
+): Promise<T> {
+  const payload = await parseEnterpriseJsonPayload(response);
+
+  if (!response.ok || payload.success !== true) {
+    throwEnterpriseApiError(
+      response,
+      payload,
+      `${options.failureMessagePrefix} failed with status ${response.status}.`
+    );
+  }
+
+  try {
+    return options.parse(payload);
+  } catch {
+    throw new EnterpriseApiError(
+      `${options.failureMessagePrefix} response violated its contract.`,
+      {
+        code: "invalid_response",
+        requestId: enterpriseRequestId(response, payload),
+        status: 502
+      }
+    );
+  }
 }
 
 export async function parseEnterpriseResponse<T>(

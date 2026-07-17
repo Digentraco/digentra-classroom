@@ -931,7 +931,11 @@ reviews through `enterprise_user_roles_grant_actor_check`,
 `enterprise_access_reviews_review_evidence_check`; the
 `identity-access-lifecycle-integrity-postgres` live gate proves malformed role
 grant, invitation, and access review rows are rejected inside a rollback-only
-PostgreSQL verification transaction.
+PostgreSQL verification transaction. The separate
+`legacy-invitation-credential-cutover-postgres` gate replays the forward-only
+FORCE-RLS repair against two isolated tenant fixtures, proves both legacy
+pending credentials are revoked, and proves FORCE RLS is restored before the
+transaction is rolled back.
 
 FAL production calls should prefer queue submission, status polling, results,
 and webhooks rather than exposing direct model calls to the frontend.

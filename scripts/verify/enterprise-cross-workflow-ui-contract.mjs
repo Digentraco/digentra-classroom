@@ -11,6 +11,12 @@ const crossWorkflowEvidencePath = path.join(
   "e2e",
   "enterprise-ui-cross-workflow-report.json"
 );
+const crossWorkflowHarnessRelativePath =
+  "scripts/e2e/enterprise-ui-cross-workflow-sweep.mjs";
+const crossWorkflowHarnessPath = path.join(rootDir, crossWorkflowHarnessRelativePath);
+const childProcessLifecycleRelativePath =
+  "scripts/e2e/enterprise-child-process-lifecycle.mjs";
+const childProcessLifecyclePath = path.join(rootDir, childProcessLifecycleRelativePath);
 
 const crossWorkflowBehaviorEvidence = {
   scenarios: [
@@ -137,6 +143,80 @@ async function nonEmptyFileExists(filePath) {
 
 function violationName(suffix) {
   return `${crossWorkflowBehaviorEvidence.violationPrefix}_${suffix}`;
+}
+
+export function validateCrossWorkflowHarnessLifecycleSource(source, lifecycleSource = "") {
+  const violations = [];
+  const harnessProcessGroupTokens = [
+    "  stopChildProcessTree,",
+    "  supportsProcessGroupSignals,",
+    "  waitForChildProcessUrl",
+    'from "./enterprise-child-process-lifecycle.mjs";',
+    "const canSignalProcessGroup = supportsProcessGroupSignals();",
+    "    detached: canSignalProcessGroup,",
+    "    await stopChildProcessTree(child);",
+    "    await stopChildProcessTree(web?.process);"
+  ];
+  const sharedProcessGroupTokens = [
+    "export function supportsProcessGroupSignals(platform = process.platform)",
+    "export function childProcessLifecycleState(child)",
+    "exitCode === null && signalCode === null",
+    "export function assertChildProcessRunning(child, label = \"Web server\")",
+    "export async function waitForChildProcessUrl(",
+    "async function fetchWithDeadline(fetchImpl, url, timeoutMs)",
+    "const controller = new AbortController();",
+    "return await Promise.race([",
+    "const response = await fetchWithDeadline(",
+    "assertChildProcessRunning(child, label);",
+    "export function signalChildProcessTree(",
+    "killProcessGroup(-child.pid, signal);",
+    'spawnSync("taskkill", args, {',
+    "export async function stopChildProcessTree(",
+    'signalChildProcessTree(child, "SIGINT", {',
+    'signalChildProcessTree(child, "SIGKILL", {',
+    'child.once("close", finish);',
+    'fail(new Error(`${label} did not exit after SIGKILL.`));'
+  ];
+
+  if (
+    missingTokens(source, harnessProcessGroupTokens).length > 0 ||
+    missingTokens(lifecycleSource, sharedProcessGroupTokens).length > 0
+  ) {
+    violations.push(violationName("harness_process_group_isolation_missing"));
+  }
+
+  if (!source.includes('["run", "web", "--", "--clear", "--port", String(webPort)]')) {
+    violations.push(violationName("harness_cache_isolation_missing"));
+  }
+
+  if (!source.includes('EXPO_NO_DOTENV: "1"')) {
+    violations.push(violationName("harness_dotenv_isolation_missing"));
+  }
+
+  const exactRouteReadinessTokens = [
+    "async function navigateToHealthyWebRoute(page, web, route)",
+    "  await waitForChildProcessUrl(url, web.process, { timeoutMs: 45_000 });",
+    "  await page.goto(url, {",
+    'await navigateToHealthyWebRoute(page, web, "/assignments");',
+    'await navigateToHealthyWebRoute(page, web, "/data-governance");',
+    'await navigateToHealthyWebRoute(page, web, "/reports");',
+    'await navigateToHealthyWebRoute(page, web, "/billing");'
+  ];
+
+  if (missingTokens(source, exactRouteReadinessTokens).length > 0) {
+    violations.push(violationName("harness_exact_route_readiness_missing"));
+  }
+
+  const awaitedShutdownTokens = [
+    "    await stopChildProcessTree(child);",
+    "    await stopChildProcessTree(web?.process);"
+  ];
+
+  if (missingTokens(source, awaitedShutdownTokens).length > 0) {
+    violations.push(violationName("harness_awaited_shutdown_missing"));
+  }
+
+  return violations;
 }
 
 function findScenario(report, scenario) {
@@ -318,6 +398,28 @@ async function main() {
   await fs.mkdir(path.dirname(reportPath), { recursive: true });
 
   const results = [];
+  const crossWorkflowHarnessSource = await readText(crossWorkflowHarnessPath);
+  const childProcessLifecycleSource = await readText(childProcessLifecyclePath);
+  const harnessLifecycleViolations = crossWorkflowHarnessSource && childProcessLifecycleSource
+    ? validateCrossWorkflowHarnessLifecycleSource(
+        crossWorkflowHarnessSource,
+        childProcessLifecycleSource
+      )
+    : [violationName("harness_source_missing")];
+
+  pushResult(
+    results,
+    "cross-workflow-ui-harness-lifecycle",
+    "Cross-workflow UI harness uses the shared child lifecycle for clean Expo startup, exact-route readiness, isolated process-group signaling, and awaited shutdown",
+    Boolean(crossWorkflowHarnessSource) &&
+      Boolean(childProcessLifecycleSource) &&
+      harnessLifecycleViolations.length === 0,
+    {
+      paths: [crossWorkflowHarnessRelativePath, childProcessLifecycleRelativePath],
+      violations: harnessLifecycleViolations
+    }
+  );
+
   const crossWorkflowUiSweepRun = runPackageScript("test:e2e:enterprise-ui-cross-workflow");
   const crossWorkflowEvidence = await readJson(crossWorkflowEvidencePath);
   const behaviorViolations = validateCrossWorkflowUiBehaviorEvidence(crossWorkflowEvidence, {

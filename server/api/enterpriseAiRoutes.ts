@@ -380,16 +380,18 @@ const aiOutboxEventsQuerySchema = strictAiRouteObject({
 
 async function markIdempotencyFailure(input: {
   error: unknown;
+  leaseGeneration: string | undefined;
   recordId: string | undefined;
   tenantExternalKey: string | undefined;
 }): Promise<void> {
-  if (!input.recordId || !input.tenantExternalKey) {
+  if (!input.leaseGeneration || !input.recordId || !input.tenantExternalKey) {
     return;
   }
 
   try {
     await failEnterpriseIdempotencyKey({
       error: input.error,
+      leaseGeneration: input.leaseGeneration,
       recordId: input.recordId,
       tenantExternalKey: input.tenantExternalKey
     });
@@ -426,6 +428,7 @@ async function runIdempotentAiMutation(input: {
   responseStatus: number;
 }): Promise<void> {
   let idempotencyRecordId: string | undefined;
+  let idempotencyLeaseGeneration: string | undefined;
   let idempotencyTenantExternalKey: string | undefined;
 
   try {
@@ -454,9 +457,11 @@ async function runIdempotentAiMutation(input: {
     }
 
     idempotencyRecordId = idempotencyClaim.recordId;
+    idempotencyLeaseGeneration = idempotencyClaim.leaseGeneration;
     const responseBody = await input.buildResponseBody();
 
     await completeEnterpriseIdempotencyKey({
+      leaseGeneration: idempotencyLeaseGeneration,
       recordId: idempotencyRecordId,
       responseBody,
       responseStatus: input.responseStatus,
@@ -466,6 +471,7 @@ async function runIdempotentAiMutation(input: {
   } catch (error) {
     await markIdempotencyFailure({
       error,
+      leaseGeneration: idempotencyLeaseGeneration,
       recordId: idempotencyRecordId,
       tenantExternalKey: idempotencyTenantExternalKey
     });
@@ -1003,6 +1009,7 @@ export function registerEnterpriseAiRoutes(app: EnterpriseRouteRegistrar) {
     }
 
     let idempotencyRecordId: string | undefined;
+    let idempotencyLeaseGeneration: string | undefined;
     let idempotencyTenantExternalKey: string | undefined;
 
     try {
@@ -1033,6 +1040,7 @@ export function registerEnterpriseAiRoutes(app: EnterpriseRouteRegistrar) {
       }
 
       idempotencyRecordId = idempotencyClaim.recordId;
+      idempotencyLeaseGeneration = idempotencyClaim.leaseGeneration;
       const result = await submitEnterpriseAiGenerationJob(
         parsed.data as SubmitEnterpriseAiJobInput,
         actor
@@ -1043,6 +1051,7 @@ export function registerEnterpriseAiRoutes(app: EnterpriseRouteRegistrar) {
       };
 
       await completeEnterpriseIdempotencyKey({
+        leaseGeneration: idempotencyLeaseGeneration,
         recordId: idempotencyRecordId,
         responseBody,
         responseStatus: 202,
@@ -1052,6 +1061,7 @@ export function registerEnterpriseAiRoutes(app: EnterpriseRouteRegistrar) {
     } catch (error) {
       await markIdempotencyFailure({
         error,
+        leaseGeneration: idempotencyLeaseGeneration,
         recordId: idempotencyRecordId,
         tenantExternalKey: idempotencyTenantExternalKey
       });

@@ -7,8 +7,10 @@ import type {
   DeprovisionEnterpriseUserInput,
   DeprovisionEnterpriseUserResult,
   EnterpriseAuthResult,
+  EnterpriseSessionIssuanceResult,
   EnterpriseSnapshot
 } from "../../src/features/enterprise/types";
+import type { PoolClient } from "pg";
 import { withPostgresTransaction } from "../db/pool";
 import type { EnterpriseActor } from "./enterpriseActor";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
@@ -23,9 +25,9 @@ import { runSsoSessionCreationWorkflow } from "./enterpriseSsoSessionPipeline";
 import { runEnterpriseUserDeprovisioningWorkflow } from "./enterpriseUserDeprovisioning";
 import { isActiveStudentAccount, isBillableSeatStatus } from "./enterprisePlanUsage";
 import {
-  mirrorEnterpriseIdentityStateToPostgres,
   maybeMirrorEnterpriseIdentityResultToPostgres,
   maybeMirrorEnterpriseIdentitySnapshotToPostgres,
+  persistEnterpriseIdentityMutationDeltaToPostgres,
   type EnterpriseIdentityPostgresMirrorOptions
 } from "./enterprisePostgresIdentityWrites";
 import {
@@ -53,9 +55,24 @@ import {
   issueEnterpriseSessionToken,
   type IssuedEnterpriseSessionToken
 } from "./enterpriseSessionTokens";
+import { assertEnterpriseSessionCredentialDelivery } from "../../src/features/enterprise/enterpriseSessionResponsePolicy";
 
 function shouldUsePostgresAuthoritativeSessionWrites(): boolean {
   return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+}
+
+function requiredIdentityMutationBaseSnapshot(
+  snapshot: EnterpriseSnapshot | undefined,
+  operation: string
+): EnterpriseSnapshot {
+  if (!snapshot) {
+    throw new EnterpriseRepositoryError(
+      503,
+      `PostgreSQL-authoritative ${operation} requires a base snapshot.`
+    );
+  }
+
+  return snapshot;
 }
 
 function sessionTokenMirrorOptions(input: {
@@ -90,8 +107,13 @@ function issueCreatedSessionToken(input: {
     throw new EnterpriseRepositoryError(500, "Created session was not present in the persisted snapshot.");
   }
 
+  const issued = issueEnterpriseSessionToken(session);
+  assertEnterpriseSessionCredentialDelivery(
+    { session, sessionToken: issued.sessionToken }
+  );
+
   return {
-    issued: issueEnterpriseSessionToken(session),
+    issued,
     sessionId
   };
 }
@@ -103,6 +125,11 @@ function attachIssuedSessionToken<Result extends EnterpriseAuthResult>(
   if (!issued || issued.sessionId !== result.session.id) {
     throw new EnterpriseRepositoryError(500, "Issued session token does not match the created session.");
   }
+
+  assertEnterpriseSessionCredentialDelivery({
+    session: result.session,
+    sessionToken: issued.issued.sessionToken
+  });
 
   return {
     ...result,
@@ -119,6 +146,8 @@ async function mirrorIssuedSessionResultToPostgres<Result extends EnterpriseAuth
     sessionToken: issued.sessionToken
   };
 
+  assertEnterpriseSessionCredentialDelivery(resultWithToken);
+
   return maybeMirrorEnterpriseIdentityResultToPostgres(
     resultWithToken,
     sessionTokenMirrorOptions({
@@ -131,7 +160,19 @@ async function mirrorIssuedSessionResultToPostgres<Result extends EnterpriseAuth
 export async function createEnterpriseInvitation(
   input: CreateEnterpriseInvitationInput,
   actor: EnterpriseActor,
-  baseSnapshot?: EnterpriseSnapshot
+  baseSnapshot?: EnterpriseSnapshot,
+  options?: {
+    afterPersist?: (input: {
+      client: PoolClient;
+      snapshot: EnterpriseSnapshot;
+      tenantId: string;
+    }) => Promise<void>;
+    beforePersist?: (input: {
+      client: PoolClient;
+      tenantId: string;
+    }) => Promise<void>;
+    codeFactory?: () => string;
+  }
 ): Promise<EnterpriseSnapshot> {
   const snapshot = await runEnterpriseInvitationCreationWorkflow({
     actor,
@@ -139,11 +180,27 @@ export async function createEnterpriseInvitation(
     dependencies: {
       assertStaffSeatCapacity,
       assertTenantScoped,
+      codeFactory: options?.codeFactory,
       createAuditLogEntry,
       isBillableSeatStatus,
       loadState,
       persistEnterpriseInvitationMutationToPostgres: async ({ auditLog, snapshot }) => {
-        await mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog);
+        await persistEnterpriseIdentityMutationDeltaToPostgres({
+          afterPersist: options?.afterPersist
+            ? ({ client, tenantId }) => options.afterPersist!({
+                client,
+                snapshot,
+                tenantId
+              })
+            : undefined,
+          auditLog,
+          beforePersist: options?.beforePersist,
+          previousSnapshot: requiredIdentityMutationBaseSnapshot(
+            baseSnapshot,
+            "invitation creation"
+          ),
+          snapshot
+        });
         return snapshot;
       },
       resolveOrganizationUnitId,
@@ -171,7 +228,14 @@ export async function revokeEnterpriseInvitation(
       createAuditLogEntry,
       loadState,
       persistEnterpriseInvitationMutationToPostgres: async ({ auditLog, snapshot }) => {
-        await mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog);
+        await persistEnterpriseIdentityMutationDeltaToPostgres({
+          auditLog,
+          previousSnapshot: requiredIdentityMutationBaseSnapshot(
+            baseSnapshot,
+            "invitation revocation"
+          ),
+          snapshot
+        });
         return snapshot;
       },
       updateState
@@ -188,8 +252,17 @@ export async function revokeEnterpriseInvitation(
 export async function acceptEnterpriseInvitation(
   input: AcceptEnterpriseInvitationInput,
   context: SessionRequestContext,
-  baseSnapshot?: EnterpriseSnapshot
-): Promise<EnterpriseAuthResult> {
+  baseSnapshot?: EnterpriseSnapshot,
+  options?: {
+    afterPersist?: (input: {
+      client: PoolClient;
+      session: EnterpriseSessionIssuanceResult["session"];
+      sessionToken: string;
+      snapshot: EnterpriseSnapshot;
+      tenantId: string;
+    }) => Promise<void>;
+  }
+): Promise<EnterpriseSessionIssuanceResult> {
   let issuedSessionToken: { issued: IssuedEnterpriseSessionToken; sessionId: string } | undefined;
   const result = await runInvitationAcceptanceWorkflow({
     acceptance: input,
@@ -202,14 +275,40 @@ export async function acceptEnterpriseInvitation(
       loadState,
       persistEnterpriseInvitationMutationToPostgres: async ({ auditLog, snapshot }) => {
         issuedSessionToken = issueCreatedSessionToken({ auditLog, snapshot });
-        await mirrorEnterpriseIdentityStateToPostgres(
-          snapshot,
+        await persistEnterpriseIdentityMutationDeltaToPostgres({
+          afterPersist: options?.afterPersist
+            ? async ({ client, tenantId }) => {
+                const issued = issuedSessionToken;
+                const session = issued
+                  ? snapshot.sessions.find((value) => value.id === issued.sessionId)
+                  : undefined;
+
+                if (!issued || !session) {
+                  throw new EnterpriseRepositoryError(
+                    409,
+                    "Invitation acceptance session credential authority is missing."
+                  );
+                }
+
+                await options.afterPersist!({
+                  client,
+                  session,
+                  sessionToken: issued.issued.sessionToken,
+                  snapshot,
+                  tenantId
+                });
+              }
+            : undefined,
           auditLog,
-          undefined,
-          issuedSessionToken
+          options: issuedSessionToken
             ? sessionTokenMirrorOptions(issuedSessionToken)
-            : undefined
-        );
+            : undefined,
+          previousSnapshot: requiredIdentityMutationBaseSnapshot(
+            baseSnapshot,
+            "invitation acceptance"
+          ),
+          snapshot
+        });
         return snapshot;
       },
       recordBlockedSessionAttempt,
@@ -228,7 +327,7 @@ export async function createEnterpriseDemoSession(
   input: CreateEnterpriseDemoSessionInput,
   context: SessionRequestContext,
   baseSnapshot?: EnterpriseSnapshot
-): Promise<EnterpriseAuthResult> {
+): Promise<EnterpriseSessionIssuanceResult> {
   if (shouldUsePostgresAuthoritativeSessionWrites()) {
     throw new EnterpriseRepositoryError(403, "Demo session creation is disabled.");
   }
@@ -255,7 +354,7 @@ export async function createEnterpriseSsoSession(
   input: CreateEnterpriseSsoSessionInput,
   context: SessionRequestContext,
   baseSnapshot?: EnterpriseSnapshot
-): Promise<EnterpriseAuthResult> {
+): Promise<EnterpriseSessionIssuanceResult> {
   let issuedSessionToken: { issued: IssuedEnterpriseSessionToken; sessionId: string } | undefined;
   const result = await runSsoSessionCreationWorkflow({
     baseSnapshot,
@@ -269,14 +368,18 @@ export async function createEnterpriseSsoSession(
       persistSsoSessionCreationToPostgres: async ({ auditLog, snapshot }) => {
         return withPostgresTransaction(async (client) => {
           issuedSessionToken = issueCreatedSessionToken({ auditLog, snapshot });
-          await mirrorEnterpriseIdentityStateToPostgres(
-            snapshot,
+          await persistEnterpriseIdentityMutationDeltaToPostgres({
             auditLog,
             client,
-            issuedSessionToken
+            options: issuedSessionToken
               ? sessionTokenMirrorOptions(issuedSessionToken)
-              : undefined
-          );
+              : undefined,
+            previousSnapshot: requiredIdentityMutationBaseSnapshot(
+              baseSnapshot,
+              "SSO session creation"
+            ),
+            snapshot
+          });
           return snapshot;
         });
       },
@@ -308,7 +411,15 @@ export async function deprovisionEnterpriseUser(
       loadState,
       persistEnterpriseUserDeprovisioningToPostgres: async ({ auditLog, snapshot }) =>
         withPostgresTransaction(async (client) => {
-          await mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog, client);
+          await persistEnterpriseIdentityMutationDeltaToPostgres({
+            auditLog,
+            client,
+            previousSnapshot: requiredIdentityMutationBaseSnapshot(
+              baseSnapshot,
+              "user deprovisioning"
+            ),
+            snapshot
+          });
           await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog, client);
           return snapshot;
         }),
@@ -336,7 +447,14 @@ export async function revokeEnterpriseSession(
       createAuditLogEntry,
       loadState,
       persistEnterpriseSessionRevocationToPostgres: async ({ auditLog, snapshot }) => {
-        await mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog);
+        await persistEnterpriseIdentityMutationDeltaToPostgres({
+          auditLog,
+          previousSnapshot: requiredIdentityMutationBaseSnapshot(
+            baseSnapshot,
+            "session revocation"
+          ),
+          snapshot
+        });
         return snapshot;
       },
       updateState

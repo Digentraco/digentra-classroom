@@ -1,3 +1,5 @@
+import { redactEnterpriseKnownCredentialText } from "../../src/features/enterprise/enterpriseSecretTextRedaction";
+
 export type WorkerHyperdriveEnv = {
   HYPERDRIVE?: {
     connectionString?: string;
@@ -6,9 +8,28 @@ export type WorkerHyperdriveEnv = {
 
 export const tenantExternalKeyPattern = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/;
 export const workerPathParamPattern = /^[A-Za-z0-9_.:-]{1,160}$/;
+const workerRequestIdPattern = /^[A-Za-z0-9._:-]{1,120}$/;
+const workerSensitiveRequestIdPattern =
+  /(?:sk-(?:proj-)?[A-Za-z0-9_-]{16,}|dst1\.[A-Za-z0-9_-]{16,768}\.[A-Za-z0-9_-]{32,128}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|AIza[0-9A-Za-z_-]{20,}|ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9]{16,}_[A-Za-z0-9_]{20,}|(?:AKIA|ASIA)[0-9A-Z]{16})/i;
+const workerRequestIdRedactionSentinel = "[digentra-request-id-redacted]";
+
+function requestIdContainsKnownCredential(candidate: string): boolean {
+  return (
+    redactEnterpriseKnownCredentialText(
+      candidate,
+      workerRequestIdRedactionSentinel
+    ) !== candidate
+  );
+}
 
 export function requestIdFor(request: Request): string {
-  return request.headers.get("X-Digentra-Request-Id") ?? crypto.randomUUID();
+  const candidate = request.headers.get("X-Digentra-Request-Id")?.trim() ?? "";
+
+  return workerRequestIdPattern.test(candidate) &&
+    !workerSensitiveRequestIdPattern.test(candidate) &&
+    !requestIdContainsKnownCredential(candidate)
+    ? candidate
+    : `api_${crypto.randomUUID()}`;
 }
 
 export function hyperdriveConfigured(env: WorkerHyperdriveEnv): boolean {

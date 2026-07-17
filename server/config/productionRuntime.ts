@@ -28,6 +28,7 @@ export interface ProductionRuntimeEnvironment {
   ENTERPRISE_AI_WORKER_TENANTS?: string;
   ENTERPRISE_AUTH_PROVIDER?: string;
   ENTERPRISE_INTEGRATION_ALLOWED_HOSTS?: string;
+  ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY?: string;
   ENTERPRISE_METRICS_ACCESS_TOKEN?: string;
   ENTERPRISE_SESSION_TOKEN_AUDIENCE?: string;
   ENTERPRISE_SESSION_TOKEN_SECRET?: string;
@@ -401,6 +402,13 @@ export function classifyProductionRuntime(
       category: "auth",
       env,
       key: "ENTERPRISE_SESSION_TOKEN_SECRET",
+      minLength: 32,
+      required
+    }),
+    requiredValueRequirement({
+      category: "auth",
+      env,
+      key: "ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY",
       minLength: 32,
       required
     }),

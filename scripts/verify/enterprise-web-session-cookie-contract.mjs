@@ -1,12 +1,15 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
+import ts from "typescript";
 
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-web-session-cookie-report.json");
 
 const webSessionCookieBehaviorTestFiles = [
   "server/enterprise/enterpriseSessionCookies.test.ts",
+  "server/enterprise/enterpriseWebSessionCookieContract.test.ts",
   "server/api/enterpriseIdentityAccessRoutes.test.ts",
   "server/api/enterpriseIdentityAccessRoutes.supertest.test.ts",
   "server/enterprise/authorization.test.ts",
@@ -119,6 +122,49 @@ async function readSources() {
   );
 }
 
+function isApprovedSessionAuthArgument(node) {
+  return (
+    ts.isIdentifier(node) && node.text === "auth"
+  ) || (
+    ts.isPropertyAccessExpression(node) &&
+    ts.isIdentifier(node.expression) &&
+    node.expression.text === "result" &&
+    node.name.text === "auth"
+  );
+}
+
+export function countEnterpriseAuthResponseProjections(source) {
+  const sourceFile = ts.createSourceFile(
+    "enterpriseIdentityAccessRoutes.ts",
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  let count = 0;
+
+  function visit(node) {
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === "enterpriseAuthResponseForClient" &&
+      node.arguments.length === 3 &&
+      ts.isIdentifier(node.arguments[0]) &&
+      node.arguments[0].text === "request" &&
+      ts.isIdentifier(node.arguments[1]) &&
+      node.arguments[1].text === "response" &&
+      isApprovedSessionAuthArgument(node.arguments[2])
+    ) {
+      count += 1;
+    }
+
+    ts.forEachChild(node, visit);
+  }
+
+  visit(sourceFile);
+  return count;
+}
+
 function checkCookieHelper(source, testSource) {
   const missing = [
     ...missingFragments(source, [
@@ -153,7 +199,12 @@ function checkCookieHelper(source, testSource) {
 function checkServerAuthBoundary(sources) {
   const missing = [
     ...missingFragments(sources.identityRoutes, [
-      "setEnterpriseSessionTokenCookie(response as unknown as IdentitySessionCookieResponder, auth);",
+      "function enterpriseAuthResponseForClient(",
+      "enterpriseSessionCredentialCustodyForClient(request)",
+      'if (custody === "browser-cookie")',
+      "setEnterpriseSessionTokenCookie(",
+      "enterpriseSessionResponseForClient(",
+      "sanitizeEnterpriseAuthResultSecrets(auth)",
       "acceptEnterpriseInvitation",
       "createEnterpriseDemoSession",
       "createEnterpriseSsoSession"
@@ -175,6 +226,11 @@ function checkServerAuthBoundary(sources) {
       "SameSite=Strict"
     ]).map((fragment) => `supertest:${fragment}`)
   ];
+  const routeProjectionCount = countEnterpriseAuthResponseProjections(sources.identityRoutes);
+
+  if (routeProjectionCount !== 3) {
+    missing.push(`identity-routes:session-response-route-count:${routeProjectionCount}`);
+  }
 
   return missing.length
     ? failed("web-session-cookie-server-boundary", { missing })
@@ -271,4 +327,6 @@ async function main() {
   }
 }
 
-await main();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  await main();
+}

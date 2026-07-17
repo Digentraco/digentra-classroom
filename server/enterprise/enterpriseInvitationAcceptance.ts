@@ -23,6 +23,10 @@ import {
 } from "./enterpriseRuntimeBackend";
 import { normalizeStaffRoles } from "./enterpriseStaffRoleNormalization";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
+import {
+  generateEnterpriseInvitationAcceptanceCode,
+  invitationAcceptanceCodeMatches
+} from "./enterpriseInvitationCode";
 
 export interface BuildAcceptedInvitationTeacherInput {
   contextTenantId: string;
@@ -365,7 +369,10 @@ export function preflightInvitationAcceptance(input: {
     };
   }
 
-  if (input.acceptance.acceptanceCode.trim().toUpperCase() !== invitation.tokenPreview.toUpperCase()) {
+  if (!invitationAcceptanceCodeMatches({
+    providedCode: input.acceptance.acceptanceCode,
+    storedAuthority: invitation.tokenPreview
+  })) {
     return {
       message: "Invitation code is invalid.",
       statusCode: 403
@@ -1189,5 +1196,5 @@ function defaultInvitedTeacherId(): string {
 }
 
 function defaultInvitationCode(): string {
-  return randomUUID().replace(/-/g, "").slice(0, 8).toUpperCase();
+  return generateEnterpriseInvitationAcceptanceCode();
 }

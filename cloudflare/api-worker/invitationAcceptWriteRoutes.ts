@@ -1,4 +1,8 @@
 import { hyperdriveConfigured, validatedTenantExternalKey } from "./requestPrimitives";
+import {
+  enterpriseSessionCredentialCustodyForClient,
+  enterpriseSessionResponseForClient
+} from "../../src/features/enterprise/enterpriseSessionResponsePolicy";
 
 export type WorkerInvitationAcceptWriteRoutesConfig = {
   invitationAcceptWriteModelEnabled: boolean;
@@ -10,6 +14,7 @@ export type WorkerInvitationAcceptWriteRoutesContext<
   Config extends WorkerInvitationAcceptWriteRoutesConfig
 > = {
   env: {
+    ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY?: string;
     HYPERDRIVE?: {
       connectionString?: string;
     };
@@ -45,13 +50,16 @@ export type WorkerInvitationAcceptWriteRoutesDependencies = {
 };
 
 type InvitationAcceptInput<
+  Config,
   Dependencies extends WorkerInvitationAcceptWriteRoutesDependencies,
   RequestBody
 > = {
   audience: string;
+  config: Config;
   connectionString: string;
   createPostgresClient: Dependencies["createPostgresClient"];
   now: Date;
+  recoveryEncryptionKey?: string;
   request: Request;
   requestBody: RequestBody;
   requestId: string;
@@ -84,12 +92,12 @@ export type WorkerInvitationAcceptWriteRoutesOptions<
   RequestBody,
   Accepted extends {
     invitation: unknown;
-    session: unknown;
+    session: { expiresAt: string; status: string };
     sessionToken: string;
   },
   Snapshot
 > = {
-  acceptInvitation(input: InvitationAcceptInput<Dependencies, RequestBody>): Promise<Accepted>;
+  acceptInvitation(input: InvitationAcceptInput<Config, Dependencies, RequestBody>): Promise<Accepted>;
   dependencies: Dependencies;
   inputFromRequest(request: Request): Promise<RequestBody>;
   isAuthorizationError(error: unknown): WorkerInvitationAcceptAuthorizationError | undefined;
@@ -98,7 +106,7 @@ export type WorkerInvitationAcceptWriteRoutesOptions<
   requestWithSessionProof(request: Request, sessionToken: string): Request;
   safeErrorType(error: unknown): string;
   serviceName: string;
-  sessionCookieHeader(input: InvitationAcceptCookieInput<Accepted>): string | undefined;
+  sessionCookieHeader(input: InvitationAcceptCookieInput<Accepted>): string;
 };
 
 type WorkerInvitationAcceptGuardResult =
@@ -197,7 +205,7 @@ export function registerWorkerInvitationAcceptWriteRoutes<
   RequestBody,
   Accepted extends {
     invitation: unknown;
-    session: unknown;
+    session: { expiresAt: string; status: string };
     sessionToken: string;
   },
   Snapshot
@@ -222,24 +230,34 @@ export function registerWorkerInvitationAcceptWriteRoutes<
 
     try {
       const now = input.now();
+      const sessionCredentialCustody = enterpriseSessionCredentialCustodyForClient(
+        c.req.raw
+      );
       const requestBody = await input.inputFromRequest(c.req.raw);
       const accepted = await input.acceptInvitation({
         audience: config.sessionTokenAudience,
+        config,
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
         createPostgresClient: input.dependencies.createPostgresClient,
         now,
+        recoveryEncryptionKey:
+          c.env.ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY,
         request: c.req.raw,
         requestBody,
         requestId,
         tenantExternalKey: guardResult.tenantExternalKey
       });
-      const sessionCookie = input.sessionCookieHeader({
-        now,
-        session: accepted.session,
-        sessionToken: accepted.sessionToken
-      } as InvitationAcceptCookieInput<Accepted>);
+      if (sessionCredentialCustody === "browser-cookie") {
+        const sessionCookie = input.sessionCookieHeader({
+          now,
+          session: accepted.session,
+          sessionToken: accepted.sessionToken
+        } as InvitationAcceptCookieInput<Accepted>);
 
-      if (sessionCookie) {
+        if (!sessionCookie?.trim()) {
+          throw new Error("Enterprise session credential delivery invariant failed.");
+        }
+
         c.header("Set-Cookie", sessionCookie);
       }
 
@@ -253,14 +271,15 @@ export function registerWorkerInvitationAcceptWriteRoutes<
       });
 
       return c.json({
-        auth: {
-          session: accepted.session,
-          sessionToken: accepted.sessionToken,
-          snapshot
-        },
-        result: {
-          invitation: accepted.invitation
-        },
+        auth: enterpriseSessionResponseForClient(
+          sessionCredentialCustody,
+          {
+            session: accepted.session,
+            sessionToken: accepted.sessionToken,
+            snapshot
+          },
+          now
+        ),
         success: true
       });
     } catch (error) {

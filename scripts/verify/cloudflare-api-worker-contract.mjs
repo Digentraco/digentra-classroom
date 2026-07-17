@@ -17,6 +17,9 @@ import { checkApiWorkerReportExportCreatePrimitivesBoundary } from "./cloudflare
 import { checkApiWorkerLaunchWorkOrderUpdatePrimitivesBoundary } from "./cloudflare-api-worker/checks/launch-work-order-update-primitives.mjs";
 import { checkApiWorkerTemplateGovernancePrimitivesBoundary } from "./cloudflare-api-worker/checks/template-governance-primitives.mjs";
 import { checkApiWorkerTemplatePublishPrimitivesBoundary } from "./cloudflare-api-worker/checks/template-publish-primitives.mjs";
+import { checkApiWorkerRuntimeResponseBoundaries } from "./cloudflare-api-worker/checks/runtime-response-boundaries.mjs";
+import { checkApiWorkerSharedContractsOwnership } from "./cloudflare-api-worker/checks/shared-contracts-ownership.mjs";
+import { checkApiWorkerSsoClaimEvaluationOwnership } from "./cloudflare-api-worker/checks/sso-claim-evaluation-ownership.mjs";
 import { cloudflareApiWorkerOwnershipPrerequisiteRecords } from "./cloudflare-api-worker-domain-ownership-contract.mjs";
 import {
   summarizeWorkerTestDiagnostics,
@@ -37,8 +40,9 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Revalidated at Slice S44bt (2026-07-11): verifier count 24,676 lines.
-const apiWorkerMaxLines = 24678;
+// Revalidated after SSO claim-evaluation primitive ownership extraction (2026-07-14):
+// verifier count 24,514 lines.
+const apiWorkerMaxLines = 24514;
 
 function ownershipPrerequisiteDigest(records) {
   return createHash("sha256")
@@ -280,6 +284,12 @@ const apiWorkerSsoSessionWriteModelPath = path.join(
   "cloudflare",
   "api-worker",
   "ssoSessionWriteModel.ts"
+);
+const apiWorkerSsoSessionCredentialRecoveryPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "ssoSessionCredentialRecovery.ts"
 );
 const apiWorkerInvitationWriteModelPath = path.join(
   rootDir,
@@ -1409,6 +1419,162 @@ const apiWorkerResponsePrimitivesTestPath = path.join(
   "api-worker",
   "responsePrimitives.test.ts"
 );
+const apiWorkerRequestObservationPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "requestObservation.ts"
+);
+const apiWorkerRequestObservationTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "requestObservation.test.ts"
+);
+const apiWorkerUnhandledErrorResponsePath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "unhandledErrorResponse.ts"
+);
+const apiWorkerUnhandledErrorResponseTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "unhandledErrorResponse.test.ts"
+);
+const enterpriseSessionResponsePolicyPath = path.join(
+  rootDir,
+  "src",
+  "features",
+  "enterprise",
+  "enterpriseSessionResponsePolicy.ts"
+);
+const enterpriseSessionResponsePolicyTestPath = path.join(
+  rootDir,
+  "src",
+  "features",
+  "enterprise",
+  "enterpriseSessionResponsePolicy.test.ts"
+);
+const enterpriseApiRuntimePath = path.join(
+  rootDir,
+  "src",
+  "features",
+  "enterprise",
+  "enterpriseApiRuntime.ts"
+);
+const enterpriseApiRuntimeTestPath = path.join(
+  rootDir,
+  "src",
+  "features",
+  "enterprise",
+  "enterpriseApiRuntime.test.ts"
+);
+const enterpriseApiContractTestPath = path.join(
+  rootDir,
+  "src",
+  "features",
+  "enterprise",
+  "enterpriseApiContract.test.ts"
+);
+const enterpriseApiAuthNativeBootstrapTestPath = path.join(
+  rootDir,
+  "src",
+  "features",
+  "enterprise",
+  "enterpriseApiAuthNativeBootstrap.test.ts"
+);
+const enterpriseSessionCookiesPath = path.join(
+  rootDir,
+  "server",
+  "enterprise",
+  "enterpriseSessionCookies.ts"
+);
+const enterpriseSessionCookiesTestPath = path.join(
+  rootDir,
+  "server",
+  "enterprise",
+  "enterpriseSessionCookies.test.ts"
+);
+const enterpriseRepositoryIdentityAccessPath = path.join(
+  rootDir,
+  "server",
+  "enterprise",
+  "enterpriseRepositoryIdentityAccess.ts"
+);
+const enterpriseRepositoryIdentityAccessTestPath = path.join(
+  rootDir,
+  "server",
+  "enterprise",
+  "enterpriseRepositoryIdentityAccess.test.ts"
+);
+const apiWorkerInvitationWriteModelTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "invitationWriteModel.test.ts"
+);
+const apiWorkerSsoSessionWriteModelTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "ssoSessionWriteModel.test.ts"
+);
+const apiWorkerSsoSessionCredentialRecoveryTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "ssoSessionCredentialRecovery.test.ts"
+);
+const enterpriseIdentityAccessRoutesPath = path.join(
+  rootDir,
+  "server",
+  "api",
+  "enterpriseIdentityAccessRoutes.ts"
+);
+const enterpriseIdentityAccessRoutesTestPath = path.join(
+  rootDir,
+  "server",
+  "api",
+  "enterpriseIdentityAccessRoutes.test.ts"
+);
+const enterpriseAuthorizationPath = path.join(
+  rootDir,
+  "server",
+  "enterprise",
+  "authorization.ts"
+);
+const enterpriseAuthorizationTestPath = path.join(
+  rootDir,
+  "server",
+  "enterprise",
+  "authorization.test.ts"
+);
+const enterpriseApiSessionCustodyContractTestPath = path.join(
+  rootDir,
+  "server",
+  "enterprise",
+  "enterpriseApiSessionCustodyContract.test.ts"
+);
+const enterpriseApiOpenApiPath = path.join(
+  rootDir,
+  "docs",
+  "openapi",
+  "enterprise-api.openapi.json"
+);
+const apiWorkerInvitationAcceptWriteRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "invitationAcceptWriteRoutes.test.ts"
+);
+const apiWorkerSsoSessionWriteRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "ssoSessionWriteRoutes.test.ts"
+);
 const apiWorkerCryptoPrimitivesPath = path.join(
   rootDir,
   "cloudflare",
@@ -2302,8 +2468,10 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "clerkWebhookWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "clerkWebhookWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "clerkWebhookPrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "invitationAcceptIdempotency.test.ts"),
   path.join("cloudflare", "api-worker", "invitationAcceptWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "invitationCreateWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "invitationCreateIdempotency.test.ts"),
   path.join("cloudflare", "api-worker", "invitationRevokeWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "lmsReadinessHardeningWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "lmsSyncRetryWriteRoutes.test.ts"),
@@ -2431,6 +2599,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "sessionPolicyExceptionPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "sessionRevokeWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "ssoClaimMappingWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "ssoClaimEvaluationPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "ssoClaimsEvaluationWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "ssoConfigurationWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "ssoHardeningWriteRoutes.test.ts"),
@@ -2448,12 +2617,56 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "configPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "runtimeGuards.test.ts"),
   path.join("cloudflare", "api-worker", "workerErrors.test.ts"),
+  path.join(
+    "cloudflare",
+    "api-worker",
+    "platform",
+    "shared-contracts",
+    "booleanValue.test.ts"
+  ),
+  path.join("cloudflare", "api-worker", "platform", "shared-contracts", "index.test.ts"),
   path.join("cloudflare", "api-worker", "queryPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "usageReportQueryPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "appRateLimit.test.ts"),
   path.join("cloudflare", "api-worker", "workerConfig.test.ts"),
   path.join("cloudflare", "api-worker", "aiMediaLifecyclePrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "requestObservation.test.ts"),
   path.join("cloudflare", "api-worker", "responsePrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "unhandledErrorResponse.test.ts"),
+  path.join("src", "features", "enterprise", "enterpriseSessionResponsePolicy.test.ts"),
+  path.join("src", "features", "enterprise", "enterpriseApiRuntime.test.ts"),
+  path.join("src", "features", "enterprise", "enterpriseApiAuthNativeBootstrap.test.ts"),
+  path.join("src", "features", "enterprise", "enterpriseApiContract.test.ts"),
+  path.join("server", "enterprise", "enterpriseSessionCookies.test.ts"),
+  path.join("server", "enterprise", "enterpriseRepositoryIdentityAccess.test.ts"),
+  path.join("server", "api", "enterpriseIdentityAccessRoutes.test.ts"),
+  path.join("server", "enterprise", "authorization.test.ts"),
+  path.join(
+    "server",
+    "enterprise",
+    "cloudflareApiWorkerRuntimeResponseBoundariesContract.test.ts"
+  ),
+  path.join(
+    "server",
+    "enterprise",
+    "cloudflareApiWorkerSsoClaimEvaluationOwnershipContract.test.ts"
+  ),
+  path.join(
+    "server",
+    "enterprise",
+    "cloudflareApiWorkerSharedContractsOwnershipContract.test.ts"
+  ),
+  path.join(
+    "server",
+    "enterprise",
+    "cloudflareApiWorkerInvitationCredentialCustodyContract.test.ts"
+  ),
+  path.join(
+    "server",
+    "enterprise",
+    "cloudflareApiWorkerInvitationAcceptCredentialCustodyContract.test.ts"
+  ),
+  path.join("server", "enterprise", "enterpriseApiSessionCustodyContract.test.ts"),
   path.join("cloudflare", "api-worker", "cryptoPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "secretPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "sessionPrimitives.test.ts"),
@@ -2503,6 +2716,8 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "aiMediaLifecycleWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "aiProviderConfigWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "aiSafetyHardeningWriteModel.test.ts"),
+  path.join("cloudflare", "api-worker", "ssoSessionCredentialRecovery.test.ts"),
+  path.join("cloudflare", "api-worker", "ssoSessionCredentialRecoveryContract.test.ts"),
   path.join("cloudflare", "api-worker", "ssoSessionWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "invitationWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "rosterIdentityWriteModel.test.ts"),
@@ -2534,6 +2749,7 @@ const forbiddenWorkerSecrets = [
   "GEMINI_API_KEY",
   "GOOGLE_GENERATIVE_AI_API_KEY",
   "FAL_KEY",
+  "ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY",
   "ENTERPRISE_SESSION_TOKEN_SECRET"
 ];
 
@@ -2839,12 +3055,24 @@ function duplicateValues(values) {
 }
 
 function parseEnterpriseApiContractRoutes(source) {
-  return [...source.matchAll(/"method":\s*"(GET|POST|PATCH|PUT|DELETE)",[\s\S]*?"path":\s*"([^"]+)"/g)].map(
-    (match) => ({
-      method: match[1],
-      path: match[2]
-    })
+  const endpointsMatch = source.match(
+    /export const ENTERPRISE_API_ENDPOINTS = (\[[\s\S]*?\]) as const;/
   );
+
+  if (!endpointsMatch) {
+    return [];
+  }
+
+  const endpoints = JSON.parse(endpointsMatch[1]);
+
+  return endpoints
+    .filter(
+      (endpoint) =>
+        endpoint &&
+        ["GET", "POST", "PATCH", "PUT", "DELETE"].includes(endpoint.method) &&
+        typeof endpoint.path === "string"
+    )
+    .map(({ method, path: routePath }) => ({ method, path: routePath }));
 }
 
 function collectExpressRoutes(sources) {
@@ -4065,7 +4293,9 @@ function checkApiWorkerSource(source) {
     "session.created",
     "invitation_accept_unavailable",
     "ENABLE_WORKER_INVITATION_CREATE_WRITE_MODEL",
+    "ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY",
     "enterpriseInvitationCreateEmailLockSql",
+    "runWorkerInvitationCreateIdempotency",
     "createEnterpriseInvitationInputFromRequest",
     "worker_invitation_create_write_model_route_disabled",
     "invitation.created",
@@ -8652,6 +8882,12 @@ function checkApiWorkerInvitationWriteModelBoundary(
     "function assertInvitationRevocable",
     "function assertInvitationRevokePersisted",
     "function invitationRevokedAuditMetadata",
+    "new Uint8Array(16)",
+    "crypto.getRandomValues(bytes)",
+    "sha256Hex(code.trim().toUpperCase())",
+    "invitationCodeDigestIsCanonical(input.storedDigest)",
+    "await dependencies.enforceInvitationFailureRateLimit({",
+    "throw new WorkerPostgresCommittedTransactionError(",
     "invitation_pending_duplicate",
     "invitation_lifecycle_integrity_violation",
     "invitation_temporal_integrity_violation",
@@ -11807,7 +12043,7 @@ function checkApiWorkerDataSubjectRequestCreatePrimitivesBoundary(
     dataSubjectRequestCreatePreviewEnv:
       "17f90ad3bee23feddf6b88e5c37a31cdc9a48c660693d03e0f362cae966eaf5e",
     fakePostgresClient:
-      "431d4ac4c0348e6e56347132af3c1677ab8ea82a751781d95f0f74bf951b55f7",
+      "f94cd7b7007187dc8fc3c307cbd0d277f52f5c4b0737a94bd5cfc1eafbc72894",
     operationalRecordPayloadDigest:
       "a4aad6874d7c60e0ea3acb405f61ec01151e0bdf6642c4f94e85f0dadd096d37",
     sessionAuthorityRow:
@@ -12427,7 +12663,7 @@ function checkApiWorkerDataSubjectRequestCreatePrimitivesBoundary(
   if (workerTestAst.parseDiagnostics.length) astFailures.push("worker_test_parse_diagnostics");
   if (
     workerFactoryDeclarationDigest !==
-    "a8a127802354cbe98d8f7e137778a9c9b3089a3547079fcd8e05afe1b4abdf60"
+    "82ea0a740562b464ac3e8e51fcc127182daf1a1c027384f81811f5cdc1997664"
   ) astFailures.push("worker_factory_declaration_digest_invalid");
   if (!workerFactoryRuntimeImportManifest.valid) {
     astFailures.push("worker_factory_runtime_import_manifest_invalid");
@@ -14508,7 +14744,7 @@ function checkApiWorkerRequestPrimitivesBoundary(
   );
   const timestampTestDeclarationEvidence = executableVitestTestDeclarationEvidence({
     expectedSemanticDigest:
-      "7dcbf8286f9ce0e1de1c627468ef728291365c112ee25e3b54f01ff1b73bb180",
+      "3cf90883d2a5fa91e92f218ef5620b9ffabea77b50385ff93cd863febd5584af",
     parserModulePath: "./requestPrimitives",
     parserName: "timestampMs",
     suiteTitle: "Worker request primitives",
@@ -15075,6 +15311,7 @@ function checkApiWorkerAppRateLimitBoundary(
 ) {
   const requiredWorkerFragments = [
     "./api-worker/appRateLimit",
+    "enforceInvitationFailureRateLimit: enforceWorkerInvitationFailureRateLimit",
     "enforceAppRateLimit: enforceWorkerAppRateLimit",
     "return enforceWorkerAppRateLimit({",
     "workerTrustedNetworkPeer",
@@ -15104,6 +15341,7 @@ function checkApiWorkerAppRateLimitBoundary(
     "function safeWorkerRateLimitRef(",
     "function safeWorkerRateLimitRequestId(",
     "export type WorkerEnterpriseNetworkRateLimitOperation =",
+    '| "invitation-accept"',
     '| "sso-bootstrap"',
     '| "clerk-webhook"',
     '| "fal-webhook"',
@@ -15111,18 +15349,23 @@ function checkApiWorkerAppRateLimitBoundary(
     "export function workerTrustedNetworkPeer(",
     'request.headers.get("CF-Connecting-IP")',
     "function workerEnterpriseNetworkRateLimitRequestMatchesOperation(",
+    'path === "/api/enterprise/auth/accept-invitation"',
     'path === "/api/enterprise/auth/sso-session"',
     'path === "/api/enterprise/clerk/webhook"',
     'path === "/api/enterprise/ai/webhooks/fal"',
     "workerIdpDirectoryWebhookPathPattern.test(path)",
     "export async function enforceWorkerAppRateLimit(",
     "export async function enforceWorkerEnterpriseNetworkRateLimit(",
+    "export async function enforceWorkerInvitationFailureRateLimit(",
     "workerAppRateLimitStore === \"disabled\"",
     "workerTrustedNetworkPeer(input.request)",
     "workerRateLimitIdentityRefPattern.test(tenantExternalKey)",
     "workerEnterpriseNetworkRateLimitRequestMatchesOperation(",
     "sha256Hex(trustedPeer)",
     "sha256Hex(tenantExternalKey)",
+    "sha256Hex(invitationId)",
+    ":invitation:sha256:${invitationHash}",
+    "Math.max(1, Math.min(5, input.config.workerAppRateLimitMax))",
     ":operation:${input.operation}:tenant:sha256:${tenantHash}",
     "sha256:${await sha256Hex(scopeKeyPreview)}",
     'typeof requestCountValue !== "number"',
@@ -15155,6 +15398,8 @@ function checkApiWorkerAppRateLimitBoundary(
     "fails closed before PostgreSQL when no trusted Cloudflare peer is available",
     "fails closed when the declared operation does not match the request route",
     "fails SSO bootstrap closed when its PostgreSQL network counter exceeds the limit",
+    "counts invitation-code failures by hashed peer, tenant, and invitation with a five-attempt cap",
+    "fails invitation-code budgeting closed without a trusted peer and at the sixth failure",
     "fails the network limiter closed for $label"
   ];
   const missingWorkerFragments = requiredWorkerFragments.filter(
@@ -15247,12 +15492,24 @@ function checkApiWorkerConfigBoundary(
     "fails closed through every production configuration requirement",
     "rejects malformed bounded numeric configuration"
   ];
-  const featureFlagConfigCount = (
-    workerConfigSource.match(/\w+Enabled: boolEnabled\(/g) ?? []
-  ).length;
-  const featureFlagBindingCount = new Set(
-    workerConfigSource.match(/env\.ENABLE_WORKER_[A-Z0-9_]+/g) ?? []
-  ).size;
+  const featureFlagBindings = new Set(
+    [...workerConfigSource.matchAll(/env\.(ENABLE_WORKER_[A-Z0-9_]+)/g)].map(
+      (match) => match[1]
+    )
+  );
+  const configuredFeatureFlagBindings = new Set(
+    [...workerConfigSource.matchAll(/boolEnabled\(\s*env\.(ENABLE_WORKER_[A-Z0-9_]+)/g)].map(
+      (match) => match[1]
+    )
+  );
+  const featureFlagBindingCount = featureFlagBindings.size;
+  const featureFlagConfigCount = configuredFeatureFlagBindings.size;
+  const missingFeatureFlagConfigs = [...featureFlagBindings].filter(
+    (binding) => !configuredFeatureFlagBindings.has(binding)
+  );
+  const unexpectedFeatureFlagConfigs = [...configuredFeatureFlagBindings].filter(
+    (binding) => !featureFlagBindings.has(binding)
+  );
   const missingWorkerFragments = requiredWorkerFragments.filter(
     (fragment) => !apiWorkerSource.includes(fragment)
   );
@@ -15275,17 +15532,21 @@ function checkApiWorkerConfigBoundary(
     missingWorkerConfigFragments.length ||
     unsafeWorkerConfigFragments.length ||
     missingWorkerConfigTestFragments.length ||
+    missingFeatureFlagConfigs.length ||
+    unexpectedFeatureFlagConfigs.length ||
     featureFlagConfigCount !== 139 ||
     featureFlagBindingCount !== 139
   ) {
     return failed("cloudflare-api-worker-config-boundary", {
       featureFlagBindingCount,
       featureFlagConfigCount,
+      missingFeatureFlagConfigs,
       missingWorkerConfigFragments,
       missingWorkerConfigTestFragments,
       missingWorkerFragments,
       unsafeWorkerConfigFragments,
-      unsafeWorkerFragments
+      unsafeWorkerFragments,
+      unexpectedFeatureFlagConfigs
     });
   }
 
@@ -34789,7 +35050,6 @@ function checkApiWorkerIdempotencyBoundary(
     "completeIdempotencyKey: completeWorkerIdempotencyKey",
     "hashRequestForIdempotency: workerEnterpriseRequestHash",
     "idempotencyKeyFromRequest: workerIdempotencyKeyFromRequest",
-    "nowMs()",
     "timestampMs"
   ];
   const requiredIdempotencyFragments = [
@@ -34812,9 +35072,16 @@ function checkApiWorkerIdempotencyBoundary(
     "FOR UPDATE",
     "WHERE id = $1",
     "AND tenant_id = $6",
-    "AND tenant_id = $4",
+    "AND tenant_id = $7",
     "workerIdempotencyLockTtlSeconds = 15 * 60",
-    "dependencies.nowMs()",
+    "recovery_expires_at > statement_timestamp() AS recovery_is_valid",
+    "locked_until > statement_timestamp() AS lock_is_valid",
+    "row.recovery_is_valid !== true",
+    "row.lock_is_valid !== false",
+    "locked_until <= statement_timestamp()",
+    "lease_generation = lease_generation + 1",
+    "AND lease_generation = $8::bigint",
+    "AND locked_until > statement_timestamp()",
     "assertNoOutboxSecretFields",
     "idempotency_key_required",
     "invalid_idempotency_key",
@@ -34840,6 +35107,11 @@ function checkApiWorkerIdempotencyBoundary(
     "rejects a reused key when the canonical request hash differs",
     "rejects an in-flight claim before its processing lease expires",
     "restarts an expired matching claim for the same tenant and actor",
+    "returns a DB-clock-valid invitation session credential recovery envelope",
+    "expired on the PostgreSQL clock",
+    "lock_is_valid: true",
+    "lock_is_valid: false",
+    "locked_until <= statement_timestamp()",
     "fails closed for malformed replay bodies and statuses",
     "completes only secret-free responses and requires a tenant-scoped update",
     "idempotency_key_conflict",
@@ -34861,6 +35133,11 @@ function checkApiWorkerIdempotencyBoundary(
     "async function claimWorkerIdempotencyKey(",
     "async function completeWorkerIdempotencyKey("
   ];
+  const forbiddenIdempotencyFragments = [
+    "dependencies.nowMs()",
+    "Date.now()",
+    "nowMs(): number"
+  ];
   const missingWorkerFragments = requiredWorkerFragments.filter(
     (fragment) => !apiWorkerSource.includes(fragment)
   );
@@ -34876,6 +35153,9 @@ function checkApiWorkerIdempotencyBoundary(
   const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
     apiWorkerSource.includes(fragment)
   );
+  const unsafeIdempotencyFragments = forbiddenIdempotencyFragments.filter((fragment) =>
+    idempotencySource.includes(fragment)
+  );
   const idempotencyAuthorizationAdapterCount = apiWorkerSource.split(
     "error instanceof WorkerIdempotencyAuthorizationError"
   ).length - 1;
@@ -34886,6 +35166,7 @@ function checkApiWorkerIdempotencyBoundary(
     missingTestFragments.length ||
     missingApiWorkerTestFragments.length ||
     idempotencyAuthorizationAdapterCount < 2 ||
+    unsafeIdempotencyFragments.length ||
     unsafeWorkerFragments.length
   ) {
     return failed("cloudflare-api-worker-idempotency-boundary", {
@@ -34894,6 +35175,7 @@ function checkApiWorkerIdempotencyBoundary(
       missingTestFragments,
       missingWorkerFragments,
       idempotencyAuthorizationAdapterCount,
+      unsafeIdempotencyFragments,
       unsafeWorkerFragments
     });
   }
@@ -37211,6 +37493,64 @@ async function main() {
       fs.readFile(apiWorkerQueueTestPath, "utf8"),
       fs.readFile(packageJsonPath, "utf8")
     ]);
+  const [
+    apiWorkerRequestObservationSource,
+    apiWorkerRequestObservationTestSource,
+    apiWorkerUnhandledErrorResponseSource,
+    apiWorkerUnhandledErrorResponseTestSource,
+    enterpriseSessionResponsePolicySource,
+    enterpriseSessionResponsePolicyTestSource,
+    enterpriseApiRuntimeSource,
+    enterpriseApiRuntimeTestSource,
+    enterpriseApiAuthNativeBootstrapTestSource,
+    enterpriseApiContractTestSource,
+    enterpriseSessionCookiesSource,
+    enterpriseSessionCookiesTestSource,
+    enterpriseRepositoryIdentityAccessSource,
+    enterpriseRepositoryIdentityAccessTestSource,
+    apiWorkerInvitationWriteModelTestSource,
+    apiWorkerSsoSessionWriteModelTestSource,
+    enterpriseIdentityAccessRoutesSource,
+    enterpriseIdentityAccessRoutesTestSource,
+    enterpriseAuthorizationSource,
+    enterpriseAuthorizationTestSource,
+    enterpriseApiSessionCustodyContractTestSource,
+    enterpriseApiOpenApiSource,
+    apiWorkerInvitationAcceptWriteRoutesTestSource,
+    apiWorkerSsoSessionWriteRoutesTestSource
+  ] = await Promise.all([
+    fs.readFile(apiWorkerRequestObservationPath, "utf8"),
+    fs.readFile(apiWorkerRequestObservationTestPath, "utf8"),
+    fs.readFile(apiWorkerUnhandledErrorResponsePath, "utf8"),
+    fs.readFile(apiWorkerUnhandledErrorResponseTestPath, "utf8"),
+    fs.readFile(enterpriseSessionResponsePolicyPath, "utf8"),
+    fs.readFile(enterpriseSessionResponsePolicyTestPath, "utf8"),
+    fs.readFile(enterpriseApiRuntimePath, "utf8"),
+    fs.readFile(enterpriseApiRuntimeTestPath, "utf8"),
+    fs.readFile(enterpriseApiAuthNativeBootstrapTestPath, "utf8"),
+    fs.readFile(enterpriseApiContractTestPath, "utf8"),
+    fs.readFile(enterpriseSessionCookiesPath, "utf8"),
+    fs.readFile(enterpriseSessionCookiesTestPath, "utf8"),
+    fs.readFile(enterpriseRepositoryIdentityAccessPath, "utf8"),
+    fs.readFile(enterpriseRepositoryIdentityAccessTestPath, "utf8"),
+    fs.readFile(apiWorkerInvitationWriteModelTestPath, "utf8"),
+    fs.readFile(apiWorkerSsoSessionWriteModelTestPath, "utf8"),
+    fs.readFile(enterpriseIdentityAccessRoutesPath, "utf8"),
+    fs.readFile(enterpriseIdentityAccessRoutesTestPath, "utf8"),
+    fs.readFile(enterpriseAuthorizationPath, "utf8"),
+    fs.readFile(enterpriseAuthorizationTestPath, "utf8"),
+    fs.readFile(enterpriseApiSessionCustodyContractTestPath, "utf8"),
+    fs.readFile(enterpriseApiOpenApiPath, "utf8"),
+    fs.readFile(apiWorkerInvitationAcceptWriteRoutesTestPath, "utf8"),
+    fs.readFile(apiWorkerSsoSessionWriteRoutesTestPath, "utf8")
+  ]);
+  const [
+    apiWorkerSsoSessionCredentialRecoverySource,
+    apiWorkerSsoSessionCredentialRecoveryTestSource
+  ] = await Promise.all([
+    fs.readFile(apiWorkerSsoSessionCredentialRecoveryPath, "utf8"),
+    fs.readFile(apiWorkerSsoSessionCredentialRecoveryTestPath, "utf8")
+  ]);
   const serverApiSources = await readServerApiSources();
   const config = JSON.parse(stripJsonComments(wranglerSource));
   const packageJson = JSON.parse(packageJsonSource);
@@ -37531,6 +37871,62 @@ async function main() {
       apiWorkerResponsePrimitivesSource,
       apiWorkerResponsePrimitivesTestSource
     ),
+    checkApiWorkerSsoClaimEvaluationOwnership({
+      behaviorTestCommandPaths: apiWorkerBehaviorTestCommandPaths.map((testPath) =>
+        testPath.split(path.sep).join("/")
+      ),
+      rootDir
+    }),
+    checkApiWorkerSharedContractsOwnership({
+      behaviorTestCommandPaths: apiWorkerBehaviorTestCommandPaths.map((testPath) =>
+        testPath.split(path.sep).join("/")
+      ),
+      rootDir
+    }),
+    checkApiWorkerRuntimeResponseBoundaries({
+      apiContractSource: enterpriseApiContractSource,
+      apiContractTestSource: enterpriseApiContractTestSource,
+      apiCustodyTestSource: enterpriseApiSessionCustodyContractTestSource,
+      behaviorTestCommandPaths: apiWorkerBehaviorTestCommandPaths.map((testPath) =>
+        testPath.split(path.sep).join("/")
+      ),
+      clientRuntimeSource: enterpriseApiRuntimeSource,
+      clientRuntimeTestSource: enterpriseApiRuntimeTestSource,
+      clientAuthBootstrapTestSource: enterpriseApiAuthNativeBootstrapTestSource,
+      invitationRouteSource: apiWorkerInvitationAcceptWriteRoutesSource,
+      invitationRouteTestSource: apiWorkerInvitationAcceptWriteRoutesTestSource,
+      invitationWriteModelSource: apiWorkerInvitationWriteModelSource,
+      invitationWriteModelTestSource: apiWorkerInvitationWriteModelTestSource,
+      nodeCookieSource: enterpriseSessionCookiesSource,
+      nodeCookieTestSource: enterpriseSessionCookiesTestSource,
+      nodeRepositorySource: enterpriseRepositoryIdentityAccessSource,
+      nodeRepositoryTestSource: enterpriseRepositoryIdentityAccessTestSource,
+      nodeRouteSource: enterpriseIdentityAccessRoutesSource,
+      nodeRouteTestSource: enterpriseIdentityAccessRoutesTestSource,
+      nodeAuthorizationSource: enterpriseAuthorizationSource,
+      nodeAuthorizationTestSource: enterpriseAuthorizationTestSource,
+      openApiSource: enterpriseApiOpenApiSource,
+      requestObservationSource: apiWorkerRequestObservationSource,
+      requestObservationTestSource: apiWorkerRequestObservationTestSource,
+      requestPrimitivesSource: apiWorkerRequestPrimitivesSource,
+      requestPrimitivesTestSource: apiWorkerRequestPrimitivesTestSource,
+      responsePrimitivesSource: apiWorkerResponsePrimitivesSource,
+      responsePrimitivesTestSource: apiWorkerResponsePrimitivesTestSource,
+      sessionPolicySource: enterpriseSessionResponsePolicySource,
+      sessionPolicyTestSource: enterpriseSessionResponsePolicyTestSource,
+      sessionPrimitivesSource: apiWorkerSessionPrimitivesSource,
+      sessionPrimitivesTestSource: apiWorkerSessionPrimitivesTestSource,
+      ssoRecoverySource: apiWorkerSsoSessionCredentialRecoverySource,
+      ssoRecoveryTestSource: apiWorkerSsoSessionCredentialRecoveryTestSource,
+      ssoRouteSource: apiWorkerSsoSessionWriteRoutesSource,
+      ssoRouteTestSource: apiWorkerSsoSessionWriteRoutesTestSource,
+      ssoWriteModelSource: apiWorkerSsoSessionWriteModelSource,
+      ssoWriteModelTestSource: apiWorkerSsoSessionWriteModelTestSource,
+      unhandledErrorSource: apiWorkerUnhandledErrorResponseSource,
+      unhandledErrorTestSource: apiWorkerUnhandledErrorResponseTestSource,
+      workerSource: apiWorkerSource,
+      workerTestSource: apiWorkerTestSource
+    }),
     checkApiWorkerCryptoPrimitivesBoundary(
       apiWorkerRouteSource,
       apiWorkerCryptoPrimitivesSource,

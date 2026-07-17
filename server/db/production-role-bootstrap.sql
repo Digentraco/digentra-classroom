@@ -248,7 +248,7 @@ BEGIN
         ('enterprise_sessions', ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']::TEXT[]),
         ('enterprise_student_submissions', ARRAY['SELECT', 'INSERT', 'UPDATE']::TEXT[]),
         ('enterprise_tenants', ARRAY['SELECT', 'INSERT', 'UPDATE']::TEXT[]),
-        ('enterprise_user_roles', ARRAY['SELECT', 'INSERT', 'DELETE']::TEXT[]),
+        ('enterprise_user_roles', ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']::TEXT[]),
         ('enterprise_users', ARRAY['SELECT', 'INSERT', 'UPDATE']::TEXT[]),
         ('enterprise_webhook_events', ARRAY['SELECT', 'INSERT', 'UPDATE']::TEXT[])
     ) AS matrix(table_name, privileges)

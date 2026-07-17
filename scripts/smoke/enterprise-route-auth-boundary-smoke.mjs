@@ -222,7 +222,8 @@ async function main() {
         body: {
           userId: "user_001",
           deviceName: "Enterprise Route Auth Boundary Smoke"
-        }
+        },
+        headers: { "x-digentra-client-platform": "native" }
       })
     );
     assert(demoSession.status === 201, `Demo session creation expected 201, got ${demoSession.status}.`);

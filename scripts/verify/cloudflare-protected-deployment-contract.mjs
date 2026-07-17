@@ -57,6 +57,7 @@ const requiredWorkflowTokens = [
   "CLOUDFLARE_ROUTE_HOST: ${{ vars.CLOUDFLARE_ROUTE_HOST }}",
   "CLOUDFLARE_REQUIRED_REVIEWER_COUNT: ${{ vars.CLOUDFLARE_REVIEWER_COUNT }}",
   "CLOUDFLARE_ZONE_ID: ${{ vars.CLOUDFLARE_ZONE_ID }}",
+  "ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY: ${{ secrets.ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY }}",
   "ENTERPRISE_METRICS_ACCESS_TOKEN: ${{ secrets.ENTERPRISE_METRICS_ACCESS_TOKEN }}",
   "REQUIRE_CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE: \"true\"",
   "REQUIRE_CLOUDFLARE_REMOTE_RESOURCE_EVIDENCE: \"true\"",
@@ -65,8 +66,12 @@ const requiredWorkflowTokens = [
   "npm run verify:cloudflare-api-worker-domain-ownership:analyze",
   "npm run verify:cloudflare-hyperdrive-live",
   "npm run verify:cloudflare-wrangler-lock",
-  "Sync Cloudflare API Worker runtime secrets",
-  "printf '%s' \"$ENTERPRISE_METRICS_ACCESS_TOKEN\" | WRANGLER_LOG=none ./node_modules/.bin/wrangler secret put ENTERPRISE_METRICS_ACCESS_TOKEN --config wrangler.api.jsonc --env production",
+  "umask 077",
+  "secrets_dir=\"$(mktemp -d \"$RUNNER_TEMP/digentra-api-worker-secrets.XXXXXX\")\"",
+  "secrets_file=\"$secrets_dir/secrets.json\"",
+  "trap 'rm -rf \"$secrets_dir\"' EXIT HUP INT TERM",
+  "node scripts/deploy/write-cloudflare-api-worker-secrets-file.mjs \"$secrets_file\"",
+  "--secrets-file \"$secrets_file\"",
   "npm run verify:cloudflare-remote-resources:env",
   "npm run verify:enterprise-production-config:env",
   "Run protected production readiness gate",
@@ -874,7 +879,7 @@ export function validateCloudflareProtectedDeploymentWorkflow(workflow) {
       }
 
       return (
-        /\bsecret\s+put\b/u.test(command) ||
+        /\b(?:versions\s+)?secret\s+(?:put|delete|bulk)\b/u.test(command) ||
         /\bversions\s+deploy\b/u.test(command) ||
         /\brollback\b/u.test(command) ||
         (/\bversions\s+upload\b/u.test(command) && !command.includes("--dry-run"))
@@ -904,9 +909,19 @@ export function validateCloudflareProtectedDeploymentWorkflow(workflow) {
   const productionApprovalGateIndex = firstRunIndex(
     "npm run verify:cloudflare-approval-evidence:env"
   );
-  const secretRotationIndex = runCommands.findIndex((command) =>
-    /\bsecret\s+put\s+ENTERPRISE_METRICS_ACCESS_TOKEN\b/u.test(command)
+  const protectedSecretMutationPresent = runCommands.some(
+    (command) =>
+      /\bwrangler(?:@[^\s]+)?\b/u.test(command) &&
+      /\b(?:versions\s+)?secret\s+(?:put|delete|bulk)\b/u.test(command)
   );
+  const apiCandidateUploadCommand =
+    runCommands.find(
+      (command) =>
+        /\bwrangler(?:@[^\s]+)?\b/u.test(command) &&
+        /\bversions\s+upload\b/u.test(command) &&
+        command.includes("--config wrangler.api.jsonc") &&
+        !command.includes("--dry-run")
+    ) ?? "";
   const wranglerAttestationIndex = firstRunIndex(
     "npm run verify:cloudflare-wrangler-lock"
   );
@@ -934,17 +949,25 @@ export function validateCloudflareProtectedDeploymentWorkflow(workflow) {
   if (nativeApprovalResolverIndex === -1) {
     missing.push("cloudflare_approval_review_history_resolution_required");
   }
-  if (
-    secretRotationIndex !== -1 &&
-    (productionApprovalGateIndex === -1 || secretRotationIndex < productionApprovalGateIndex)
-  ) {
-    missing.push("cloudflare_secret_rotation_after_approval_gate_required");
+  if (protectedSecretMutationPresent) {
+    missing.push("cloudflare_protected_secret_put_forbidden");
+  }
+  if (!apiCandidateUploadCommand.includes('--secrets-file "$secrets_file"')) {
+    missing.push("cloudflare_api_worker_candidate_secrets_file_required");
+  }
+  if (!apiCandidateUploadCommand.includes("trap 'rm -rf \"$secrets_dir\"' EXIT HUP INT TERM")) {
+    missing.push("cloudflare_api_worker_candidate_secret_file_cleanup_required");
   }
   if (
-    secretRotationIndex !== -1 &&
-    (externalApprovalResolverIndex === -1 || secretRotationIndex < externalApprovalResolverIndex)
+    !apiCandidateUploadCommand.includes("umask 077") ||
+    !apiCandidateUploadCommand.includes(
+      'secrets_dir="$(mktemp -d "$RUNNER_TEMP/digentra-api-worker-secrets.XXXXXX")"'
+    ) ||
+    !apiCandidateUploadCommand.includes(
+      'node scripts/deploy/write-cloudflare-api-worker-secrets-file.mjs "$secrets_file"'
+    )
   ) {
-    missing.push("cloudflare_external_approval_resolution_before_secret_rotation_required");
+    missing.push("cloudflare_api_worker_candidate_secret_file_custody_required");
   }
   if (
     firstRemoteMutationIndex !== -1 &&

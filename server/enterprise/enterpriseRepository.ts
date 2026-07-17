@@ -330,6 +330,7 @@ export {
   getEnterpriseAccessibilitySummary,
   getEnterpriseAuditIntegrityReport,
   getEnterpriseAuditLog,
+  getEnterpriseAuthoritativeSnapshot,
   getEnterpriseContinuitySummary,
   getEnterpriseIdpDirectoryReadinessSummary,
   getEnterpriseIncidentQueueSummary,

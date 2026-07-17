@@ -90,7 +90,11 @@ describe("withPostgresReadTransaction", () => {
     expect(result).toBe("read");
     expect(stub.getConnectCount()).toBe(1);
     expect(stub.getReleaseCount()).toBe(1);
-    expect(stub.queries).toEqual(["BEGIN READ ONLY", "SELECT read_model", "COMMIT"]);
+    expect(stub.queries).toEqual([
+      "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
+      "SELECT read_model",
+      "COMMIT"
+    ]);
   });
 
   it("reuses an active write transaction when read models run inside a projection unit of work", async () => {
@@ -121,7 +125,7 @@ describe("withPostgresReadTransaction", () => {
     expect(stub.getConnectCount()).toBe(1);
     expect(stub.getReleaseCount()).toBe(1);
     expect(stub.queries).toEqual([
-      "BEGIN READ ONLY",
+      "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
       "SELECT before_read_failure",
       "ROLLBACK"
     ]);

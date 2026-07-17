@@ -55,6 +55,49 @@ describe("Worker request primitives", () => {
     expect(hyperdriveConfigured({})).toBe(false);
   });
 
+  it("normalizes request IDs and rejects blank, oversized, malformed, and secret-shaped values", () => {
+    expect(
+      requestIdFor(
+        new Request("https://api.classroom.digentra.co", {
+          headers: { "X-Digentra-Request-Id": "  req_worker_boundary_002  " }
+        })
+      )
+    ).toBe("req_worker_boundary_002");
+
+    for (const requestId of [
+      "",
+      "r".repeat(121),
+      "request/id",
+      `sk-proj-${"a".repeat(32)}`,
+      `dst1.${"a".repeat(32)}.${"b".repeat(43)}`,
+      `trace:sk-proj-${"a".repeat(32)}`,
+      `req:dst1.${"a".repeat(32)}.${"b".repeat(43)}`,
+      `request.eyJ${"a".repeat(16)}.${"b".repeat(16)}.${"c".repeat(32)}`,
+      `req:AIza${"a".repeat(24)}`,
+      `trace:ghp_${"a".repeat(36)}`,
+      `req:github_pat_${"a".repeat(16)}_${"b".repeat(20)}`,
+      `trace:AKIA${"A".repeat(16)}`,
+      `trace:ASIA${"A".repeat(16)}`,
+      `traceAIza${"a".repeat(24)}`,
+      `traceghp_${"a".repeat(36)}`,
+      `tracegithub_pat_${"a".repeat(16)}_${"b".repeat(20)}`,
+      `traceAKIA${"A".repeat(16)}`,
+      `traceASIA${"A".repeat(16)}`
+    ]) {
+      expect(
+        requestIdFor(
+          new Request("https://api.classroom.digentra.co", {
+            headers: { "X-Digentra-Request-Id": requestId }
+          })
+        )
+      ).toMatch(/^api_[0-9a-f-]{36}$/);
+    }
+
+    expect(requestIdFor(new Request("https://api.classroom.digentra.co"))).toMatch(
+      /^api_[0-9a-f-]{36}$/
+    );
+  });
+
   it("derives deterministic UUIDs from legacy identifiers", async () => {
     await expect(workerLegacyIdToUuid("enterprise_tenant", "tenant_northview")).resolves.toMatch(
       /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/

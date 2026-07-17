@@ -21,19 +21,16 @@ import { withWorkerPostgresTransaction } from "./postgresTransaction";
  * imports that primitive directly rather than duplicating its large parsed
  * shape.
  *
- * The claim-matching pipeline itself (`buildSsoClaimsEvaluation`,
- * `claimsEvaluatedAuditMetadata`, `readSsoClaimMappingsForEvaluation`,
- * `resolveSsoClaimMappingOrganizationUnit`, `assignedRoles`) is shared with
- * the already-extracted `ssoSessionWriteModel.ts` (Slice S9) and with the
- * still-inline IdP directory sync flow, so it stays in the monolith and is
- * injected here rather than moved — moving it would have broken S9's
- * `createEnterpriseSsoSessionInPostgres`, which depends on the exact same
- * monolith functions by reference. `resolveSsoReadinessOrganizationUnit` and
- * `ssoConfigurationOrDefault` are likewise shared with the still-inline
- * `hardenIdpDirectoryReadinessInPostgres`, and `buildSsoReadinessSummary`
- * (and its two SQL statements) is shared with the still-inline
- * `readSsoReadinessFromPostgres` read model, so all three also stay and are
- * injected. `ssoReadiness`'s concrete shape
+ * The pure claim-matching policy and privacy-safe audit projection now belong
+ * to `ssoClaimEvaluationPrimitives.ts`; the entrypoint injects that single
+ * owner into this model, `ssoSessionWriteModel.ts`, and
+ * `idpDirectoryWriteModel.ts`. The PostgreSQL claim-mapping reader and
+ * organization-unit/configuration resolvers remain shared entrypoint wiring
+ * and are injected here. `resolveSsoReadinessOrganizationUnit` and
+ * `ssoConfigurationOrDefault` are likewise shared with
+ * `hardenIdpDirectoryReadinessInPostgres`, while `buildSsoReadinessSummary`
+ * (and its two SQL statements) is shared with
+ * `readSsoReadinessFromPostgres`. `ssoReadiness`'s concrete shape
  * (`EnterpriseSsoReadinessSummary`) is opaque to this module (only ever
  * passed through into the result), so it is typed as `unknown` here.
  */

@@ -171,6 +171,7 @@ const requiredDocumentedKeys = [
   "ENTERPRISE_AUTH_PROVIDER",
   "ENTERPRISE_EVIDENCE_TENANT_ID",
   "ENTERPRISE_INTEGRATION_ALLOWED_HOSTS",
+  "ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY",
   "ENTERPRISE_METRICS_ACCESS_TOKEN",
   "ENTERPRISE_RUNTIME_TENANT_ID",
   "ENTERPRISE_SESSION_TOKEN_AUDIENCE",
@@ -301,6 +302,7 @@ const productionRequiredKeys = [
   "ENTERPRISE_AI_WORKER_TENANTS",
   "ENTERPRISE_AUTH_PROVIDER",
   "ENTERPRISE_INTEGRATION_ALLOWED_HOSTS",
+  "ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY",
   "ENTERPRISE_METRICS_ACCESS_TOKEN",
   "ENTERPRISE_RUNTIME_TENANT_ID",
   "ENTERPRISE_SESSION_TOKEN_AUDIENCE",
@@ -360,6 +362,7 @@ const secretKeys = new Set([
   "DATABASE_MIGRATION_URL",
   "DATABASE_URL",
   "ENTERPRISE_SESSION_TOKEN_SECRET",
+  "ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY",
   "ENTERPRISE_METRICS_ACCESS_TOKEN",
   "ENTERPRISE_SSO_LIVE_EVIDENCE_JWT",
   "ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET",
@@ -1415,6 +1418,20 @@ function validateProductionPolicy(results, env, options) {
 
   pushResult(
     results,
+    `${options.sourceName}-invitation-recovery-encryption-key`,
+    `${options.sourceName} protects recoverable invitation credentials with a dedicated strong key`,
+    isStrongSessionSecret(
+      env.ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY ?? "",
+      options
+    ),
+    {
+      key: "ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY",
+      placeholderAllowed: options.allowPlaceholders
+    }
+  );
+
+  pushResult(
+    results,
     `${options.sourceName}-metrics-access-token`,
     `${options.sourceName} protects production metrics with a strong server-side bearer token`,
     isStrongSessionSecret(env.ENTERPRISE_METRICS_ACCESS_TOKEN ?? "", options),
@@ -2065,6 +2082,7 @@ async function validateCentralProductionClassifierGuard(results) {
     "CLERK_SECRET_KEY",
     "CLERK_WEBHOOK_SECRET",
     "ENTERPRISE_SESSION_TOKEN_SECRET",
+    "ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY",
     "ENTERPRISE_SSO_JWT_PUBLIC_KEY",
     "GEMINI_TEXT_MODEL",
     "gemini-3.5-flash",
@@ -2085,6 +2103,7 @@ async function validateCentralProductionClassifierGuard(results) {
     "requirementNames",
     "enterprise_ai_outbox_webhook_url-https",
     "enterprise_ai_worker_poll_provider_jobs-enabled",
+    "enterprise_invitation_recovery_encryption_key-configured",
     "enterprise_metrics_access_token-configured"
   ];
   const requiredTestFragments = [

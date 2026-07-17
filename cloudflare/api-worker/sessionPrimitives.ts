@@ -4,6 +4,10 @@ import {
   sha256Hex
 } from "./cryptoPrimitives";
 import { isRecord } from "./requestPrimitives";
+import {
+  assertEnterpriseSessionCredentialDelivery,
+  enterpriseSessionCredentialCustodyForClient
+} from "../../src/features/enterprise/enterpriseSessionResponsePolicy";
 
 export type WorkerSessionTokenPayload = {
   audience: string;
@@ -86,6 +90,10 @@ export function requestSessionProof(
 
   if (explicitProof) {
     return explicitProof;
+  }
+
+  if (enterpriseSessionCredentialCustodyForClient(request) === "native-bearer") {
+    return undefined;
   }
 
   const cookieProof = sanitizedEnterpriseSessionProof(
@@ -181,18 +189,15 @@ export async function issueWorkerDatabaseSessionProof(input: {
 
 export function enterpriseSessionTokenCookieHeader(input: {
   now: Date;
-  session: { expiresAt: string };
+  session: { expiresAt: string; status: string };
   sessionToken: string;
-}): string | undefined {
+}): string {
+  const sessionToken = assertEnterpriseSessionCredentialDelivery(input, input.now);
   const expiresAtMs = Date.parse(input.session.expiresAt);
-  const maxAge = Math.floor((expiresAtMs - input.now.getTime()) / 1000);
-
-  if (!Number.isFinite(expiresAtMs) || maxAge <= 0) {
-    return undefined;
-  }
+  const maxAge = Math.max(1, Math.floor((expiresAtMs - input.now.getTime()) / 1000));
 
   return [
-    `${enterpriseSessionTokenCookieName}=${encodeURIComponent(input.sessionToken)}`,
+    `${enterpriseSessionTokenCookieName}=${encodeURIComponent(sessionToken)}`,
     "Path=/",
     "HttpOnly",
     "Secure",

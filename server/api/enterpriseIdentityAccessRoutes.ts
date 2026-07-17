@@ -1,5 +1,20 @@
 import { runIdempotentEnterpriseMutation } from "./enterpriseRouteIdempotency";
 import {
+  claimEnterpriseIdempotencyKey,
+  completeEnterpriseIdempotencyKeyInTransaction,
+  enterpriseIdempotencyRequestHash,
+  failEnterpriseIdempotencyKey,
+  idempotencyKeyFromRequest
+} from "../enterprise/enterpriseApiIdempotency";
+import { runEnterpriseInvitationAcceptIdempotency } from "../enterprise/enterpriseInvitationAcceptIdempotency";
+import { runEnterpriseInvitationCreateIdempotency } from "../enterprise/enterpriseInvitationCreateIdempotency";
+import {
+  verifyEnterpriseInvitationCreateAuthorization,
+  verifyEnterpriseInvitationCreateAuthorizationInTransaction
+} from "../enterprise/enterpriseInvitationCreateAuthorization";
+import { validateEnterpriseInvitationRecoveredSessionCredential } from "../enterprise/enterpriseInvitationSessionCredentialAuthority";
+import { shouldUsePostgresEnterpriseState } from "../enterprise/enterpriseRuntimeBackend";
+import {
   type EnterpriseRouteRegistrar,
   type EnterpriseRouteRequest,
   type EnterpriseRouteResponder,
@@ -38,6 +53,7 @@ import {
   createEnterpriseInvitation,
   createEnterpriseSsoSession,
   deprovisionEnterpriseUser,
+  getEnterpriseAuthoritativeSnapshot,
   getEnterpriseIdpDirectoryReadinessSummary,
   getEnterpriseSnapshot,
   hardenEnterpriseAccessReviewReadiness,
@@ -67,8 +83,9 @@ import {
   CompleteAccessReviewInput,
   CreateAccessReviewInput,
   CreateEnterpriseDemoSessionInput,
-  CreateEnterpriseInvitationInput,
   CreateEnterpriseSsoSessionInput,
+  EnterpriseAuthResult,
+  EnterpriseSessionIssuanceResult,
   DeprovisionEnterpriseUserInput,
   HardenEnterpriseAccessReviewInput,
   HardenEnterpriseIdpDirectoryInput,
@@ -80,9 +97,11 @@ import {
   UpdateUserRolesInput,
   UpsertIdentityProviderDirectorySyncJobInput
 } from "../../src/features/enterprise/types";
+import {
+  enterpriseSessionCredentialCustodyForClient,
+  enterpriseSessionResponseForClient
+} from "../../src/features/enterprise/enterpriseSessionResponsePolicy";
 
-const invitationCreateOperationKey = "enterprise.invitations.create";
-const invitationCreateRoutePath = "/api/enterprise/invitations";
 const idpDirectorySyncOperationKey = "enterprise.idp-directory.sync";
 const idpDirectorySyncRoutePath = "/api/enterprise/security/idp-directory-sync";
 const idpDirectorySyncJobOperationKey = "enterprise.idp-directory.sync-jobs.upsert";
@@ -96,6 +115,26 @@ type IdentityAuthIngress = Parameters<typeof getEnterpriseActorWithPermission>[1
 type IdentityRequestContextIngress = Parameters<typeof getEnterpriseRequestContext>[1];
 type IdentitySsoJwtIngress = Parameters<typeof resolveEnterpriseSsoSessionInputFromJwt>[0]["request"];
 type IdentitySessionCookieResponder = Parameters<typeof setEnterpriseSessionTokenCookie>[0];
+
+function enterpriseAuthResponseForClient(
+  request: EnterpriseRouteRequest,
+  response: EnterpriseRouteResponder,
+  auth: EnterpriseSessionIssuanceResult
+): EnterpriseAuthResult {
+  const custody = enterpriseSessionCredentialCustodyForClient(request);
+
+  if (custody === "browser-cookie") {
+    setEnterpriseSessionTokenCookie(
+      response as unknown as IdentitySessionCookieResponder,
+      auth
+    );
+  }
+
+  return enterpriseSessionResponseForClient(
+    custody,
+    sanitizeEnterpriseAuthResultSecrets(auth)
+  );
+}
 
 export function registerEnterpriseIdentityAccessRoutes(app: EnterpriseRouteRegistrar) {
   app.patch("/api/enterprise/access-control/roles/:role", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
@@ -287,27 +326,33 @@ export function registerEnterpriseIdentityAccessRoutes(app: EnterpriseRouteRegis
     }
   
     try {
-      const snapshot = await getEnterpriseSnapshot();
+      const snapshot = await getEnterpriseAuthoritativeSnapshot();
       const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as IdentityAuthIngress, "security.manage");
 
-      await runIdempotentEnterpriseMutation({
+      const result = await runEnterpriseInvitationCreateIdempotency({
         actor,
-        buildResponseBody: async () => ({
-          success: true,
-          snapshot: sanitizeEnterpriseSnapshotSecrets(await createEnterpriseInvitation(
-            parsed.data as CreateEnterpriseInvitationInput,
-            actor,
-            snapshot
-          ))
-        }),
-        failureLogMessage: "Enterprise invitation idempotency failure marker failed",
-        operationKey: invitationCreateOperationKey,
+        authorizeCreateInTransaction:
+          verifyEnterpriseInvitationCreateAuthorizationInTransaction,
+        authorizeCreateReplay: verifyEnterpriseInvitationCreateAuthorization,
+        baseSnapshot: snapshot,
+        claimEnterpriseIdempotencyKey,
+        completeEnterpriseIdempotencyKeyInTransaction,
+        createInvitation: createEnterpriseInvitation,
+        encryptionKey: process.env.ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY,
+        enterpriseIdempotencyRequestHash,
+        failEnterpriseIdempotencyKey,
+        idempotencyKeyFromRequest,
+        loadReplaySnapshot: getEnterpriseAuthoritativeSnapshot,
         request,
         requestBody: parsed.data,
-        requestPath: invitationCreateRoutePath,
-        response,
-        responseStatus: 201
+        usePostgres: shouldUsePostgresEnterpriseState()
       });
+
+      if (result.replayed) {
+        response.setHeader("x-digentra-idempotency-replayed", "true");
+      }
+
+      response.status(201).json(result.responseBody);
     } catch (error) {
       sendRouteError(response, error);
     }
@@ -345,19 +390,34 @@ export function registerEnterpriseIdentityAccessRoutes(app: EnterpriseRouteRegis
     }
   
     try {
-      const snapshot = await getEnterpriseSnapshot();
+      const snapshot = await getEnterpriseAuthoritativeSnapshot();
       const context = getEnterpriseRequestContext(snapshot, request as unknown as IdentityRequestContextIngress);
   
-      const auth = await acceptEnterpriseInvitation(
-        parsed.data as AcceptEnterpriseInvitationInput,
+      const result = await runEnterpriseInvitationAcceptIdempotency({
+        acceptInvitation: acceptEnterpriseInvitation,
+        baseSnapshot: snapshot,
+        claimEnterpriseIdempotencyKey,
+        completeEnterpriseIdempotencyKeyInTransaction,
         context,
-        snapshot
-      );
-      setEnterpriseSessionTokenCookie(response as unknown as IdentitySessionCookieResponder, auth);
+        encryptionKey: process.env.ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY,
+        enterpriseIdempotencyRequestHash,
+        failEnterpriseIdempotencyKey,
+        idempotencyKeyFromRequest,
+        loadReplaySnapshot: getEnterpriseAuthoritativeSnapshot,
+        request,
+        requestBody: parsed.data as AcceptEnterpriseInvitationInput,
+        usePostgres: shouldUsePostgresEnterpriseState(),
+        validateRecoveredSessionCredential:
+          validateEnterpriseInvitationRecoveredSessionCredential
+      });
+
+      if (result.replayed) {
+        response.setHeader("x-digentra-idempotency-replayed", "true");
+      }
 
       response.json({
         success: true,
-        auth: sanitizeEnterpriseAuthResultSecrets(auth)
+        auth: enterpriseAuthResponseForClient(request, response, result.auth)
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -381,11 +441,9 @@ export function registerEnterpriseIdentityAccessRoutes(app: EnterpriseRouteRegis
         context,
         snapshot
       );
-      setEnterpriseSessionTokenCookie(response as unknown as IdentitySessionCookieResponder, auth);
-
       response.status(201).json({
         success: true,
-        auth: sanitizeEnterpriseAuthResultSecrets(auth)
+        auth: enterpriseAuthResponseForClient(request, response, auth)
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -414,11 +472,9 @@ export function registerEnterpriseIdentityAccessRoutes(app: EnterpriseRouteRegis
         context,
         snapshot
       );
-      setEnterpriseSessionTokenCookie(response as unknown as IdentitySessionCookieResponder, auth);
-
       response.status(201).json({
         success: true,
-        auth: sanitizeEnterpriseAuthResultSecrets(auth)
+        auth: enterpriseAuthResponseForClient(request, response, auth)
       });
     } catch (error) {
       sendRouteError(response, error);

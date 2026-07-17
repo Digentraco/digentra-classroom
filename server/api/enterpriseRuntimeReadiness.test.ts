@@ -30,6 +30,7 @@ const productionEnv: NodeJS.ProcessEnv = {
   ENTERPRISE_AI_WORKER_TENANTS: "tenant_northview",
   ENTERPRISE_AUTH_PROVIDER: "clerk",
   ENTERPRISE_INTEGRATION_ALLOWED_HOSTS: "webhooks.digentra.example",
+  ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY: fixtureCredential("invitation-recovery"),
   ENTERPRISE_METRICS_ACCESS_TOKEN: fixtureCredential("metrics"),
   ENTERPRISE_SESSION_TOKEN_AUDIENCE: "digentra-classroom-api",
   ENTERPRISE_SESSION_TOKEN_SECRET: fixtureCredential("session"),
@@ -60,6 +61,7 @@ describe("enterprise runtime readiness checks", () => {
     expect(checks.map((check) => check.name)).toEqual([
       "clerk-external-identity",
       "auth-session-authority",
+      "invitation-credential-recovery",
       "sso-jwt-authority",
       "ai-provider-runtime",
       "ai-outbox-runtime",
@@ -74,6 +76,7 @@ describe("enterprise runtime readiness checks", () => {
       ...productionEnv,
       ENTERPRISE_AI_OUTBOX_WEBHOOK_URL: "http://webhooks.digentra.example/ai-outbox",
       ENTERPRISE_AI_WORKER_POLL_PROVIDER_JOBS: "false",
+      ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY: "",
       ENTERPRISE_METRICS_ACCESS_TOKEN: ""
     };
     const config = loadRuntimeConfig(productionEnv);
@@ -83,6 +86,7 @@ describe("enterprise runtime readiness checks", () => {
       expect.arrayContaining([
         expect.objectContaining({ name: "ai-outbox-runtime", status: "fail" }),
         expect.objectContaining({ name: "ai-worker-runtime", status: "fail" }),
+        expect.objectContaining({ name: "invitation-credential-recovery", status: "fail" }),
         expect.objectContaining({ name: "metrics-access", status: "fail" })
       ])
     );
@@ -113,6 +117,7 @@ describe("enterprise runtime readiness checks", () => {
     for (const secret of [
       productionEnv.ENTERPRISE_METRICS_ACCESS_TOKEN,
       productionEnv.ENTERPRISE_SESSION_TOKEN_SECRET,
+      productionEnv.ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY,
       productionEnv.ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET,
       productionEnv.CLERK_SECRET_KEY,
       productionEnv.CLERK_WEBHOOK_SECRET,

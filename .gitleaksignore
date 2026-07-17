@@ -1,3 +1,16 @@
 # Documentation-only secret-field vocabulary; no credential values are present.
 docs/enterprise-hardening-ledger.md:generic-api-key:107
 docs/enterprise-change-log/2026/06/2026-06-20.md:generic-api-key:1492
+
+# Static negative documentation examples and deterministic token-preview test
+# fixtures; these fingerprints contain no deployable credential material.
+.agents/skills/golang-security/references/secrets.md:generic-api-key:20
+.agents/skills/golang-security/references/secrets.md:generic-api-key:26
+server/enterprise/enterpriseRepositoryIdentityAccess.test.ts:generic-api-key:89
+server/enterprise/enterpriseInvitationSessionCredentialAuthority.test.ts:generic-api-key:57
+server/enterprise/enterpriseInvitationSessionCredentialAuthority.test.ts:generic-api-key:104
+server/enterprise/enterpriseInvitationSessionCredentialAuthority.test.ts:generic-api-key:109
+server/enterprise/enterpriseInvitationSessionCredentialAuthority.test.ts:generic-api-key:130
+src/features/enterprise/enterpriseInvitationCredentialRecoveryContract.test.ts:generic-api-key:42
+src/features/enterprise/enterpriseInvitationCredentialRecoveryContract.test.ts:generic-api-key:64
+server/enterprise/enterprisePostgresIdentityWrites.test.ts:generic-api-key:150

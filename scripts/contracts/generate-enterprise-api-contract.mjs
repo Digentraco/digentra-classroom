@@ -22,6 +22,94 @@ const generatedContractPath = path.join(
 const routePattern = /app\.(get|post|patch|put|delete)\(\s*["`]([^"`]+)["`]/g;
 const clientPathPattern = /(\/api\/(?:enterprise|generate-resource)[^`"']*)/g;
 const methodOrder = ["GET", "POST", "PUT", "PATCH", "DELETE"];
+const enterpriseSessionIssuancePaths = new Set([
+  "/api/enterprise/auth/accept-invitation",
+  "/api/enterprise/auth/demo-session",
+  "/api/enterprise/auth/sso-session"
+]);
+const enterpriseInvitationCreationPath = "/api/enterprise/invitations";
+const enterpriseInvitationAcceptancePath = "/api/enterprise/auth/accept-invitation";
+const enterpriseInvitationIdempotentPaths = new Set([
+  enterpriseInvitationCreationPath,
+  enterpriseInvitationAcceptancePath
+]);
+const enterpriseInvitationRoles = [
+  "school_admin",
+  "curriculum_lead",
+  "teacher",
+  "reviewer"
+];
+const enterpriseInvitationCreationContract = {
+  acceptanceCodePattern: "^[A-F0-9]{32}$",
+  failureStatuses: [400, 401, 403, 409, 423, 500, 503],
+  forbiddenResponseKeys: ["snapshot", "tokenPreview"],
+  idempotencyHeader: "Idempotency-Key",
+  method: "POST",
+  path: enterpriseInvitationCreationPath,
+  replayHeader: "x-digentra-idempotency-replayed",
+  responseResultKeys: ["acceptanceCode", "invitation"],
+  responseStatus: 201,
+  responseTopLevelKeys: ["result", "success"]
+};
+const enterpriseInvitationIdempotencyParameter = {
+  description:
+    "Required mutation key bound to tenant, operation, method, path, and canonical request body.",
+  in: "header",
+  name: "Idempotency-Key",
+  required: true,
+  schema: {
+    maxLength: 160,
+    minLength: 8,
+    pattern: "^[A-Za-z0-9._:-]+$",
+    type: "string"
+  }
+};
+const enterpriseSessionClientPlatformParameter = {
+  description:
+    "Set to native only by non-browser clients to receive auth.sessionToken instead of a browser session cookie.",
+  in: "header",
+  name: "X-Digentra-Client-Platform",
+  required: false,
+  schema: {
+    enum: ["native"],
+    type: "string"
+  }
+};
+const enterpriseSessionCredentialCustodyContract = {
+  browser: {
+    responseBodySessionToken: false,
+    responseCookie: "__Host-digentra-enterprise-session-token"
+  },
+  native: {
+    requestHeaderValue: "native",
+    responseBodyPath: "auth.sessionToken",
+    responseCookie: false
+  },
+  selectorHeader: "X-Digentra-Client-Platform",
+  unclassified: "browser"
+};
+const enterpriseSessionGeneratedCustodyContract = {
+  browser: {
+    custody: "browser-cookie",
+    responseBodySessionToken: false,
+    responseCookie: "__Host-digentra-enterprise-session-token"
+  },
+  native: {
+    custody: "native-bearer",
+    requestHeaderValue: "native",
+    responseBodyPath: "auth.sessionToken",
+    responseBodySessionToken: true,
+    responseCookie: false
+  },
+  paths: [...enterpriseSessionIssuancePaths],
+  selectorHeader: "X-Digentra-Client-Platform",
+  unclassified: "browser-cookie"
+};
+const enterpriseSessionSafeAuthProperties = {
+  session: { additionalProperties: true, type: "object" },
+  snapshot: { additionalProperties: true, type: "object" },
+  ssoEvaluation: { additionalProperties: true, type: "object" }
+};
 
 async function readPackageVersion() {
   const packageJson = JSON.parse(await fs.readFile(path.join(rootDir, "package.json"), "utf8"));
@@ -185,6 +273,140 @@ function pathParameters(routePath) {
       type: "string"
     }
   }));
+}
+
+function operationParameters(endpoint) {
+  return [
+    ...pathParameters(endpoint.path),
+    ...(endpoint.method === "POST" && enterpriseInvitationIdempotentPaths.has(endpoint.path)
+      ? [enterpriseInvitationIdempotencyParameter]
+      : []),
+    ...(enterpriseSessionIssuancePaths.has(endpoint.path)
+      ? [enterpriseSessionClientPlatformParameter]
+      : [])
+  ];
+}
+
+function successResponse(endpoint, status) {
+  const sessionIssuance = enterpriseSessionIssuancePaths.has(endpoint.path);
+  const invitationCreation =
+    endpoint.method === "POST" && endpoint.path === enterpriseInvitationCreationPath;
+  const invitationAcceptance =
+    endpoint.method === "POST" && endpoint.path === enterpriseInvitationAcceptancePath;
+  const headers = {
+    ...(sessionIssuance
+      ? {
+          "Set-Cookie": {
+            description:
+              "Issued only to browser or unclassified clients; explicit native clients receive no session cookie.",
+            schema: { type: "string" }
+          }
+        }
+      : {}),
+    ...(invitationCreation || invitationAcceptance
+      ? {
+          "x-digentra-idempotency-replayed": {
+            description: "Present with value true only when a completed mutation is replayed.",
+            schema: { const: "true", type: "string" }
+          }
+        }
+      : {})
+  };
+
+  return {
+    content: {
+      "application/json": {
+        schema: {
+          $ref: sessionIssuance
+            ? "#/components/schemas/EnterpriseSessionIssuanceSuccessEnvelope"
+            : invitationCreation
+              ? "#/components/schemas/EnterpriseInvitationCreationSuccessEnvelope"
+              : "#/components/schemas/EnterpriseSuccessEnvelope"
+        }
+      }
+    },
+    description: status === 204 ? "No content" : "Successful response",
+    ...(Object.keys(headers).length ? { headers } : {})
+  };
+}
+
+function requestBodyFor(endpoint) {
+  if (endpoint.method === "POST" && endpoint.path === enterpriseInvitationCreationPath) {
+    return {
+      content: {
+        "application/json": {
+          schema: { $ref: "#/components/schemas/EnterpriseInvitationCreationRequest" }
+        }
+      },
+      required: true
+    };
+  }
+
+  if (endpoint.method === "POST" && endpoint.path === enterpriseInvitationAcceptancePath) {
+    return {
+      content: {
+        "application/json": {
+          schema: {
+            additionalProperties: false,
+            properties: {
+              acceptanceCode: {
+                pattern: enterpriseInvitationCreationContract.acceptanceCodePattern,
+                type: "string"
+              },
+              deviceName: {
+                maxLength: 120,
+                minLength: 2,
+                type: "string"
+              },
+              invitationId: {
+                maxLength: 200,
+                minLength: 1,
+                type: "string"
+              }
+            },
+            required: ["acceptanceCode", "deviceName", "invitationId"],
+            type: "object"
+          }
+        }
+      },
+      required: true
+    };
+  }
+
+  return {
+    content: {
+      "application/json": {
+        schema: { type: "object" }
+      }
+    },
+    required: false
+  };
+}
+
+function invitationIdempotencyErrorResponses(endpoint) {
+  if (
+    endpoint.method !== "POST" ||
+    !enterpriseInvitationIdempotentPaths.has(endpoint.path)
+  ) {
+    return {};
+  }
+
+  const errorResponse = (description) => ({
+    content: {
+      "application/json": {
+        schema: { $ref: "#/components/schemas/EnterpriseErrorEnvelope" }
+      }
+    },
+    description
+  });
+
+  return {
+    "409": errorResponse(
+      "Idempotency binding, replay recovery, or invitation authority conflict"
+    ),
+    "423": errorResponse("The same idempotency key is still processing"),
+    "503": errorResponse("Required PostgreSQL or recovery encryption authority is unavailable")
+  };
 }
 
 function successStatusCodes(method, body) {
@@ -426,21 +648,12 @@ function buildOpenApi(endpoints, version) {
     paths[specPath] ??= {};
     paths[specPath][endpoint.method.toLowerCase()] = {
       operationId: endpoint.operationId,
-      parameters: pathParameters(endpoint.path),
+      parameters: operationParameters(endpoint),
       responses: {
         ...Object.fromEntries(
           endpoint.successStatusCodes.map((status) => [
             String(status),
-            {
-              content: {
-                "application/json": {
-                  schema: {
-                    $ref: "#/components/schemas/EnterpriseSuccessEnvelope"
-                  }
-                }
-              },
-              description: status === 204 ? "No content" : "Successful response"
-            }
+            successResponse(endpoint, status)
           ])
         ),
         "400": {
@@ -473,6 +686,7 @@ function buildOpenApi(endpoints, version) {
           },
           description: "Actor is not authorized for the requested enterprise action"
         },
+        ...invitationIdempotencyErrorResponses(endpoint),
         "500": {
           content: {
             "application/json": {
@@ -486,18 +700,15 @@ function buildOpenApi(endpoints, version) {
       },
       summary: endpoint.operationId,
       tags: [endpoint.tag],
+      ...(enterpriseSessionIssuancePaths.has(endpoint.path)
+        ? {
+            "x-digentra-session-credential-custody":
+              enterpriseSessionCredentialCustodyContract
+          }
+        : {}),
       ...(endpoint.method !== "GET" && endpoint.method !== "DELETE"
         ? {
-            requestBody: {
-              content: {
-                "application/json": {
-                  schema: {
-                    type: "object"
-                  }
-                }
-              },
-              required: false
-            }
+            requestBody: requestBodyFor(endpoint)
           }
         : {}),
       "x-digentra-source": {
@@ -589,6 +800,134 @@ function buildOpenApi(endpoints, version) {
           },
           required: ["success"],
           type: "object"
+        },
+        EnterpriseInvitationCreationRequest: {
+          additionalProperties: false,
+          properties: {
+            email: { format: "email", maxLength: 160, type: "string" },
+            expiresInDays: { default: 7, maximum: 30, minimum: 1, type: "integer" },
+            name: { maxLength: 100, minLength: 1, type: "string" },
+            organizationUnitId: { maxLength: 160, minLength: 1, type: "string" },
+            roles: {
+              items: {
+                enum: enterpriseInvitationRoles,
+                type: "string"
+              },
+              default: ["teacher"],
+              maxItems: 4,
+              minItems: 1,
+              type: "array"
+            }
+          },
+          required: ["email"],
+          type: "object"
+        },
+        EnterprisePublicPendingInvitation: {
+          additionalProperties: false,
+          properties: {
+            createdAt: { format: "date-time", type: "string" },
+            email: { format: "email", maxLength: 320, type: "string" },
+            expiresAt: { format: "date-time", type: "string" },
+            id: { maxLength: 320, minLength: 1, type: "string" },
+            invitedById: { maxLength: 320, minLength: 1, type: "string" },
+            invitedByName: { maxLength: 320, minLength: 1, type: "string" },
+            name: { maxLength: 320, minLength: 1, type: "string" },
+            organizationUnitId: { maxLength: 320, minLength: 1, type: "string" },
+            roles: {
+              items: {
+                enum: enterpriseInvitationRoles,
+                type: "string"
+              },
+              maxItems: 4,
+              minItems: 1,
+              type: "array"
+            },
+            status: { const: "pending" },
+            tenantId: { maxLength: 320, minLength: 1, type: "string" }
+          },
+          required: [
+            "id",
+            "tenantId",
+            "email",
+            "roles",
+            "status",
+            "invitedById",
+            "invitedByName",
+            "createdAt",
+            "expiresAt"
+          ],
+          type: "object"
+        },
+        EnterpriseInvitationCreationSuccessEnvelope: {
+          additionalProperties: false,
+          properties: {
+            result: {
+              additionalProperties: false,
+              properties: {
+                acceptanceCode: {
+                  pattern: enterpriseInvitationCreationContract.acceptanceCodePattern,
+                  readOnly: true,
+                  type: "string"
+                },
+                invitation: {
+                  $ref: "#/components/schemas/EnterprisePublicPendingInvitation"
+                }
+              },
+              required: ["acceptanceCode", "invitation"],
+              type: "object"
+            },
+            success: { const: true }
+          },
+          required: ["success", "result"],
+          type: "object"
+        },
+        EnterpriseBrowserSessionSuccessEnvelope: {
+          allOf: [
+            { $ref: "#/components/schemas/EnterpriseSuccessEnvelope" },
+            {
+              additionalProperties: false,
+              properties: {
+                auth: {
+                  additionalProperties: false,
+                  not: { required: ["sessionToken"] },
+                  properties: enterpriseSessionSafeAuthProperties,
+                  required: ["session", "snapshot"],
+                  type: "object"
+                },
+                success: { const: true }
+              },
+              required: ["success", "auth"],
+              type: "object"
+            }
+          ]
+        },
+        EnterpriseNativeSessionSuccessEnvelope: {
+          allOf: [
+            { $ref: "#/components/schemas/EnterpriseSuccessEnvelope" },
+            {
+              additionalProperties: false,
+              properties: {
+                auth: {
+                  additionalProperties: false,
+                  properties: {
+                    ...enterpriseSessionSafeAuthProperties,
+                    sessionToken: { minLength: 1, readOnly: true, type: "string" }
+                  },
+                  required: ["session", "snapshot", "sessionToken"],
+                  type: "object"
+                },
+                success: { const: true }
+              },
+              required: ["success", "auth"],
+              type: "object"
+            }
+          ]
+        },
+        EnterpriseSessionIssuanceSuccessEnvelope: {
+          oneOf: [
+            { $ref: "#/components/schemas/EnterpriseBrowserSessionSuccessEnvelope" },
+            { $ref: "#/components/schemas/EnterpriseNativeSessionSuccessEnvelope" }
+          ]
         }
       }
     }
@@ -610,6 +949,37 @@ function buildGeneratedContract(endpoints) {
 // Run npm run contract:enterprise-api after changing server API routes.
 
 export const ENTERPRISE_API_ENDPOINTS = ${JSON.stringify(endpointRows, null, 2)} as const;
+
+export const ENTERPRISE_SESSION_ISSUANCE_CONTRACT = ${JSON.stringify(
+    enterpriseSessionGeneratedCustodyContract,
+    null,
+    2
+)} as const;
+
+export const ENTERPRISE_INVITATION_CREATION_CONTRACT = ${JSON.stringify(
+    enterpriseInvitationCreationContract,
+    null,
+    2
+  )} as const;
+
+export type EnterpriseBrowserSessionAuth<Auth extends { sessionToken?: unknown }> =
+  Omit<Auth, "sessionToken"> & { sessionToken?: never };
+export type EnterpriseNativeSessionAuth<Auth extends { sessionToken?: unknown }> =
+  Omit<Auth, "sessionToken"> & { sessionToken: string };
+export type EnterpriseSessionIssuanceClientResult<
+  Auth extends { sessionToken?: unknown }
+> =
+  | {
+      auth: EnterpriseBrowserSessionAuth<Auth>;
+      success: true;
+    }
+  | {
+      auth: EnterpriseNativeSessionAuth<Auth>;
+      success: true;
+    };
+
+export type EnterpriseSessionIssuancePath =
+  (typeof ENTERPRISE_SESSION_ISSUANCE_CONTRACT.paths)[number];
 
 export type EnterpriseApiEndpoint = (typeof ENTERPRISE_API_ENDPOINTS)[number];
 export type EnterpriseApiMethod = EnterpriseApiEndpoint["method"];

@@ -338,6 +338,7 @@ describe("enterprise AI routes", () => {
       }
     } as never);
     vi.mocked(claimEnterpriseIdempotencyKey).mockResolvedValue({
+      leaseGeneration: "1",
       recordId: "idem_1",
       status: "started"
     } as never);

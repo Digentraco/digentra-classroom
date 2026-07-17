@@ -22,6 +22,7 @@ import type { QueryResultRow } from "pg";
 import { encryptWorkerSecret } from "./secretPrimitives";
 import { hexBytes, hmacSha256 } from "./webhookPrimitives";
 import { sha256Hex } from "./cryptoPrimitives";
+import type { WorkerSsoClaimMappingLike } from "./ssoClaimEvaluationPrimitives";
 
 type QueryCall = {
   text: string;
@@ -573,7 +574,9 @@ function createHarness(overrides: Partial<IdpDirectoryWriteModelDependencies<Tes
     })
   );
   const normalizeWorkerStaffRoles = vi.fn((roles: EnterpriseRole[], _allowStudent: boolean) => roles);
-  const readWorkerSsoClaimMappingsForEvaluation = vi.fn(async () => [] as unknown[]);
+  const readWorkerSsoClaimMappingsForEvaluation = vi.fn(
+    async () => [] as WorkerSsoClaimMappingLike[]
+  );
   const enterpriseSessionFromRow = vi.fn(() => enterpriseSession());
   const planUsageFromRow = vi.fn(async () => planUsageSnapshot());
   const usageOperationalRecordRowFromQueryRow = vi.fn(

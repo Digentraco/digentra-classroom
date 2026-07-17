@@ -10,6 +10,11 @@ import {
   startEnterpriseApi,
   stopEnterpriseApi
 } from "../smoke/enterprise-smoke-utils.mjs";
+import {
+  stopChildProcessTree,
+  supportsProcessGroupSignals,
+  waitForChildProcessUrl
+} from "./enterprise-child-process-lifecycle.mjs";
 
 const require = createRequire(import.meta.url);
 const rootDir = process.cwd();
@@ -17,7 +22,7 @@ const artifactDir = path.join(rootDir, "work", "e2e");
 const reportPath = path.join(artifactDir, "enterprise-role-journey-report.json");
 const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
 const qaTag = "enterprise-role-journey-sweep";
-const canSignalProcessGroup = process.platform !== "win32";
+const canSignalProcessGroup = supportsProcessGroupSignals();
 
 const roleJourneys = [
   {
@@ -207,32 +212,6 @@ async function getFreePort() {
   });
 }
 
-async function waitForUrl(url, child, timeoutMs = 90_000) {
-  const startedAt = Date.now();
-  let lastError;
-
-  while (Date.now() - startedAt < timeoutMs) {
-    if (child.exitCode !== null) {
-      throw new Error(`Web server exited early with code ${child.exitCode}.`);
-    }
-
-    try {
-      const response = await fetch(url);
-      if (response.ok) {
-        return;
-      }
-
-      lastError = new Error(`HTTP ${response.status}`);
-    } catch (error) {
-      lastError = error;
-    }
-
-    await new Promise((resolve) => setTimeout(resolve, 500));
-  }
-
-  throw new Error(`Web server did not become ready at ${url}: ${lastError?.message ?? "timeout"}`);
-}
-
 async function startExpoWeb({ apiBaseUrl, webPort }) {
   const logPath = path.join(artifactDir, `enterprise-role-journey-web-${webPort}.log`);
   const logFile = await fs.open(logPath, "a");
@@ -261,9 +240,9 @@ async function startExpoWeb({ apiBaseUrl, webPort }) {
   });
 
   try {
-    await waitForUrl(`${origin}/implementation?qa=${qaTag}`, child);
+    await waitForChildProcessUrl(`${origin}/implementation?qa=${qaTag}`, child);
   } catch (error) {
-    await stopProcess(child);
+    await stopChildProcessTree(child);
     throw new Error(`${error.message}\nWeb log: ${logPath}`);
   } finally {
     await logFile.close();
@@ -274,51 +253,6 @@ async function startExpoWeb({ apiBaseUrl, webPort }) {
     origin,
     process: child
   };
-}
-
-function signalChild(child, signal) {
-  if (canSignalProcessGroup && child.pid) {
-    try {
-      process.kill(-child.pid, signal);
-      return;
-    } catch (error) {
-      if (error?.code !== "ESRCH") {
-        throw error;
-      }
-    }
-  }
-
-  child.kill(signal);
-}
-
-async function stopProcess(child, { graceMs = 1500 } = {}) {
-  if (!child || child.exitCode !== null) {
-    return;
-  }
-
-  await new Promise((resolve) => {
-    let settled = false;
-    const finish = () => {
-      if (settled) {
-        return;
-      }
-
-      settled = true;
-      clearTimeout(killTimer);
-      child.off("exit", finish);
-      resolve();
-    };
-    const killTimer = setTimeout(() => {
-      if (child.exitCode === null) {
-        signalChild(child, "SIGKILL");
-      }
-
-      finish();
-    }, graceMs);
-
-    child.once("exit", finish);
-    signalChild(child, "SIGINT");
-  });
 }
 
 function enterprisePathFromUrl(responseUrl) {
@@ -517,7 +451,7 @@ async function main() {
       process.exitCode = 1;
     }
   } finally {
-    await stopProcess(web?.process);
+    await stopChildProcessTree(web?.process);
     stopEnterpriseApi(apiWithCors.serverProcess);
   }
 }

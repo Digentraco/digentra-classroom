@@ -391,6 +391,7 @@ export type AuditAction =
   | "invitation.accepted"
   | "invitation.revoked"
   | "session.created"
+  | "session.credential_reissued"
   | "session.blocked"
   | "session.policy_exception.requested"
   | "session.policy_exception.reviewed"
@@ -1679,6 +1680,10 @@ export interface EnterpriseAuthResult {
   session: EnterpriseSession;
   sessionToken?: string;
   ssoEvaluation?: SsoClaimsEvaluation;
+}
+
+export interface EnterpriseSessionIssuanceResult extends EnterpriseAuthResult {
+  sessionToken: string;
 }
 
 export interface TenantSecurityPolicy {

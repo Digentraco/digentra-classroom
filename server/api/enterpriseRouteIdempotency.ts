@@ -18,16 +18,18 @@ interface EnterpriseIdempotencyResponse {
 async function markEnterpriseRouteIdempotencyFailure(input: {
   error: unknown;
   failureLogMessage: string;
+  leaseGeneration: string | undefined;
   recordId: string | undefined;
   tenantExternalKey: string | undefined;
 }): Promise<void> {
-  if (!input.recordId || !input.tenantExternalKey) {
+  if (!input.leaseGeneration || !input.recordId || !input.tenantExternalKey) {
     return;
   }
 
   try {
     await failEnterpriseIdempotencyKey({
       error: input.error,
+      leaseGeneration: input.leaseGeneration,
       recordId: input.recordId,
       tenantExternalKey: input.tenantExternalKey
     });
@@ -82,6 +84,7 @@ export async function runIdempotentEnterpriseMutation(input: {
   }
 
   let idempotencyRecordId: string | undefined;
+  let idempotencyLeaseGeneration: string | undefined;
   let idempotencyTenantExternalKey: string | undefined;
 
   try {
@@ -103,6 +106,7 @@ export async function runIdempotentEnterpriseMutation(input: {
     }
 
     idempotencyRecordId = claim.recordId;
+    idempotencyLeaseGeneration = claim.leaseGeneration;
     const responseBody = await input.buildResponseBody();
     const responseStatus =
       typeof input.responseStatus === "function"
@@ -110,6 +114,7 @@ export async function runIdempotentEnterpriseMutation(input: {
         : input.responseStatus;
 
     await completeEnterpriseIdempotencyKey({
+      leaseGeneration: idempotencyLeaseGeneration,
       recordId: idempotencyRecordId,
       responseBody,
       responseStatus,
@@ -120,6 +125,7 @@ export async function runIdempotentEnterpriseMutation(input: {
     await markEnterpriseRouteIdempotencyFailure({
       error,
       failureLogMessage: input.failureLogMessage,
+      leaseGeneration: idempotencyLeaseGeneration,
       recordId: idempotencyRecordId,
       tenantExternalKey: idempotencyTenantExternalKey
     });

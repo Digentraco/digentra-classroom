@@ -1,17 +1,15 @@
 import type { Request, Response } from "express";
-import type { EnterpriseAuthResult } from "../../src/features/enterprise/types";
+import {
+  assertEnterpriseSessionCredentialDelivery,
+  type EnterpriseIssuedSessionCredential
+} from "../../src/features/enterprise/enterpriseSessionResponsePolicy";
 
 export const enterpriseSessionTokenCookieName = "__Host-digentra-enterprise-session-token";
 
-function cookieMaxAgeSeconds(auth: EnterpriseAuthResult): number | undefined {
+function cookieMaxAgeSeconds(auth: EnterpriseIssuedSessionCredential, now: Date): number {
   const expiresAtMs = Date.parse(auth.session.expiresAt);
-  const nowMs = Date.now();
 
-  if (!Number.isFinite(expiresAtMs) || expiresAtMs <= nowMs) {
-    return undefined;
-  }
-
-  return Math.max(1, Math.floor((expiresAtMs - nowMs) / 1000));
+  return Math.max(1, Math.floor((expiresAtMs - now.getTime()) / 1000));
 }
 
 function encodeCookieValue(value: string): string {
@@ -39,13 +37,13 @@ function appendSetCookie(response: Response, value: string): void {
   response.setHeader("Set-Cookie", next);
 }
 
-export function setEnterpriseSessionTokenCookie(response: Response, auth: EnterpriseAuthResult): void {
-  const token = auth.sessionToken?.trim();
-  const maxAge = cookieMaxAgeSeconds(auth);
-
-  if (!token || !maxAge) {
-    return;
-  }
+export function setEnterpriseSessionTokenCookie(
+  response: Response,
+  auth: EnterpriseIssuedSessionCredential
+): void {
+  const now = new Date();
+  const token = assertEnterpriseSessionCredentialDelivery(auth, now);
+  const maxAge = cookieMaxAgeSeconds(auth, now);
 
   appendSetCookie(
     response,

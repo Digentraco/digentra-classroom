@@ -1,4 +1,8 @@
 import { z } from "zod";
+import {
+  enterpriseInvitationAcceptanceCodeRegex,
+  enterpriseInvitationRoleValues
+} from "../../src/features/enterprise/enterpriseInvitationCredentialRecoveryContract";
 import type {
   AcceptEnterpriseInvitationInput,
   CompleteAccessReviewInput,
@@ -33,13 +37,6 @@ const enterpriseRoleValues = [
   "curriculum_lead",
   "teacher",
   "student",
-  "reviewer"
-] as const satisfies readonly EnterpriseRole[];
-
-const invitationRoleValues = [
-  "school_admin",
-  "curriculum_lead",
-  "teacher",
   "reviewer"
 ] as const satisfies readonly EnterpriseRole[];
 
@@ -307,7 +304,7 @@ const hardenEnterpriseIdpDirectoryBoundarySchema = identityAccessObject({
 const createEnterpriseInvitationBoundarySchema = identityAccessObject({
   email: z.string().trim().toLowerCase().email().max(160),
   name: safeIdentityAccessTextSchema.min(1).max(100).optional(),
-  roles: z.array(z.enum(invitationRoleValues)).min(1).max(4),
+  roles: z.array(z.enum(enterpriseInvitationRoleValues)).min(1).max(4),
   organizationUnitId: safeIdentityAccessIdSchema.optional(),
   expiresInDays: z.number().int().min(1).max(30)
 });
@@ -317,9 +314,10 @@ const acceptEnterpriseInvitationBoundarySchema = identityAccessObject({
   acceptanceCode: z
     .string()
     .trim()
-    .min(4)
-    .max(40)
-    .regex(/^[A-Za-z0-9_-]+$/, "Invitation acceptance codes must be URL-safe."),
+    .regex(
+      enterpriseInvitationAcceptanceCodeRegex,
+      "Invitation acceptance codes must be 128-bit uppercase hexadecimal credentials."
+    ),
   deviceName: safeDeviceNameSchema
 });
 

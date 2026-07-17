@@ -12,12 +12,18 @@ import {
   startEnterpriseApi,
   stopEnterpriseApi
 } from "../smoke/enterprise-smoke-utils.mjs";
+import {
+  stopChildProcessTree,
+  supportsProcessGroupSignals,
+  waitForChildProcessUrl
+} from "./enterprise-child-process-lifecycle.mjs";
 
 const require = createRequire(import.meta.url);
 const rootDir = process.cwd();
 const artifactDir = path.join(rootDir, "work", "e2e");
 const reportPath = path.join(artifactDir, "enterprise-session-tenant-operation-report.json");
 const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
+const canSignalProcessGroup = supportsProcessGroupSignals();
 const qaTag = "enterprise-session-tenant-operation-sweep";
 const tenantId = "tenant_northview";
 const outsideTenantId = "tenant_cross_boundary";
@@ -66,42 +72,29 @@ async function getFreePort() {
   });
 }
 
-async function waitForUrl(url, child, timeoutMs = 90_000) {
-  const startedAt = Date.now();
-  let lastError;
+function browserLoopbackOrigin(value) {
+  const url = new URL(value);
 
-  while (Date.now() - startedAt < timeoutMs) {
-    if (child.exitCode !== null) {
-      throw new Error(`Web server exited early with code ${child.exitCode}.`);
-    }
-
-    try {
-      const response = await fetch(url);
-      if (response.ok) {
-        return;
-      }
-
-      lastError = new Error(`HTTP ${response.status}`);
-    } catch (error) {
-      lastError = error;
-    }
-
-    await new Promise((resolve) => setTimeout(resolve, 500));
+  if (url.hostname !== "127.0.0.1") {
+    throw new Error(`Expected browser E2E API origin to use 127.0.0.1, received ${url.origin}.`);
   }
 
-  throw new Error(`Web server did not become ready at ${url}: ${lastError?.message ?? "timeout"}`);
+  url.hostname = "localhost";
+  return url.origin;
 }
 
 async function startExpoWeb({ apiBaseUrl, webPort }) {
   const logPath = path.join(artifactDir, `enterprise-session-tenant-operation-web-${webPort}.log`);
   const logFile = await fs.open(logPath, "a");
-  const origin = `http://127.0.0.1:${webPort}`;
-  const child = spawn(npmCommand, ["run", "web", "--", "--port", String(webPort)], {
+  const origin = `http://localhost:${webPort}`;
+  const child = spawn(npmCommand, ["run", "web", "--", "--clear", "--port", String(webPort)], {
     cwd: rootDir,
+    detached: canSignalProcessGroup,
     env: {
       ...process.env,
       ...disabledClerkProviderEnv,
       CI: "1",
+      EXPO_NO_DOTENV: "1",
       EXPO_PUBLIC_API_BASE_URL: apiBaseUrl,
       EXPO_PUBLIC_ENTERPRISE_ACTOR_ID: actorId,
       EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL: "https://sso.northview.example/start",
@@ -112,9 +105,9 @@ async function startExpoWeb({ apiBaseUrl, webPort }) {
   });
 
   try {
-    await waitForUrl(`${origin}/school?qa=${qaTag}`, child);
+    await waitForChildProcessUrl(`${origin}/school?qa=${qaTag}`, child);
   } catch (error) {
-    child.kill("SIGINT");
+    await stopChildProcessTree(child);
     throw new Error(`${error.message}\nWeb log: ${logPath}`);
   } finally {
     await logFile.close();
@@ -125,19 +118,6 @@ async function startExpoWeb({ apiBaseUrl, webPort }) {
     origin,
     process: child
   };
-}
-
-function stopProcess(child) {
-  if (!child || child.exitCode !== null || child.killed) {
-    return;
-  }
-
-  child.kill("SIGINT");
-  setTimeout(() => {
-    if (child.exitCode === null && !child.killed) {
-      child.kill("SIGKILL");
-    }
-  }, 1500).unref();
 }
 
 function enterprisePathFromUrl(responseUrl) {
@@ -1384,7 +1364,7 @@ async function main() {
   await fs.mkdir(artifactDir, { recursive: true });
 
   const webPort = Number(process.env.E2E_WEB_PORT ?? await getFreePort());
-  const webOrigin = `http://127.0.0.1:${webPort}`;
+  const webOrigin = `http://localhost:${webPort}`;
   const apiWithCors = await startEnterpriseApi({
     env: {
       CORS_ALLOWED_ORIGINS: webOrigin,
@@ -1401,11 +1381,12 @@ async function main() {
     },
     label: "enterprise-session-tenant-operation"
   });
+  const browserApiOrigin = browserLoopbackOrigin(apiWithCors.baseUrl);
   let web;
 
   try {
     web = await startExpoWeb({
-      apiBaseUrl: apiWithCors.baseUrl,
+      apiBaseUrl: browserApiOrigin,
       webPort
     });
 
@@ -1420,7 +1401,7 @@ async function main() {
       results.push(await runProductionSsoCallbackAndTenantPersistence(
         browser,
         web.origin,
-        apiWithCors.baseUrl
+        browserApiOrigin
       ));
       results.push(await runProductionSsoStepUpAndAccessReviewHandoff(browser, web.origin));
       results.push(await runPolicyExceptionExpiryReviewHandoff(browser, web.origin));
@@ -1456,7 +1437,7 @@ async function main() {
       process.exitCode = 1;
     }
   } finally {
-    stopProcess(web?.process);
+    await stopChildProcessTree(web?.process);
     stopEnterpriseApi(apiWithCors.serverProcess);
   }
 }

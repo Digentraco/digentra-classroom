@@ -12,8 +12,17 @@ import { legacyIdToUuid } from "./legacyIds";
 import {
   closePostgresPool,
   createPostgresPool,
+  getPostgresPool,
   withPostgresClient
 } from "./pool";
+import {
+  evaluateEnterpriseIdentityAuthRaceEvidence,
+  verifyEnterpriseIdentityAuthDeprovisionRaces
+} from "./enterpriseIdentityAuthRaceVerifier";
+import {
+  evaluateLegacyInvitationCredentialCutoverEvidence,
+  verifyLegacyInvitationCredentialCutover
+} from "./legacyInvitationCredentialCutoverVerifier";
 import {
   loadDatabaseBackupConfig,
   loadDatabaseMigrationConfig,
@@ -299,6 +308,7 @@ const databaseOperationsRunbook = {
       "policy-decision-integrity-postgres",
       "integration-integrity-postgres",
       "identity-access-lifecycle-integrity-postgres",
+      "legacy-invitation-credential-cutover-postgres",
       "roster-classroom-lifecycle-integrity-postgres",
       "learning-delivery-lifecycle-integrity-postgres",
       "session-lifecycle-integrity-postgres",
@@ -702,7 +712,7 @@ async function checkProductionRoleBootstrapContract(): Promise<ReadinessCheck> {
     "enterprise_schema_migrations', ARRAY['SELECT']::TEXT[]",
     "enterprise_sessions', ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']::TEXT[]",
     "enterprise_policy_decisions', ARRAY['SELECT', 'INSERT', 'UPDATE']::TEXT[]",
-    "enterprise_user_roles', ARRAY['SELECT', 'INSERT', 'DELETE']::TEXT[]",
+    "enterprise_user_roles', ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']::TEXT[]",
     "enterprise_api_idempotency_keys', ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']::TEXT[]",
     "GRANT SELECT ON ALL TABLES IN SCHEMA public TO digentra_backup",
     "GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO digentra_backup",
@@ -2162,12 +2172,23 @@ async function checkTransientDataRetentionContract(
   ];
   const requiredScriptFragments = [
     "parsePruneApiIdempotencyArgs",
+    "countExpiredInvitationRecoveryCredentials",
+    "clearExpiredInvitationRecoveryCredentials",
+    "recovery_expires_at <= now()",
+    "SET recovery_ciphertext = NULL",
+    "recovery_purpose = NULL",
+    "recovery_expires_at = NULL",
     "Provide --tenant-id or --all-tenants",
     "status IN ('completed', 'failed')",
     "COALESCE(expires_at, created_at + make_interval(days => $2::int)) <= now()",
     "FOR UPDATE SKIP LOCKED",
     "DELETE FROM enterprise_api_idempotency_keys",
     "options.apply",
+    "export async function countExpiredTenantKeys",
+    "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
+    "SELECT set_config('app.tenant_id', $1, true)",
+    "await client.query(\"COMMIT\")",
+    "await client.query(\"ROLLBACK\")",
     "resolveEnterpriseEvidenceTenantExternalKey",
     "ENTERPRISE_EVIDENCE_TENANT_ID is also accepted",
     "defaultRetentionDays = 30"
@@ -2224,6 +2245,7 @@ async function checkTransientDataRetentionContract(
   }
 
   return passed("transient-data-retention-contract", {
+    credentialRecoveryRetention: "clear-at-expiry-in-tenant-scoped-skip-locked-batches",
     defaultRetentionDays: 30,
     pruneCommand: databaseOperationsRunbook.evidence.apiIdempotencyPruneCommand,
     pruneScript: databaseOperationsRunbook.evidence.apiIdempotencyPruneScript,
@@ -2245,7 +2267,9 @@ async function checkApiIdempotencyRequestHashContract(
   const requiredMigrationNames = [
     "014_enterprise_api_idempotency_keys.sql",
     "027_validate_api_idempotency_request_hash.sql",
-    "099_event_replay_json_secret_boundary.sql"
+    "099_event_replay_json_secret_boundary.sql",
+    "117_invitation_creation_credential_recovery.sql",
+    "122_sso_session_credential_recovery.sql"
   ];
   const requiredMigrationFragments = [
     "request_hash TEXT NOT NULL",
@@ -2254,7 +2278,19 @@ async function checkApiIdempotencyRequestHashContract(
     "VALIDATE CONSTRAINT enterprise_api_idempotency_keys_request_hash_check",
     "enterprise_api_idempotency_keys_response_secret_boundary_check",
     "digentra_jsonb_has_sensitive_key(response_body)",
-    "VALIDATE CONSTRAINT enterprise_api_idempotency_keys_response_secret_boundary_check"
+    "VALIDATE CONSTRAINT enterprise_api_idempotency_keys_response_secret_boundary_check",
+    "enterprise_api_idempotency_keys_recovery_custody_check",
+    "operation_key = 'enterprise.invitations.create'",
+    "request_path = '/api/enterprise/invitations'",
+    "response_body #>> '{result,invitation,status}' = 'pending'",
+    "recovery_ciphertext ~ '^v1:[A-Za-z0-9_-]{16}:[A-Za-z0-9_-]{22,}$'",
+    "recovery_expires_at <= completed_at + interval '5 minutes'",
+    "VALIDATE CONSTRAINT enterprise_api_idempotency_keys_recovery_custody_check",
+    "enterprise_api_idempotency_keys_recovery_custody_check_v2",
+    "operation_key = 'enterprise.invitations.accept'",
+    "request_path = '/api/enterprise/auth/accept-invitation'",
+    "recovery_purpose = 'invitation_session_token'",
+    "VALIDATE CONSTRAINT enterprise_api_idempotency_keys_recovery_custody_check_v2"
   ];
   const requiredSourceFragments = [
     "enterpriseIdempotencyRequestHash",
@@ -2304,6 +2340,9 @@ async function checkApiIdempotencyRequestHashContract(
     migration: "027_validate_api_idempotency_request_hash.sql",
     secretBoundaryConstraint: "enterprise_api_idempotency_keys_response_secret_boundary_check",
     secretBoundaryMigration: "099_event_replay_json_secret_boundary.sql",
+    recoveryCustodyConstraint: "enterprise_api_idempotency_keys_recovery_custody_check",
+    recoveryCustodyMigration: "117_invitation_creation_credential_recovery.sql",
+    recoveryCustodyExtensionMigration: "122_sso_session_credential_recovery.sql",
     table: "enterprise_api_idempotency_keys"
   });
 }
@@ -2867,12 +2906,22 @@ async function checkIdentityAccessLifecycleIntegrityContract(
   const requiredMigrationNames = [
     "001_enterprise_foundation.sql",
     "002_identity_roster_extensions.sql",
-    "040_validate_identity_access_lifecycle_integrity.sql"
+    "040_validate_identity_access_lifecycle_integrity.sql",
+    "116_invitation_acceptance_code_digest.sql",
+    "118_revoke_legacy_pending_invitation_credentials.sql",
+    "120_repair_legacy_pending_invitation_credential_revocation.sql"
   ];
   const requiredMigrationFragments = [
     "enterprise_user_roles_grant_actor_check",
     "granted_by_user_id <> user_id",
     "enterprise_invitations_identity_payload_check",
+    "enterprise_invitations_token_preview_digest_check",
+    "legacy_acceptance_code_entropy_cutover",
+    "ALTER TABLE enterprise_invitations NO FORCE ROW LEVEL SECURITY",
+    "ALTER TABLE enterprise_invitations FORCE ROW LEVEL SECURITY",
+    "encode(digest(upper(btrim(token_preview)), 'sha256'), 'hex')",
+    "token_preview ~ '^sha256:[0-9a-f]{64}$'",
+    "VALIDATE CONSTRAINT enterprise_invitations_token_preview_digest_check",
     "btrim(email::TEXT) <> ''",
     "jsonb_typeof(roles) = 'array'",
     "roles <@ '[\"school_admin\", \"curriculum_lead\", \"teacher\", \"reviewer\"]'::JSONB",
@@ -2896,6 +2945,8 @@ async function checkIdentityAccessLifecycleIntegrityContract(
     "INSERT INTO enterprise_user_roles (tenant_id, user_id, role)",
     "INSERT INTO enterprise_invitations",
     "token_preview, expires_at, accepted_at, revoked_at, metadata",
+    "resolveInvitationTokenPreview(invitation)",
+    "WHEN $10 = 'revoked' THEN enterprise_invitations.token_preview",
     "INSERT INTO enterprise_access_reviews",
     "resolved_finding_count, completion_note, completed_at",
     "await syncInvitations(client, tenantId, snapshot.invitations)",
@@ -2952,11 +3003,14 @@ async function checkIdentityAccessLifecycleIntegrityContract(
     constraints: [
       "enterprise_user_roles_grant_actor_check",
       "enterprise_invitations_identity_payload_check",
+      "enterprise_invitations_token_preview_digest_check",
       "enterprise_invitations_status_timestamp_check",
       "enterprise_access_reviews_review_evidence_check"
     ],
     liveGate: "identity-access-lifecycle-integrity-postgres",
     migration: "040_validate_identity_access_lifecycle_integrity.sql",
+    credentialCutoverMigration: "120_repair_legacy_pending_invitation_credential_revocation.sql",
+    credentialDigestMigration: "116_invitation_acceptance_code_digest.sql",
     tables: [
       "enterprise_user_roles",
       "enterprise_invitations",
@@ -6881,9 +6935,17 @@ async function checkOperationalRecordLifecycleIntegrityPostgres(): Promise<Readi
 }
 
 async function expectApiIdempotencyInvalidRowBlocked(input: {
+  actorUserId?: string | null;
   client: PoolClient;
+  completedAt?: string | null;
   name: string;
+  operationKey?: string;
+  recoveryCiphertext?: string | null;
+  recoveryExpiresAt?: string | null;
+  recoveryPurpose?: string | null;
   requestHash: string;
+  requestMethod?: string;
+  requestPath?: string;
   responseBody?: Record<string, unknown>;
   responseStatus?: number | null;
   status: "completed" | "failed" | "processing";
@@ -6898,22 +6960,31 @@ async function expectApiIdempotencyInvalidRowBlocked(input: {
         INSERT INTO enterprise_api_idempotency_keys (
           id, tenant_id, actor_user_id, operation_key, idempotency_key,
           request_hash, request_method, request_path, status, locked_until,
-          response_status, response_body
+          response_status, response_body, completed_at,
+          recovery_ciphertext, recovery_purpose, recovery_expires_at
         )
         VALUES (
-          $1, $2, NULL, $3, $4, $5, 'POST', '/enterprise/ai/jobs',
-          $6, now() + interval '30 seconds', $7, $8::JSONB
+          $1, $2, $3, $4, $5, $6, $7, $8,
+          $9, now() + interval '30 seconds', $10, $11::JSONB, $12,
+          $13, $14, $15
         )
       `,
       [
         randomUuid(),
         input.tenantId,
-        `verify-api-idempotency-${input.name}`,
+        input.actorUserId ?? null,
+        input.operationKey ?? `verify-api-idempotency-${input.name}`,
         `verify_${input.name}_${Date.now()}_${randomUUID().slice(0, 8)}`,
         input.requestHash,
+        input.requestMethod ?? "POST",
+        input.requestPath ?? "/enterprise/ai/jobs",
         input.status,
         input.responseStatus ?? null,
-        input.responseBody ? JSON.stringify(input.responseBody) : null
+        input.responseBody ? JSON.stringify(input.responseBody) : null,
+        input.completedAt ?? null,
+        input.recoveryCiphertext ?? null,
+        input.recoveryPurpose ?? null,
+        input.recoveryExpiresAt ?? null
       ]
     );
     await input.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
@@ -6943,7 +7014,8 @@ async function checkApiIdempotencyRequestHashPostgres(): Promise<ReadinessCheck>
     try {
       const constraintNames = [
         "enterprise_api_idempotency_keys_request_hash_check",
-        "enterprise_api_idempotency_keys_response_secret_boundary_check"
+        "enterprise_api_idempotency_keys_response_secret_boundary_check",
+        "enterprise_api_idempotency_keys_recovery_custody_check"
       ];
       const constraintResult = await client.query<{
         constraint_name: string;
@@ -6976,6 +7048,9 @@ async function checkApiIdempotencyRequestHashPostgres(): Promise<ReadinessCheck>
       const secretBoundaryConstraint = rowsByName.get(
         "enterprise_api_idempotency_keys_response_secret_boundary_check"
       );
+      const recoveryCustodyConstraint = rowsByName.get(
+        "enterprise_api_idempotency_keys_recovery_custody_check"
+      );
       const missingConstraints = constraintNames.filter((name) => !rowsByName.has(name));
       const unvalidatedConstraints = constraintResult.rows
         .filter((row) => row.constraint_type !== "c" || !row.validated)
@@ -6994,6 +7069,21 @@ async function checkApiIdempotencyRequestHashPostgres(): Promise<ReadinessCheck>
           constraintName: "enterprise_api_idempotency_keys_response_secret_boundary_check",
           constraint: secretBoundaryConstraint,
           fragment: "digentra_jsonb_has_sensitive_key"
+        },
+        {
+          constraintName: "enterprise_api_idempotency_keys_recovery_custody_check",
+          constraint: recoveryCustodyConstraint,
+          fragment: "enterprise.invitations.create"
+        },
+        {
+          constraintName: "enterprise_api_idempotency_keys_recovery_custody_check",
+          constraint: recoveryCustodyConstraint,
+          fragment: "/api/enterprise/invitations"
+        },
+        {
+          constraintName: "enterprise_api_idempotency_keys_recovery_custody_check",
+          constraint: recoveryCustodyConstraint,
+          fragment: "invitation_acceptance_code"
         }
       ].filter((requirement) => !requirement.constraint?.definition.includes(requirement.fragment));
 
@@ -7037,16 +7127,110 @@ async function checkApiIdempotencyRequestHashPostgres(): Promise<ReadinessCheck>
         tenantId: tenant.id
       });
 
-      if (!invalidHashCase.blocked || !responseSecretCase.blocked) {
+      const actorResult = await client.query<{ id: string }>(
+        `
+          SELECT id
+          FROM enterprise_users
+          WHERE tenant_id = $1
+            AND deleted_at IS NULL
+          ORDER BY created_at, id
+          LIMIT 1
+        `,
+        [tenant.id]
+      );
+      const actor = actorResult.rows[0];
+
+      if (!actor) {
         return failed("api-idempotency-request-hash-postgres", {
-          invalidCases: [invalidHashCase, responseSecretCase]
+          reason: "No enterprise actor was available for invitation recovery verification."
+        });
+      }
+
+      const completedAt = "2026-07-14T08:00:00.000Z";
+      const validCiphertext = `v1:${"A".repeat(16)}:${"B".repeat(43)}`;
+      const recoveryResponseBody = {
+        result: {
+          invitation: {
+            id: "verify_invitation_recovery",
+            status: "pending"
+          }
+        },
+        success: true
+      };
+      const recoveryBase = {
+        actorUserId: actor.id,
+        client,
+        completedAt,
+        operationKey: "enterprise.invitations.create",
+        recoveryCiphertext: validCiphertext,
+        recoveryExpiresAt: "2026-07-14T08:04:00.000Z",
+        recoveryPurpose: "invitation_acceptance_code",
+        requestHash: "1".repeat(64),
+        requestMethod: "POST",
+        requestPath: "/api/enterprise/invitations",
+        responseBody: recoveryResponseBody,
+        responseStatus: 201,
+        status: "completed" as const,
+        tenantId: tenant.id
+      };
+      const validRecoveryCase = await expectApiIdempotencyInvalidRowBlocked({
+        ...recoveryBase,
+        name: "recovery_valid"
+      });
+      const recoveryInvalidCases = [
+        await expectApiIdempotencyInvalidRowBlocked({
+          ...recoveryBase,
+          name: "recovery_missing_actor",
+          actorUserId: null
+        }),
+        await expectApiIdempotencyInvalidRowBlocked({
+          ...recoveryBase,
+          name: "recovery_plaintext",
+          recoveryCiphertext: "00112233445566778899AABBCCDDEEFF"
+        }),
+        await expectApiIdempotencyInvalidRowBlocked({
+          ...recoveryBase,
+          name: "recovery_wrong_path",
+          requestPath: "/api/enterprise/other"
+        }),
+        await expectApiIdempotencyInvalidRowBlocked({
+          ...recoveryBase,
+          name: "recovery_too_long",
+          recoveryExpiresAt: "2026-07-14T08:06:00.000Z"
+        }),
+        await expectApiIdempotencyInvalidRowBlocked({
+          ...recoveryBase,
+          name: "recovery_extra_response_field",
+          responseBody: {
+            ...recoveryResponseBody,
+            snapshot: { tenantId: tenant.external_key }
+          }
+        })
+      ];
+
+      if (
+        !invalidHashCase.blocked ||
+        !responseSecretCase.blocked ||
+        validRecoveryCase.blocked ||
+        recoveryInvalidCases.some((invalidCase) => !invalidCase.blocked)
+      ) {
+        return failed("api-idempotency-request-hash-postgres", {
+          invalidCases: [invalidHashCase, responseSecretCase, ...recoveryInvalidCases],
+          validRecoveryCase
         });
       }
 
       return passed("api-idempotency-request-hash-postgres", {
         convalidated: true,
         constraints: constraintNames,
-        invalidCasesBlocked: [invalidHashCase.name, responseSecretCase.name],
+        invalidCasesBlocked: [
+          invalidHashCase.name,
+          responseSecretCase.name,
+          ...recoveryInvalidCases.map((invalidCase) => invalidCase.name)
+        ],
+        recoveryCustodyConstraint:
+          "enterprise_api_idempotency_keys_recovery_custody_check",
+        validRecoveryCaseAccepted: true,
         table: "enterprise_api_idempotency_keys",
         tenantExternalKey: tenant.external_key
       });
@@ -8255,6 +8439,7 @@ async function checkIntegrationIntegrityPostgres(): Promise<ReadinessCheck> {
 const identityAccessLifecycleIntegrityConstraintNames = [
   "enterprise_user_roles_grant_actor_check",
   "enterprise_invitations_identity_payload_check",
+  "enterprise_invitations_token_preview_digest_check",
   "enterprise_invitations_status_timestamp_check",
   "enterprise_access_reviews_review_evidence_check"
 ] as const;
@@ -8491,6 +8676,10 @@ async function checkIdentityAccessLifecycleIntegrityPostgres(): Promise<Readines
           fragment: "jsonb_typeof(roles)"
         },
         {
+          constraintName: "enterprise_invitations_token_preview_digest_check",
+          fragment: "token_preview ~"
+        },
+        {
           constraintName: "enterprise_invitations_status_timestamp_check",
           fragment: "accepted_by_user_id IS NOT NULL"
         },
@@ -8585,7 +8774,7 @@ async function checkIdentityAccessLifecycleIntegrityPostgres(): Promise<Readines
         revokedAt: null,
         roles: ["teacher"],
         status: "pending" as const,
-        tokenPreview: "tok_verification",
+        tokenPreview: `sha256:${"0".repeat(64)}`,
         userId
       };
       const invitationInputs: Omit<
@@ -8601,6 +8790,11 @@ async function checkIdentityAccessLifecycleIntegrityPostgres(): Promise<Readines
           ...baseInvitationInput,
           name: "blank_token_preview",
           tokenPreview: "   "
+        },
+        {
+          ...baseInvitationInput,
+          name: "plaintext_token_preview",
+          tokenPreview: "tok_verification"
         },
         {
           ...baseInvitationInput,
@@ -8776,6 +8970,129 @@ async function checkIdentityAccessLifecycleIntegrityPostgres(): Promise<Readines
       await client.query("ROLLBACK").catch(() => undefined);
     }
   });
+}
+
+async function checkLegacyInvitationCredentialCutoverPostgres(): Promise<ReadinessCheck> {
+  return withMigrationPostgresClient(async (client) => {
+    await client.query("BEGIN");
+
+    try {
+      const migration = (await loadMigrationFiles()).find(
+        ({ name }) =>
+          name === "120_repair_legacy_pending_invitation_credential_revocation.sql"
+      );
+
+      if (!migration) {
+        return failed("legacy-invitation-credential-cutover-postgres", {
+          failureCode: "credential_cutover_migration_missing"
+        });
+      }
+
+      const evidence = await verifyLegacyInvitationCredentialCutover({
+        client,
+        migrationUpSql: migration.upSql
+      });
+      const evaluation = evaluateLegacyInvitationCredentialCutoverEvidence(evidence);
+
+      if (!evaluation.valid) {
+        return failed("legacy-invitation-credential-cutover-postgres", {
+          failures: evaluation.failures,
+          forceRowLevelSecurity: evidence.forceRowLevelSecurity,
+          tenants: evidence.tenants
+        });
+      }
+
+      return passed("legacy-invitation-credential-cutover-postgres", {
+        forceRowLevelSecurity: true,
+        migration:
+          "120_repair_legacy_pending_invitation_credential_revocation.sql",
+        rollbackOnly: true,
+        tenantScopedFixtureCount: evidence.tenants.length,
+        tenantVisibilityCounts: evidence.tenants.map(
+          ({ tenantLabel, visibleFixtureCount }) => ({
+            tenantLabel,
+            visibleFixtureCount
+          })
+        )
+      });
+    } catch (error) {
+      const postgresCode =
+        typeof error === "object" && error !== null && "code" in error
+          ? (error as { code?: string }).code
+          : undefined;
+
+      return failed("legacy-invitation-credential-cutover-postgres", {
+        failureCode: "credential_cutover_execution_failed",
+        postgresCode: postgresCode ?? null
+      });
+    } finally {
+      await client.query("ROLLBACK").catch(() => undefined);
+    }
+  });
+}
+
+async function checkIdentityAuthDeprovisionRacePostgres(): Promise<ReadinessCheck> {
+  const tenant = await withPostgresClient(async (client) => {
+    await client.query("BEGIN");
+
+    try {
+      return await readVerificationTenant(client);
+    } finally {
+      await client.query("ROLLBACK").catch(() => undefined);
+    }
+  });
+
+  if (!tenant) {
+    return failed("identity-auth-deprovision-race-postgres", {
+      failureCode: "verification_tenant_unavailable"
+    });
+  }
+
+  try {
+    const fixturePool = createPostgresPool(loadDatabaseRoleDrillConfig());
+
+    try {
+      const evidence = await verifyEnterpriseIdentityAuthDeprovisionRaces({
+        fixturePool,
+        runtimePool: getPostgresPool(),
+        tenantExternalKey: tenant.external_key,
+        tenantId: tenant.id
+      });
+      const evaluation = evaluateEnterpriseIdentityAuthRaceEvidence(evidence);
+
+      if (!evaluation.valid) {
+        return failed("identity-auth-deprovision-race-postgres", {
+          failures: evaluation.failures,
+          scenarios: evidence.scenarios.map((scenario) => ({
+            authErrorStatus: scenario.authErrorStatus,
+            authRejected: scenario.authRejected,
+            invitationStatus: scenario.invitationStatus,
+            lockObserved: scenario.lockObserved,
+            name: scenario.name,
+            sessionCount: scenario.sessionCount,
+            userDeprovisionedAtPresent: scenario.userDeprovisionedAtPresent,
+            userStatus: scenario.userStatus
+          }))
+        });
+      }
+
+      return passed("identity-auth-deprovision-race-postgres", {
+        cleanupRequired: true,
+        committedDeprovisionObserved: true,
+        scenarios: evidence.scenarios.map((scenario) => scenario.name),
+        tenantScoped: true,
+        twoTransactionLockObserved: evidence.scenarios.every(
+          (scenario) => scenario.lockObserved
+        )
+      });
+    } finally {
+      await fixturePool.end();
+    }
+  } catch {
+    return failed("identity-auth-deprovision-race-postgres", {
+      failureCode: "identity_auth_race_execution_failed"
+    });
+  }
 }
 
 const rosterClassroomLifecycleIntegrityConstraintNames = [
@@ -14027,6 +14344,16 @@ async function buildLiveDatabaseReadiness(
         checks,
         "identity-access-lifecycle-integrity-postgres",
         checkIdentityAccessLifecycleIntegrityPostgres
+      );
+      await runLiveReadinessCheck(
+        checks,
+        "legacy-invitation-credential-cutover-postgres",
+        checkLegacyInvitationCredentialCutoverPostgres
+      );
+      await runLiveReadinessCheck(
+        checks,
+        "identity-auth-deprovision-race-postgres",
+        checkIdentityAuthDeprovisionRacePostgres
       );
       await runLiveReadinessCheck(
         checks,

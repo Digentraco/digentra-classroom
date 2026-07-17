@@ -16,6 +16,8 @@ import { Screen } from "@/components/Screen";
 import { SelectChip } from "@/components/SelectChip";
 import { StatusPill } from "@/components/StatusPill";
 import { useEnterpriseStore } from "@/features/enterprise/enterpriseStore";
+import type { EnterpriseInvitationCreationResponse } from "@/features/enterprise/enterpriseInvitationCredentialRecoveryContract";
+import { enterpriseInvitationAcceptanceCodeForView } from "@/features/enterprise/enterpriseInvitationCredentialView";
 import { useEnterpriseHydration } from "@/features/enterprise/useEnterpriseHydration";
 import {
   buildEnterpriseDeviceRevocationQueue,
@@ -188,6 +190,9 @@ export function AccessControlScreen() {
   const [localError, setLocalError] = useState<string>();
   const [failedAction, setFailedAction] = useState<FailedAccessAction>();
   const [successMessage, setSuccessMessage] = useState<string>();
+  const [invitationCredential, setInvitationCredential] = useState<
+    EnterpriseInvitationCreationResponse["result"]
+  >();
   const focusParam = firstRouteParam(params.focus);
   const ssoAccessReviewRequestId = safeRouteEvidence(params.request_id ?? params.requestId);
   const isSsoAccessReviewHandoff = focusParam === "access-review";
@@ -391,28 +396,41 @@ export function AccessControlScreen() {
     }
 
     await runAccessMutation("Create invitation", async () => {
-      await createInvitation({
+      const credential = await createInvitation({
         email: inviteEmail,
         name: inviteName.trim() || undefined,
         roles: inviteRoles,
         organizationUnitId: selectedInviteOrganizationUnitId,
         expiresInDays: 7
       });
+      setInvitationCredential(credential);
       setInviteEmail(`staff.${Date.now()}@northview.edu`);
-      return "Invitation was created.";
+      return "Invitation was created. Its acceptance code is shown once in this screen session.";
     });
   }
 
   async function accept(invitation: EnterpriseInvitation) {
     setLocalError(undefined);
     setSuccessMessage(undefined);
+    const acceptanceCode = enterpriseInvitationAcceptanceCodeForView({
+      credential: invitationCredential,
+      invitation
+    });
+
+    if (!acceptanceCode) {
+      setLocalError(
+        "The one-time acceptance code is not available in this screen session. Create a new invitation instead of using snapshot credential material."
+      );
+      return;
+    }
 
     await runAccessMutation("Accept invitation", async () => {
       await acceptInvitation({
         invitationId: invitation.id,
-        acceptanceCode: invitation.tokenPreview,
+        acceptanceCode,
         deviceName: "Accepted from Access Control"
       });
+      setInvitationCredential(undefined);
       return "Invitation was accepted and a session was created.";
     });
   }
@@ -567,6 +585,9 @@ export function AccessControlScreen() {
     if (action.type === "revoke_invitation" && action.targetId) {
       await runAccessMutation("Revoke invitation", async () => {
         await revokeInvitation(action.targetId as string);
+        if (invitationCredential?.invitation.id === action.targetId) {
+          setInvitationCredential(undefined);
+        }
         return "Invitation was revoked.";
       });
       return;
@@ -842,39 +863,61 @@ export function AccessControlScreen() {
           onPress={() => void sendInvitation()}
         />
 
-        {snapshot.invitations.map((invitation) => (
-          <View key={invitation.id} style={styles.invitationRow}>
+        {invitationCredential ? (
+          <View accessibilityRole="summary" style={styles.roleSummary}>
             <View style={styles.rowCopy}>
-              <Text style={styles.rowTitle}>{invitation.name || invitation.email}</Text>
-              <Text style={styles.rowMeta}>
-                {invitation.email} - {invitation.roles.map(formatRole).join(", ")}
+              <Text style={styles.rowTitle}>One-time invitation acceptance code</Text>
+              <Text selectable style={styles.rowMeta}>
+                {invitationCredential.acceptanceCode}
               </Text>
               <Text style={styles.rowMeta}>
-                Code {invitation.tokenPreview} - expires {new Date(invitation.expiresAt).toLocaleDateString()}
+                {invitationCredential.invitation.email} — keep this code out of logs and evidence. It disappears after accept, revoke, or leaving this screen.
               </Text>
             </View>
-            <View style={styles.invitationActions}>
-              <StatusPill
-                label={invitation.status}
-                tone={invitationTone(invitation)}
-              />
-              <PrimaryButton
-                label={invitation.status === "pending" ? "Accept" : "Done"}
-                variant="secondary"
-                disabled={isSaving || invitation.status !== "pending"}
-                onPress={() => void accept(invitation)}
-                style={styles.compactButton}
-              />
-              <PrimaryButton
-                label="Review Revoke"
-                variant="danger"
-                disabled={isSaving || invitation.status !== "pending"}
-                onPress={() => requestRevokeInvite(invitation)}
-                style={styles.compactButton}
-              />
-            </View>
+            <StatusPill label="session only" tone="warning" />
           </View>
-        ))}
+        ) : null}
+
+        {snapshot.invitations.map((invitation) => {
+          const acceptanceCode = enterpriseInvitationAcceptanceCodeForView({
+            credential: invitationCredential,
+            invitation
+          });
+
+          return (
+            <View key={invitation.id} style={styles.invitationRow}>
+              <View style={styles.rowCopy}>
+                <Text style={styles.rowTitle}>{invitation.name || invitation.email}</Text>
+                <Text style={styles.rowMeta}>
+                  {invitation.email} - {invitation.roles.map(formatRole).join(", ")}
+                </Text>
+                <Text style={styles.rowMeta}>
+                  {acceptanceCode ? "One-time code available in this screen session" : "Acceptance code unavailable"} - expires {new Date(invitation.expiresAt).toLocaleDateString()}
+                </Text>
+              </View>
+              <View style={styles.invitationActions}>
+                <StatusPill
+                  label={invitation.status}
+                  tone={invitationTone(invitation)}
+                />
+                <PrimaryButton
+                  label={invitation.status === "pending" ? "Accept" : "Done"}
+                  variant="secondary"
+                  disabled={isSaving || invitation.status !== "pending" || !acceptanceCode}
+                  onPress={() => void accept(invitation)}
+                  style={styles.compactButton}
+                />
+                <PrimaryButton
+                  label="Review Revoke"
+                  variant="danger"
+                  disabled={isSaving || invitation.status !== "pending"}
+                  onPress={() => requestRevokeInvite(invitation)}
+                  style={styles.compactButton}
+                />
+              </View>
+            </View>
+          );
+        })}
       </View>
 
       <View style={styles.panel}>

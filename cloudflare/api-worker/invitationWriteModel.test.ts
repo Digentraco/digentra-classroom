@@ -1,4 +1,8 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
+import {
+  enterpriseInvitationAcceptanceIdempotencyAdditionalData
+} from "../../src/features/enterprise/enterpriseInvitationAcceptanceIdempotencyContract";
 import {
   createInvitationWriteModel,
   type EnterpriseRole,
@@ -8,6 +12,7 @@ import {
   type WorkerInvitationOrganizationUnit
 } from "./invitationWriteModel";
 import type { PostgresClientLike, PostgresQueryResult } from "./postgresTransaction";
+import { encryptWorkerSecret } from "./secretPrimitives";
 
 type QueryCall = {
   text: string;
@@ -16,11 +21,14 @@ type QueryCall = {
 
 type TestConfig = {
   sessionTokenAudience: string;
+  workerAppRateLimitMax: number;
+  workerAppRateLimitStore: "postgres";
+  workerAppRateLimitWindowMs: number;
 };
 
 class TestAuthorizationError extends Error {
   constructor(
-    public readonly status: 403 | 404 | 409 | 503,
+    public readonly status: 403 | 404 | 409 | 429 | 503,
     public readonly code: string
   ) {
     super(code);
@@ -40,6 +48,12 @@ const planUsageSql = "PLAN_USAGE_SQL";
 const tenantProfileSql = "TENANT_PROFILE_SQL";
 const userRolesDeleteSql = "USER_ROLES_DELETE_SQL";
 const userRolesInsertSql = "USER_ROLES_INSERT_SQL";
+
+function invitationCodeDigest(code: string): string {
+  return `sha256:${createHash("sha256")
+    .update(code.trim().toUpperCase(), "utf8")
+    .digest("hex")}`;
+}
 
 function existingStaff(overrides: Partial<WorkerInvitationExistingStaff> = {}): WorkerInvitationExistingStaff {
   return {
@@ -205,7 +219,8 @@ function createFakeClient(
                     email: values?.[5],
                     expires_at: values?.[9],
                     external_key: values?.[4],
-                    status: "pending"
+                    status: "pending",
+                    token_preview: values?.[8]
                   }
                 ]
               : options.invitationCreateRow
@@ -371,7 +386,7 @@ function createHarness(overrides: Partial<InvitationWriteModelDependencies<TestC
     }
 
     if (authorityName === "invitation_token_preview") {
-      return "ABCD1234";
+      return invitationCodeDigest("00112233445566778899AABBCCDDEEFF");
     }
 
     return "invitation_row_text_value";
@@ -418,17 +433,28 @@ function createHarness(overrides: Partial<InvitationWriteModelDependencies<TestC
     return undefined;
   });
   const userRoleFromRow = vi.fn((row: unknown) => (row as { role: EnterpriseRole }).role);
+  const enforceInvitationFailureRateLimit = vi.fn(async () => undefined);
+  const enforceRateLimit = vi.fn(async () => undefined);
   const dependencies: InvitationWriteModelDependencies<TestConfig> = {
     appendAuditLogEntry,
     assertInvitationEmailDomain,
     assertInvitationOrganizationUnitAllowed,
     assertInvitationSeatCapacity,
     authorizeWorkerSessionForRoute,
+    claimWorkerIdempotencyKey: vi.fn(async () => ({
+      leaseGeneration: "1",
+      recordId: "00000000-0000-4000-8000-000000000001",
+      status: "started" as const
+    })),
+    completeWorkerIdempotencyKey: vi.fn(async () => undefined),
+    failWorkerIdempotencyKey: vi.fn(async () => undefined),
     createAuthorizationError(status, code) {
       return new TestAuthorizationError(status, code);
     },
     emailLockSql,
     enterpriseSessionFromRow,
+    enforceInvitationFailureRateLimit,
+    enforceRateLimit,
     existingStaffForUpdateSql,
     existingStaffFromRow,
     generatedInvitedTeacherExternalKey: vi.fn((nowArg: Date) => `teacher_${nowArg.getTime()}_generated`),
@@ -454,6 +480,16 @@ function createHarness(overrides: Partial<InvitationWriteModelDependencies<TestC
     userRoleFromRow,
     userRolesDeleteSql,
     userRolesInsertSql,
+    workerEnterpriseRequestHash: vi.fn(async () => "a".repeat(64)),
+    workerIdempotencyKeyFromRequest: vi.fn((request: Request) => {
+      const key = request.headers.get("Idempotency-Key")?.trim();
+
+      if (!key) {
+        throw new TestAuthorizationError(409, "idempotency_key_required");
+      }
+
+      return key;
+    }),
     ...overrides
   };
 
@@ -464,6 +500,8 @@ function createHarness(overrides: Partial<InvitationWriteModelDependencies<TestC
     assertInvitationSeatCapacity,
     authorizeWorkerSessionForRoute,
     dependencies,
+    enforceInvitationFailureRateLimit,
+    enforceRateLimit,
     existingStaffFromRow,
     invitationRowIso,
     invitationRowOptionalIso,
@@ -477,11 +515,20 @@ function createHarness(overrides: Partial<InvitationWriteModelDependencies<TestC
 function createInput(overrides: Record<string, unknown> = {}) {
   return {
     audience: "digentra-classroom-api",
-    config: { sessionTokenAudience: "digentra-classroom-api" },
+    config: {
+      sessionTokenAudience: "digentra-classroom-api",
+      workerAppRateLimitMax: 120,
+      workerAppRateLimitStore: "postgres" as const,
+      workerAppRateLimitWindowMs: 60_000
+    },
     connectionString: "postgres://user:secret-password@host/db",
     createPostgresClient: vi.fn(),
     now,
-    request: new Request("https://worker.test/api/enterprise/invitations", { method: "POST" }),
+    recoveryEncryptionKey: "k".repeat(48),
+    request: new Request("https://worker.test/api/enterprise/invitations", {
+      headers: { "Idempotency-Key": "invitation-create:unit:001" },
+      method: "POST"
+    }),
     requestBody: {
       email: "teacher@northview.edu",
       expiresInDays: 7,
@@ -496,12 +543,22 @@ function createInput(overrides: Record<string, unknown> = {}) {
 function acceptInput(overrides: Record<string, unknown> = {}) {
   return {
     audience: "digentra-classroom-api",
+    config: {
+      sessionTokenAudience: "digentra-classroom-api",
+      workerAppRateLimitMax: 120,
+      workerAppRateLimitStore: "postgres" as const,
+      workerAppRateLimitWindowMs: 60_000
+    },
     connectionString: "postgres://user:secret-password@host/db",
     createPostgresClient: vi.fn(),
     now,
-    request: new Request("https://worker.test/api/enterprise/invitations/accept", { method: "POST" }),
+    recoveryEncryptionKey: "k".repeat(48),
+    request: new Request("https://worker.test/api/enterprise/auth/accept-invitation", {
+      headers: { "Idempotency-Key": "invitation-accept:worker:001" },
+      method: "POST"
+    }),
     requestBody: {
-      acceptanceCode: "abcd1234",
+      acceptanceCode: "00112233445566778899AABBCCDDEEFF",
       deviceName: "Chrome on macOS",
       invitationId: "invite_001"
     },
@@ -514,7 +571,12 @@ function acceptInput(overrides: Record<string, unknown> = {}) {
 function revokeInput(overrides: Record<string, unknown> = {}) {
   return {
     audience: "digentra-classroom-api",
-    config: { sessionTokenAudience: "digentra-classroom-api" },
+    config: {
+      sessionTokenAudience: "digentra-classroom-api",
+      workerAppRateLimitMax: 120,
+      workerAppRateLimitStore: "postgres" as const,
+      workerAppRateLimitWindowMs: 60_000
+    },
     connectionString: "postgres://user:secret-password@host/db",
     createPostgresClient: vi.fn(),
     invitationId: "invite_001",
@@ -554,6 +616,29 @@ describe("createEnterpriseInvitationInPostgres", () => {
       expect.objectContaining({ permission: "security.manage", tenantUuid })
     );
     expect(client.queries[2]?.text).toBe(emailLockSql);
+  });
+
+  it("requires an idempotency key after authorization and before business locks", async () => {
+    const client = createFakeClient();
+    const { appendAuditLogEntry, createEnterpriseInvitationInPostgres } = createHarness();
+
+    await expect(
+      createEnterpriseInvitationInPostgres({
+        ...createInput({
+          request: new Request("https://worker.test/api/enterprise/invitations", {
+            method: "POST"
+          })
+        }),
+        createPostgresClient: () => client
+      })
+    ).rejects.toMatchObject({ code: "idempotency_key_required" });
+
+    expect(client.queries.map((query) => query.text)).toEqual([
+      "BEGIN",
+      "SELECT set_config('app.tenant_id', $1, true)",
+      "ROLLBACK"
+    ]);
+    expect(appendAuditLogEntry).not.toHaveBeenCalled();
   });
 
   it("rejects with 503 when the tenant profile is missing", async () => {
@@ -761,11 +846,100 @@ describe("createEnterpriseInvitationInPostgres", () => {
       createPostgresClient: () => client
     });
 
-    expect(result.email).toBe("teacher@northview.edu");
-    expect(result.status).toBe("pending");
+    expect(result.responseBody.result.invitation.email).toBe("teacher@northview.edu");
+    expect(result.responseBody.result.invitation.status).toBe("pending");
+    expect(result.responseBody.result.invitation).not.toHaveProperty("tokenPreview");
     expect(appendAuditLogEntry).toHaveBeenCalledWith(
       expect.objectContaining({ action: "invitation.created", entityType: "invitation" })
     );
+  });
+
+  it("returns a one-time 128-bit invitation code while persisting only its SHA-256 digest", async () => {
+    const client = createFakeClient();
+    const { createEnterpriseInvitationInPostgres } = createHarness();
+
+    const result = await createEnterpriseInvitationInPostgres({
+      ...createInput(),
+      createPostgresClient: () => client
+    });
+    const insert = client.queries.find((query) =>
+      query.text.includes("INSERT INTO enterprise_invitations")
+    );
+
+    expect(result.responseBody.result.acceptanceCode).toMatch(/^[A-F0-9]{32}$/);
+    expect(insert?.values?.[8]).toMatch(/^sha256:[a-f0-9]{64}$/);
+    expect(insert?.values?.[8]).not.toBe(result.responseBody.result.acceptanceCode);
+    expect(JSON.stringify(client.queries)).not.toContain(result.responseBody.result.acceptanceCode);
+  });
+
+  it("replays the encrypted code only after matching the persisted invitation authority", async () => {
+    const firstClient = createFakeClient();
+    const firstHarness = createHarness();
+    const created = await firstHarness.createEnterpriseInvitationInPostgres({
+      ...createInput(),
+      createPostgresClient: () => firstClient
+    });
+    const completion = vi.mocked(
+      firstHarness.dependencies.completeWorkerIdempotencyKey
+    ).mock.calls[0]?.[0];
+
+    if (!completion?.recovery) {
+      throw new Error("expected encrypted invitation recovery completion");
+    }
+
+    const publicInvitation = created.responseBody.result.invitation;
+    const replayClient = createFakeClient();
+    const replayQuery = replayClient.query.bind(replayClient);
+    replayClient.query = async (text: string, values?: readonly unknown[]) => {
+      if (text.includes("enterprise_invitation_accept_for_update")) {
+        replayClient.queries.push({ text, values });
+        return {
+          rows: [
+            {
+              created_at: publicInvitation.createdAt,
+              email: publicInvitation.email,
+              expires_at: publicInvitation.expiresAt,
+              external_key: publicInvitation.id,
+              invited_by_external_key: publicInvitation.invitedById,
+              invited_by_name: publicInvitation.invitedByName,
+              metadata: {},
+              roles: publicInvitation.roles,
+              status: publicInvitation.status,
+              token_preview: invitationCodeDigest(
+                created.responseBody.result.acceptanceCode
+              )
+            }
+          ]
+        };
+      }
+
+      return replayQuery(text, values);
+    };
+    const replayHarness = createHarness({
+      claimWorkerIdempotencyKey: vi.fn(async () => ({
+        recordId: completion.recordId,
+        recovery: {
+          ciphertext: completion.recovery!.ciphertext,
+          expiresAt: "2026-07-14T08:05:00.000Z",
+          purpose: completion.recovery!.purpose
+        },
+        responseBody: completion.responseBody,
+        responseStatus: completion.responseStatus,
+        status: "replayed" as const
+      }))
+    });
+    const replayed = await replayHarness.createEnterpriseInvitationInPostgres({
+      ...createInput(),
+      createPostgresClient: () => replayClient
+    });
+
+    expect(replayed).toEqual({ ...created, replayed: true });
+    expect(replayClient.queries.some((query) => query.text === emailLockSql)).toBe(false);
+    expect(replayClient.queries.some((query) =>
+      query.text.includes("INSERT INTO enterprise_invitations")
+    )).toBe(false);
+    expect(replayHarness.appendAuditLogEntry).not.toHaveBeenCalled();
+    expect(replayHarness.dependencies.completeWorkerIdempotencyKey).not.toHaveBeenCalled();
   });
 
   it("never includes the connection string in a thrown error message", async () => {
@@ -838,11 +1012,205 @@ describe("acceptEnterpriseInvitationInPostgres", () => {
     ).rejects.toMatchObject({ status: 409 });
   });
 
+  it("replays the exact accepted session token after a lost response without credential reissue", async () => {
+    const client = createFakeClient();
+    const innerQuery = client.query.bind(client);
+    const acceptedAt = new Date(now.getTime() - 60_000).toISOString();
+    const sessionToken = `dst1.${"a".repeat(32)}.${"b".repeat(43)}`;
+    const recordId = "00000000-0000-4000-8000-000000000031";
+    const requestHash = "a".repeat(64);
+    const recoveryCiphertext = await encryptWorkerSecret({
+      additionalData: enterpriseInvitationAcceptanceIdempotencyAdditionalData({
+        idempotencyKey: "invitation-accept:worker:001",
+        invitationId: "invite_001",
+        operationKey: "enterprise.invitations.accept",
+        recordId,
+        requestHash,
+        requestMethod: "POST",
+        requestPath: "/api/enterprise/auth/accept-invitation",
+        sessionId: "session_recovery_001",
+        tenantExternalKey
+      }),
+      encryptionKey: "k".repeat(48),
+      secret: sessionToken
+    });
+    const recoverySessionRow = {
+      created_at: acceptedAt,
+      device_name: "Chrome on macOS",
+      expires_at: new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString(),
+      external_key: "session_recovery_001",
+      ip_address: "203.0.113.10",
+      last_seen_at: acceptedAt,
+      session_uuid: "55555555-5555-5555-8555-555555555555",
+      status: "active",
+      tenant_external_key: tenantExternalKey,
+      user_external_key: "teacher_001",
+      user_name: "Ada Lovelace",
+      user_agent: "Chrome"
+    };
+    client.query = async (text: string, values?: readonly unknown[]) => {
+      if (text.includes("enterprise_invitation_accept_for_update")) {
+        client.queries.push({ text, values });
+        return {
+          rows: [
+            {
+              accepted_at: acceptedAt,
+              accepted_by_external_key: "teacher_001",
+              created_at: new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString(),
+              expires_at: new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString(),
+              external_key: "invite_001",
+              status: "accepted",
+              token_preview: invitationCodeDigest("ABCD1234")
+            }
+          ]
+        };
+      }
+
+      if (text.includes("enterprise_invitation_accept_replay_session_authority")) {
+        client.queries.push({ text, values });
+        return { rows: [recoverySessionRow] };
+      }
+
+      return innerQuery(text, values);
+    };
+    const { acceptEnterpriseInvitationInPostgres, appendAuditLogEntry, dependencies } = createHarness({
+      claimWorkerIdempotencyKey: vi.fn(async () => ({
+        recordId,
+        recovery: {
+          ciphertext: recoveryCiphertext,
+          expiresAt: new Date(now.getTime() + 5 * 60_000).toISOString(),
+          purpose: "invitation_session_token" as const
+        },
+        responseBody: {
+          result: {
+            invitationId: "invite_001",
+            sessionId: "session_recovery_001"
+          },
+          success: true as const
+        },
+        responseStatus: 200,
+        status: "replayed" as const
+      }))
+    });
+
+    const recovered = await acceptEnterpriseInvitationInPostgres({
+      ...acceptInput(),
+      createPostgresClient: () => client
+    });
+
+    expect(recovered.invitation.status).toBe("accepted");
+    expect(recovered.session.id).toBe("session_recovery_001");
+    expect(recovered.sessionToken).toBe(sessionToken);
+    expect(client.queries.at(-1)?.text).toBe("COMMIT");
+    expect(
+      client.queries.flatMap((query) => query.values ?? [])
+    ).not.toContain(sessionToken);
+    expect(client.queries.some((query) =>
+      query.text.includes("credential_recovery_token_update")
+    )).toBe(false);
+    expect(appendAuditLogEntry).not.toHaveBeenCalledWith(
+      expect.objectContaining({ action: "session.credential_reissued" })
+    );
+    expect(dependencies.completeWorkerIdempotencyKey).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when a replayed credential has no live database-clock session authority", async () => {
+    const client = createFakeClient();
+    const innerQuery = client.query.bind(client);
+    const sessionToken = `dst1.${"a".repeat(32)}.${"b".repeat(43)}`;
+    const recordId = "00000000-0000-4000-8000-000000000032";
+    const requestHash = "a".repeat(64);
+    const recoveryCiphertext = await encryptWorkerSecret({
+      additionalData: enterpriseInvitationAcceptanceIdempotencyAdditionalData({
+        idempotencyKey: "invitation-accept:worker:001",
+        invitationId: "invite_001",
+        operationKey: "enterprise.invitations.accept",
+        recordId,
+        requestHash,
+        requestMethod: "POST",
+        requestPath: "/api/enterprise/auth/accept-invitation",
+        sessionId: "session_recovery_001",
+        tenantExternalKey
+      }),
+      encryptionKey: "k".repeat(48),
+      secret: sessionToken
+    });
+    client.query = async (text: string, values?: readonly unknown[]) => {
+      if (text.includes("enterprise_invitation_accept_for_update")) {
+        client.queries.push({ text, values });
+        return {
+          rows: [
+            {
+              accepted_at: new Date(now.getTime() - 60_000).toISOString(),
+              accepted_by_external_key: "teacher_001",
+              created_at: new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString(),
+              expires_at: new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString(),
+              external_key: "invite_001",
+              status: "accepted",
+              token_preview: invitationCodeDigest("ABCD1234")
+            }
+          ]
+        };
+      }
+
+      if (text.includes("enterprise_invitation_accept_replay_session_authority")) {
+        client.queries.push({ text, values });
+        return { rows: [] };
+      }
+
+      return innerQuery(text, values);
+    };
+    const { acceptEnterpriseInvitationInPostgres } = createHarness({
+      claimWorkerIdempotencyKey: vi.fn(async () => ({
+        recordId,
+        recovery: {
+          ciphertext: recoveryCiphertext,
+          expiresAt: new Date(now.getTime() + 5 * 60_000).toISOString(),
+          purpose: "invitation_session_token" as const
+        },
+        responseBody: {
+          result: {
+            invitationId: "invite_001",
+            sessionId: "session_recovery_001"
+          },
+          success: true as const
+        },
+        responseStatus: 200,
+        status: "replayed" as const
+      }))
+    });
+
+    await expect(
+      acceptEnterpriseInvitationInPostgres({
+        ...acceptInput(),
+        createPostgresClient: () => client
+      })
+    ).rejects.toMatchObject({
+      code: "invitation_accept_replay_session_unavailable",
+      status: 409
+    });
+    expect(
+      client.queries.some((query) =>
+        query.text.includes("sessions.expires_at > statement_timestamp()")
+      )
+    ).toBe(true);
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
   it("rejects with 403 when the acceptance code does not match", async () => {
     const client = createFakeClient();
-    const { acceptEnterpriseInvitationInPostgres, invitationRowIso, invitationRowText } = createHarness();
+    const {
+      acceptEnterpriseInvitationInPostgres,
+      dependencies,
+      enforceInvitationFailureRateLimit,
+      enforceRateLimit,
+      invitationRowIso,
+      invitationRowText
+    } = createHarness();
     invitationRowText.mockImplementation((value: unknown, authorityName: string) =>
-      authorityName === "invitation_token_preview" ? "WXYZ9999" : "invitation_row_text_value"
+      authorityName === "invitation_token_preview"
+        ? invitationCodeDigest("WXYZ9999")
+        : "invitation_row_text_value"
     );
     invitationRowIso.mockImplementation((value: unknown, authorityName: string) =>
       authorityName === "invitation_expires_at"
@@ -856,6 +1224,72 @@ describe("acceptEnterpriseInvitationInPostgres", () => {
         createPostgresClient: () => client
       })
     ).rejects.toMatchObject({ code: "invitation_code_invalid", status: 403 });
+    expect(enforceRateLimit).toHaveBeenCalledWith(
+      expect.objectContaining({ operation: "invitation-accept" })
+    );
+    expect(enforceInvitationFailureRateLimit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        invitationId: "invite_001",
+        tenantExternalKey
+      })
+    );
+    expect(dependencies.failWorkerIdempotencyKey).toHaveBeenCalledWith(
+      expect.objectContaining({
+        leaseGeneration: "1",
+        recordId: "00000000-0000-4000-8000-000000000001",
+        tenantUuid
+      })
+    );
+    expect(client.queries.at(-1)?.text).toBe("COMMIT");
+  });
+
+  it("fails closed without consuming the invitation when the failure budget is unavailable", async () => {
+    const client = createFakeClient();
+    const failureLimiter = vi.fn(async () => {
+      throw new TestAuthorizationError(503, "worker_rate_limit_unavailable");
+    });
+    const {
+      acceptEnterpriseInvitationInPostgres,
+      dependencies,
+      invitationRowIso,
+      invitationRowText
+    } = createHarness({
+      enforceInvitationFailureRateLimit: failureLimiter
+    });
+    invitationRowText.mockImplementation((value: unknown, authorityName: string) =>
+      authorityName === "invitation_token_preview"
+        ? invitationCodeDigest("WXYZ9999")
+        : "invitation_row_text_value"
+    );
+    invitationRowIso.mockImplementation((value: unknown, authorityName: string) =>
+      authorityName === "invitation_expires_at"
+        ? new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString()
+        : now.toISOString()
+    );
+
+    await expect(
+      acceptEnterpriseInvitationInPostgres({
+        ...acceptInput({
+          requestBody: {
+            acceptanceCode: "0000AAAA",
+            deviceName: "Chrome",
+            invitationId: "invite_001"
+          }
+        }),
+        createPostgresClient: () => client
+      })
+    ).rejects.toMatchObject({
+      code: "worker_rate_limit_unavailable",
+      status: 503
+    });
+    expect(failureLimiter).toHaveBeenCalledTimes(1);
+    expect(dependencies.failWorkerIdempotencyKey).not.toHaveBeenCalled();
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+    expect(
+      client.queries.some((query) =>
+        query.text.includes("enterprise_invitation_accept_update")
+      )
+    ).toBe(false);
   });
 
   it("never includes the connection string in a thrown error message", async () => {
@@ -883,7 +1317,11 @@ describe("acceptEnterpriseInvitationInPostgres", () => {
 
   it("expires the invitation, commits (does not roll back), and unwraps the 409 invitation_expired error", async () => {
     const client = createFakeClient();
-    const { acceptEnterpriseInvitationInPostgres, invitationRowIso } = createHarness();
+    const {
+      acceptEnterpriseInvitationInPostgres,
+      dependencies,
+      invitationRowIso
+    } = createHarness();
     invitationRowIso.mockImplementation((value: unknown, authorityName: string) => {
       if (authorityName === "invitation_created_at") {
         return new Date(now.getTime() - 10 * 24 * 60 * 60 * 1000).toISOString();
@@ -907,6 +1345,13 @@ describe("acceptEnterpriseInvitationInPostgres", () => {
     expect(client.queries.some((call) => call.text === "ROLLBACK")).toBe(false);
     expect(client.queries.at(-1)?.text).toBe("COMMIT");
     expect(client.queries.some((call) => call.text.includes("status = 'expired'"))).toBe(true);
+    expect(dependencies.failWorkerIdempotencyKey).toHaveBeenCalledWith(
+      expect.objectContaining({
+        leaseGeneration: "1",
+        recordId: "00000000-0000-4000-8000-000000000001",
+        tenantUuid
+      })
+    );
   });
 
   it("rolls back the transaction when the accept staff upsert throws", async () => {
@@ -988,6 +1433,29 @@ describe("acceptEnterpriseInvitationInPostgres", () => {
         createPostgresClient: () => client
       })
     ).rejects.toThrow("audit_append_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back before commit when the issued invitation session credential is expired", async () => {
+    const client = createFakeClient();
+    const { acceptEnterpriseInvitationInPostgres } = createHarness({
+      enterpriseSessionFromRow: vi.fn((row: unknown) => {
+        const persisted = row as Record<string, unknown>;
+
+        return persistedSession({
+          expiresAt: now.toISOString(),
+          id: persisted.external_key as string,
+          userId: persisted.user_external_key as string
+        });
+      })
+    });
+
+    await expect(
+      acceptEnterpriseInvitationInPostgres({
+        ...acceptInput(),
+        createPostgresClient: () => client
+      })
+    ).rejects.toThrow("Enterprise session credential delivery invariant failed.");
     expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
   });
 });
@@ -1143,9 +1611,14 @@ describe("createInvitationWriteModel", () => {
       assertInvitationOrganizationUnitAllowed: vi.fn(),
       assertInvitationSeatCapacity: vi.fn(),
       authorizeWorkerSessionForRoute: vi.fn(),
+      claimWorkerIdempotencyKey: vi.fn(),
+      completeWorkerIdempotencyKey: vi.fn(),
+      failWorkerIdempotencyKey: vi.fn(),
       createAuthorizationError: (status, code) => new TestAuthorizationError(status, code),
       emailLockSql,
       enterpriseSessionFromRow: vi.fn(),
+      enforceInvitationFailureRateLimit: vi.fn(),
+      enforceRateLimit: vi.fn(),
       existingStaffForUpdateSql,
       existingStaffFromRow: vi.fn(),
       generatedInvitedTeacherExternalKey: vi.fn(),
@@ -1170,7 +1643,9 @@ describe("createInvitationWriteModel", () => {
       timestampMs: vi.fn(),
       userRoleFromRow: vi.fn(),
       userRolesDeleteSql,
-      userRolesInsertSql
+      userRolesInsertSql,
+      workerEnterpriseRequestHash: vi.fn(),
+      workerIdempotencyKeyFromRequest: vi.fn()
     };
 
     expect(() => createInvitationWriteModel(dependencies)).not.toThrow();

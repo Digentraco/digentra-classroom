@@ -14,10 +14,26 @@ import {
   persistRuntimeEnterpriseSessionToken
 } from "./enterpriseApiRuntime";
 import {
+  parseEnterpriseContractResponse,
   parseEnterpriseJsonPayload,
   parseEnterpriseResponse,
   parseEnterpriseSnapshotResponse
 } from "./enterpriseApiResponse";
+import {
+  enterpriseInvitationCreationResponse,
+  enterpriseInvitationCreationSafeResponse,
+  parseEnterpriseInvitationCreationResponse,
+  type EnterpriseInvitationCreationResponse
+} from "./enterpriseInvitationCredentialRecoveryContract";
+import {
+  createEnterpriseInvitationCreateRetryCustody,
+  enterpriseInvitationCreateRequestFingerprint
+} from "./enterpriseInvitationCreateRetryCustody";
+import {
+  createEnterpriseInvitationAcceptRetryCustody,
+  enterpriseInvitationAcceptRequestFingerprint
+} from "./enterpriseInvitationAcceptRetryCustody";
+import { createEnterpriseInvitationRetryLeaseStorage } from "./enterpriseInvitationRetryLeaseStorage";
 import { withEnterpriseSnapshotDefaults } from "./enterpriseLocalSnapshotDefaults";
 import { EnterpriseApiError } from "./enterpriseApiErrors";
 import { buildEnterpriseDemoSessionRequestBody } from "./enterpriseAuthRequest";
@@ -64,6 +80,21 @@ import type {
   UpdateSsoInput,
   UpsertSsoClaimMappingInput
 } from "./types";
+
+const enterpriseInvitationRetryLeaseStorage =
+  createEnterpriseInvitationRetryLeaseStorage();
+const enterpriseInvitationCreateRetryCustody =
+  createEnterpriseInvitationCreateRetryCustody({
+    createKey: () => enterpriseIdempotencyKey("invitation-create"),
+    fingerprint: enterpriseInvitationCreateRequestFingerprint,
+    storage: enterpriseInvitationRetryLeaseStorage
+  });
+const enterpriseInvitationAcceptRetryCustody =
+  createEnterpriseInvitationAcceptRetryCustody({
+    createKey: () => enterpriseIdempotencyKey("invitation-accept"),
+    fingerprint: enterpriseInvitationAcceptRequestFingerprint,
+    storage: enterpriseInvitationRetryLeaseStorage
+  });
 
 configureEnterpriseSessionBootstrap(async () => {
   const response = await globalThis.fetch(`${API_BASE_URL}/api/enterprise/auth/demo-session`, {
@@ -238,29 +269,38 @@ export async function evaluateEnterpriseSsoClaims(
 
 export async function createEnterpriseInvitation(
   input: CreateEnterpriseInvitationInput
-): Promise<EnterpriseSnapshot> {
-  if (!API_BASE_URL) {
-    const result = runLocalInvitationCreation({
-      input,
-      snapshot: localEnterpriseState.snapshot,
-      auditLog: localEnterpriseState.auditLog,
-      createAuditLogEntry: createLocalAuditLogEntry
+): Promise<EnterpriseInvitationCreationResponse["result"]> {
+  return enterpriseInvitationCreateRetryCustody.run(input, async (lease) => {
+    if (!API_BASE_URL) {
+      const result = runLocalInvitationCreation({
+        input,
+        snapshot: localEnterpriseState.snapshot,
+        auditLog: localEnterpriseState.auditLog,
+        createAuditLogEntry: createLocalAuditLogEntry
+      });
+      commitLocalEnterpriseState(result);
+
+      return enterpriseInvitationCreationResponse({
+        acceptanceCode: result.invitation.tokenPreview,
+        safeResponse: enterpriseInvitationCreationSafeResponse(result.invitation)
+      }).result;
+    }
+
+    const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/invitations`, {
+      method: "POST",
+      headers: {
+        ...enterpriseHeaders(true),
+        "Idempotency-Key": lease.idempotencyKey
+      },
+      body: JSON.stringify(input)
     });
-    commitLocalEnterpriseState(result);
 
-    return localEnterpriseState.snapshot;
-  }
-
-  const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/invitations`, {
-    method: "POST",
-    headers: {
-      ...enterpriseHeaders(true),
-      "Idempotency-Key": enterpriseIdempotencyKey("invitation-create")
-    },
-    body: JSON.stringify(input)
+    const payload = await parseEnterpriseContractResponse(response, {
+      failureMessagePrefix: "Enterprise invitation creation",
+      parse: parseEnterpriseInvitationCreationResponse
+    });
+    return payload.result;
   });
-
-  return parseEnterpriseSnapshotResponse(response);
 }
 
 export async function revokeEnterpriseInvitation(
@@ -292,41 +332,46 @@ export async function revokeEnterpriseInvitation(
 export async function acceptEnterpriseInvitation(
   input: AcceptEnterpriseInvitationInput
 ): Promise<EnterpriseAuthResult> {
-  if (!API_BASE_URL) {
-    try {
-      const result = runLocalInvitationAcceptance({
-        input,
-        snapshot: localEnterpriseState.snapshot,
-        auditLog: localEnterpriseState.auditLog,
-        createAuditLogEntry: createLocalAuditLogEntry
-      });
-      commitLocalEnterpriseState(result);
-
-      return {
-        snapshot: result.snapshot,
-        session: result.session
-      };
-    } catch (error) {
-      if (error instanceof LocalInvitationSessionBlockedError) {
-        commitLocalEnterpriseState({
-          snapshot: error.snapshot,
-          auditLog: error.auditLog
+  return enterpriseInvitationAcceptRetryCustody.run(input, async (lease) => {
+    if (!API_BASE_URL) {
+      try {
+        const result = runLocalInvitationAcceptance({
+          input,
+          snapshot: localEnterpriseState.snapshot,
+          auditLog: localEnterpriseState.auditLog,
+          createAuditLogEntry: createLocalAuditLogEntry
         });
+        commitLocalEnterpriseState(result);
+
+        return {
+          snapshot: result.snapshot,
+          session: result.session
+        };
+      } catch (error) {
+        if (error instanceof LocalInvitationSessionBlockedError) {
+          commitLocalEnterpriseState({
+            snapshot: error.snapshot,
+            auditLog: error.auditLog
+          });
+        }
+
+        throw error;
       }
-
-      throw error;
     }
-  }
 
-  const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/auth/accept-invitation`, {
-    method: "POST",
-    headers: enterpriseHeaders(true),
-    body: JSON.stringify(input)
+    const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/auth/accept-invitation`, {
+      method: "POST",
+      headers: {
+        ...enterpriseHeaders(true),
+        "Idempotency-Key": lease.idempotencyKey
+      },
+      body: JSON.stringify(input)
+    });
+
+    return persistEnterpriseAuthRuntime(
+      await parseEnterpriseResponse<EnterpriseAuthResult>(response, "auth")
+    );
   });
-
-  return persistEnterpriseAuthRuntime(
-    await parseEnterpriseResponse<EnterpriseAuthResult>(response, "auth")
-  );
 }
 
 export async function createEnterpriseDemoSession(

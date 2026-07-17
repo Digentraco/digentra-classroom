@@ -15,6 +15,11 @@ import type {
   TeacherSeat
 } from "../../src/features/enterprise/types";
 import { loadState } from "./enterpriseRepositoryKernel";
+import { EnterpriseRepositoryError } from "./enterpriseErrors";
+import {
+  invitationAcceptanceCodeHash,
+  invitationAcceptanceCodeHashIsCanonical
+} from "./enterpriseInvitationCode";
 import { withEnterprisePostgresMirrorDivergenceGuard } from "./enterprisePostgresMirrorDivergence";
 import { shouldUsePostgresEnterpriseState } from "./enterpriseRuntimeBackend";
 
@@ -25,6 +30,7 @@ export interface EnterpriseIdentityPostgresMirrorOptions {
 }
 
 export interface IdentityUserMirrorRow {
+  deprovisionedAt?: string;
   email?: string;
   externalKey: string;
   metadata: JsonMap;
@@ -48,11 +54,15 @@ export function resolveInvitationTokenPreview(invitation: Pick<EnterpriseInvitat
     ? invitation.tokenPreview.trim()
     : "";
 
-  return tokenPreview || `legacy:${invitation.id}`;
+  if (invitationAcceptanceCodeHashIsCanonical(tokenPreview)) {
+    return tokenPreview.toLowerCase();
+  }
+
+  return invitationAcceptanceCodeHash(tokenPreview || `legacy:${invitation.id}`);
 }
 
 function invitationTokenPreviewSource(invitation: Pick<EnterpriseInvitation, "id" | "tokenPreview">): "snapshot" | "legacy_id_fallback" {
-  return resolveInvitationTokenPreview(invitation) === invitation.tokenPreview?.trim()
+  return typeof invitation.tokenPreview === "string" && invitation.tokenPreview.trim()
     ? "snapshot"
     : "legacy_id_fallback";
 }
@@ -163,10 +173,13 @@ function teacherMirrorRow(
   duplicateEmailOwnerId: string | undefined
 ): IdentityUserMirrorRow {
   return {
+    deprovisionedAt: teacher.deprovisionedAt,
     email: duplicateEmailOwnerId ? undefined : teacher.email,
     externalKey: teacher.id,
     metadata: {
       duplicateEmailOwnerId,
+      deprovisionedByName: teacher.deprovisionedByName,
+      deprovisionReason: teacher.deprovisionReason,
       lastActiveAt: teacher.lastActiveAt,
       originalEmail: duplicateEmailOwnerId ? teacher.email : undefined,
       resourcesCreated: teacher.resourcesCreated,
@@ -182,10 +195,13 @@ function teacherMirrorRow(
 
 function studentMirrorRow(student: StudentAccount): IdentityUserMirrorRow {
   return {
+    deprovisionedAt: student.deprovisionedAt,
     externalKey: student.id,
     metadata: {
       activeAssignments: student.activeAssignments,
       classroomId: student.classroomId,
+      deprovisionedByName: student.deprovisionedByName,
+      deprovisionReason: student.deprovisionReason,
       gradeLevel: student.gradeLevel,
       source: "snapshot.students"
     },
@@ -358,17 +374,19 @@ async function upsertIdentityUserRows(
       user.name,
       user.userType,
       user.status,
-      json(user.metadata)
+      json(user.metadata),
+      user.deprovisionedAt ?? null
     );
 
-    return `($${offset + 1}, $${offset + 2}, $${offset + 3}, $${offset + 4}, $${offset + 5}, $${offset + 6}, $${offset + 7}, $${offset + 8}, $${offset + 9}, now(), now(), NULL)`;
+    return `($${offset + 1}, $${offset + 2}, $${offset + 3}, $${offset + 4}, $${offset + 5}, $${offset + 6}, $${offset + 7}, $${offset + 8}, $${offset + 9}, now(), now(), $${offset + 10}, NULL)`;
   });
 
   await client.query(
     `
       INSERT INTO enterprise_users (
         id, tenant_id, organization_unit_id, external_key, email, name,
-        user_type, status, metadata, created_at, updated_at, deleted_at
+        user_type, status, metadata, created_at, updated_at, deprovisioned_at,
+        deleted_at
       )
       VALUES ${userPlaceholders.join(",\n")}
       ON CONFLICT (id) DO UPDATE SET
@@ -379,6 +397,7 @@ async function upsertIdentityUserRows(
         user_type = EXCLUDED.user_type,
         status = EXCLUDED.status,
         metadata = EXCLUDED.metadata,
+        deprovisioned_at = EXCLUDED.deprovisioned_at,
         updated_at = now(),
         deleted_at = NULL
     `,
@@ -525,6 +544,172 @@ function entitySnapshotFingerprint(value: unknown): string {
   return JSON.stringify(value ?? null);
 }
 
+type IdentityUserDelta = {
+  current: IdentityUserMirrorRow;
+  previous?: IdentityUserMirrorRow;
+};
+
+function identityUserDeltas(
+  previousSnapshot: EnterpriseSnapshot,
+  snapshot: EnterpriseSnapshot
+): IdentityUserDelta[] {
+  const previousByExternalKey = new Map(
+    buildIdentityUserMirrorRows(previousSnapshot).map((user) => [
+      user.externalKey,
+      user
+    ])
+  );
+
+  return buildIdentityUserMirrorRows(snapshot)
+    .map((current) => ({
+      current,
+      previous: previousByExternalKey.get(current.externalKey)
+    }))
+    .filter(
+      ({ current, previous }) =>
+        entitySnapshotFingerprint(previous) !== entitySnapshotFingerprint(current)
+    );
+}
+
+function normalizedIdentityRoles(roles: EnterpriseRole[]): EnterpriseRole[] {
+  return [...new Set(roles)].sort();
+}
+
+async function replaceIdentityUserRoles(
+  client: PoolClient,
+  tenantId: string,
+  externalKey: string,
+  roles: EnterpriseRole[]
+): Promise<void> {
+  const identityUserId = userUuid(externalKey);
+
+  await client.query(
+    `
+      DELETE FROM enterprise_user_roles
+      WHERE tenant_id = $1 AND user_id = $2
+    `,
+    [tenantId, identityUserId]
+  );
+
+  const normalizedRoles = normalizedIdentityRoles(roles);
+
+  if (!normalizedRoles.length) {
+    return;
+  }
+
+  const roleValues: unknown[] = [];
+  const rolePlaceholders = normalizedRoles.map((role) => {
+    const offset = roleValues.length;
+    roleValues.push(tenantId, identityUserId, role);
+    return `($${offset + 1}, $${offset + 2}, $${offset + 3})`;
+  });
+
+  await client.query(
+    `
+      INSERT INTO enterprise_user_roles (tenant_id, user_id, role)
+      VALUES ${rolePlaceholders.join(",\n")}
+      ON CONFLICT (tenant_id, user_id, role) DO NOTHING
+    `,
+    roleValues
+  );
+}
+
+async function persistIdentityUserDeltaRows(
+  client: PoolClient,
+  tenantId: string,
+  deltas: IdentityUserDelta[]
+): Promise<void> {
+  for (const { current, previous } of deltas) {
+    const currentValues = [
+      userUuid(current.externalKey),
+      tenantId,
+      current.organizationUnitId ? orgUuid(current.organizationUnitId) : null,
+      current.externalKey,
+      current.email ?? null,
+      current.name,
+      current.userType,
+      current.status,
+      json(current.metadata),
+      current.deprovisionedAt ?? null
+    ];
+    const result = previous
+      ? await client.query(
+          `
+            /* enterprise_auth_user_delta_compare_and_swap */
+            UPDATE enterprise_users
+            SET organization_unit_id = $3,
+              external_key = $4,
+              email = $5,
+              name = $6,
+              user_type = $7,
+              status = $8,
+              metadata = $9::jsonb,
+              deprovisioned_at = $10::timestamptz,
+              updated_at = now(),
+              deleted_at = NULL
+            WHERE id = $1
+              AND tenant_id = $2
+              AND external_key = $4
+              AND organization_unit_id IS NOT DISTINCT FROM $11::uuid
+              AND email IS NOT DISTINCT FROM $12::citext
+              AND name = $13
+              AND user_type = $14
+              AND status = $15
+              AND metadata = $16::jsonb
+              AND deprovisioned_at IS NOT DISTINCT FROM $17::timestamptz
+              AND deleted_at IS NULL
+              AND ARRAY(
+                SELECT roles.role::text
+                FROM enterprise_user_roles roles
+                WHERE roles.tenant_id = $2
+                  AND roles.user_id = $1
+                ORDER BY roles.role
+              ) = $18::text[]
+            RETURNING id
+          `,
+          [
+            ...currentValues,
+            previous.organizationUnitId ? orgUuid(previous.organizationUnitId) : null,
+            previous.email ?? null,
+            previous.name,
+            previous.userType,
+            previous.status,
+            json(previous.metadata),
+            previous.deprovisionedAt ?? null,
+            normalizedIdentityRoles(previous.roles)
+          ]
+        )
+      : await client.query(
+          `
+            /* enterprise_auth_user_delta_insert */
+            INSERT INTO enterprise_users (
+              id, tenant_id, organization_unit_id, external_key, email, name,
+              user_type, status, metadata, created_at, updated_at,
+              deprovisioned_at, deleted_at
+            )
+            VALUES (
+              $1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb,
+              now(), now(), $10::timestamptz, NULL
+            )
+            ON CONFLICT (id) DO NOTHING
+            RETURNING id
+          `,
+          currentValues
+        );
+
+    if (result.rows.length !== 1) {
+      throw new EnterpriseRepositoryError(409, "Identity user changed concurrently.");
+    }
+
+    await replaceIdentityUserRoles(
+      client,
+      tenantId,
+      current.externalKey,
+      current.roles
+    );
+  }
+}
+
 function changedEntitiesById<T extends { id: string }>(
   previousEntities: T[],
   nextEntities: T[]
@@ -568,11 +753,12 @@ export async function persistEnterpriseRosterIdentityDeltaToPostgres(input: {
     const tenantId = await resolveTenantId(client, input.snapshot.tenant.id);
     await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
 
-    const changedUsers = buildIdentityUserMirrorRows(input.snapshot).filter((user) =>
-      changedUserExternalKeys.has(user.externalKey)
-    );
+    const changedUsers = identityUserDeltas(
+      input.previousSnapshot,
+      input.snapshot
+    ).filter(({ current }) => changedUserExternalKeys.has(current.externalKey));
 
-    await upsertIdentityUserRows(client, tenantId, changedUsers);
+    await persistIdentityUserDeltaRows(client, tenantId, changedUsers);
     await upsertClassroomRows(client, tenantId, changedClassrooms);
   };
 
@@ -584,19 +770,30 @@ export async function persistEnterpriseRosterIdentityDeltaToPostgres(input: {
   await withPostgresTransaction(persist, getPostgresPool());
 }
 
-async function syncSessions(
+async function upsertSessionRows(
   client: PoolClient,
   tenantId: string,
   sessions: EnterpriseSession[],
-  options?: EnterpriseIdentityPostgresMirrorOptions
+  options?: EnterpriseIdentityPostgresMirrorOptions,
+  requireIssuedHashForNewSessionIds: ReadonlySet<string> = new Set()
 ): Promise<void> {
-  const sessionIds = sessions.map((session) => sessionUuid(session.id));
-
   for (const session of sessions) {
     const issuedTokenHash = sessionTokenHashOverride(session.id, options);
 
+    if (
+      requireIssuedHashForNewSessionIds.has(session.id) &&
+      session.status === "active" &&
+      !issuedTokenHash
+    ) {
+      throw new EnterpriseRepositoryError(
+        503,
+        "Issued session token authority is required for an auth session delta."
+      );
+    }
+
     await client.query(
       `
+        /* enterprise_auth_session_delta_upsert */
         INSERT INTO enterprise_sessions (
           id, tenant_id, user_id, external_key, status, device_name, ip_address, user_agent,
           created_at, last_seen_at, expires_at, revoked_at, token_hash, metadata
@@ -630,18 +827,158 @@ async function syncSessions(
         session.revokedAt ?? null,
         issuedTokenHash,
         json({
-          deviceTrustAttestedAt: session.deviceTrustAttestedAt,
-          deviceTrustLevel: session.deviceTrustLevel,
-          legacyId: session.id,
-          reauthRequiredAt: session.reauthRequiredAt,
-          roles: session.roles,
+          ...sessionSemanticMetadata(session),
           sessionTokenHashSource: issuedTokenHash ? "issued_session_token" : "preserved_or_unavailable",
-          userEmail: session.userEmail,
-          userName: session.userName
         })
       ]
     );
   }
+}
+
+function sessionSemanticMetadata(session: EnterpriseSession): JsonMap {
+  return {
+    deviceTrustAttestedAt: session.deviceTrustAttestedAt,
+    deviceTrustLevel: session.deviceTrustLevel,
+    legacyId: session.id,
+    reauthRequiredAt: session.reauthRequiredAt,
+    roles: session.roles,
+    userEmail: session.userEmail,
+    userName: session.userName
+  };
+}
+
+async function persistSessionDeltaRows(
+  client: PoolClient,
+  tenantId: string,
+  previousSessions: EnterpriseSession[],
+  sessions: EnterpriseSession[],
+  options?: EnterpriseIdentityPostgresMirrorOptions
+): Promise<void> {
+  const previousById = new Map(
+    previousSessions.map((session) => [session.id, session])
+  );
+  const changedSessions = changedEntitiesById(previousSessions, sessions);
+
+  for (const session of changedSessions) {
+    const previous = previousById.get(session.id);
+    const issuedTokenHash = sessionTokenHashOverride(session.id, options);
+
+    if (!previous && session.status === "active" && !issuedTokenHash) {
+      throw new EnterpriseRepositoryError(
+        503,
+        "Issued session token authority is required for an auth session delta."
+      );
+    }
+
+    const currentMetadata = {
+      ...sessionSemanticMetadata(session),
+      sessionTokenHashSource: issuedTokenHash
+        ? "issued_session_token"
+        : "preserved_or_unavailable"
+    };
+    const currentValues = [
+      sessionUuid(session.id),
+      tenantId,
+      userUuid(session.userId),
+      session.id,
+      session.status,
+      session.deviceName,
+      session.ipAddress || null,
+      timestamp(session.createdAt),
+      timestamp(session.lastSeenAt, session.createdAt),
+      timestamp(session.expiresAt),
+      session.revokedAt ?? null,
+      issuedTokenHash,
+      json(currentMetadata)
+    ];
+    const result = previous
+      ? await client.query(
+          `
+            /* enterprise_auth_session_delta_compare_and_swap */
+            UPDATE enterprise_sessions
+            SET user_id = $3,
+              external_key = $4,
+              status = $5,
+              device_name = $6,
+              ip_address = $7::inet,
+              last_seen_at = $9::timestamptz,
+              expires_at = $10::timestamptz,
+              revoked_at = $11::timestamptz,
+              token_hash = COALESCE($12, enterprise_sessions.token_hash),
+              metadata = enterprise_sessions.metadata
+                || $13::jsonb
+                || jsonb_build_object(
+                  'sessionTokenHashSource',
+                  CASE
+                    WHEN $12::text IS NOT NULL THEN 'issued_session_token'
+                    ELSE COALESCE(
+                      enterprise_sessions.metadata->>'sessionTokenHashSource',
+                      'preserved_or_unavailable'
+                    )
+                  END
+                )
+            WHERE id = $1
+              AND tenant_id = $2
+              AND user_id = $14
+              AND external_key = $15
+              AND status = $16
+              AND device_name = $17
+              AND ip_address IS NOT DISTINCT FROM $18::inet
+              AND created_at = $19::timestamptz
+              AND last_seen_at = $20::timestamptz
+              AND expires_at = $21::timestamptz
+              AND revoked_at IS NOT DISTINCT FROM $22::timestamptz
+              AND metadata @> $23::jsonb
+            RETURNING id
+          `,
+          [
+            ...currentValues,
+            userUuid(previous.userId),
+            previous.id,
+            previous.status,
+            previous.deviceName,
+            previous.ipAddress || null,
+            timestamp(previous.createdAt),
+            timestamp(previous.lastSeenAt, previous.createdAt),
+            timestamp(previous.expiresAt),
+            previous.revokedAt ?? null,
+            json(sessionSemanticMetadata(previous))
+          ]
+        )
+      : await client.query(
+          `
+            /* enterprise_auth_session_delta_insert */
+            INSERT INTO enterprise_sessions (
+              id, tenant_id, user_id, external_key, status, device_name,
+              ip_address, user_agent, created_at, last_seen_at, expires_at,
+              revoked_at, token_hash, metadata
+            )
+            VALUES (
+              $1, $2, $3, $4, $5, $6, $7::inet, NULL,
+              $8::timestamptz, $9::timestamptz, $10::timestamptz,
+              $11::timestamptz, $12, $13::jsonb
+            )
+            ON CONFLICT (id) DO NOTHING
+            RETURNING id
+          `,
+          currentValues
+        );
+
+    if (result.rows.length !== 1) {
+      throw new EnterpriseRepositoryError(409, "Identity session changed concurrently.");
+    }
+  }
+}
+
+async function syncSessions(
+  client: PoolClient,
+  tenantId: string,
+  sessions: EnterpriseSession[],
+  options?: EnterpriseIdentityPostgresMirrorOptions
+): Promise<void> {
+  const sessionIds = sessions.map((session) => sessionUuid(session.id));
+
+  await upsertSessionRows(client, tenantId, sessions, options);
 
   await client.query(
     sessionIds.length > 0
@@ -731,6 +1068,175 @@ async function syncInvitations(
         `,
     invitationIds.length > 0 ? [tenantId, invitationIds] : [tenantId]
   );
+}
+
+function removedEntityIds<T extends { id: string }>(
+  previousEntities: T[],
+  nextEntities: T[]
+): string[] {
+  const nextIds = new Set(nextEntities.map((entity) => entity.id));
+
+  return previousEntities
+    .filter((entity) => !nextIds.has(entity.id))
+    .map((entity) => entity.id);
+}
+
+async function persistInvitationDeltaRows(
+  client: PoolClient,
+  tenantId: string,
+  previousInvitations: EnterpriseInvitation[],
+  invitations: EnterpriseInvitation[]
+): Promise<void> {
+  const previousById = new Map(
+    previousInvitations.map((invitation) => [invitation.id, invitation])
+  );
+  const changedInvitations = changedEntitiesById(
+    previousInvitations,
+    invitations
+  );
+
+  for (const invitation of changedInvitations) {
+    const previous = previousById.get(invitation.id);
+    const values = [
+      invitationUuid(invitation.id),
+      tenantId,
+      invitation.organizationUnitId ? orgUuid(invitation.organizationUnitId) : null,
+      userUuid(invitation.invitedById),
+      invitation.acceptedByUserId ? userUuid(invitation.acceptedByUserId) : null,
+      invitation.id,
+      invitation.email,
+      invitation.name ?? null,
+      json(invitation.roles),
+      invitation.status,
+      resolveInvitationTokenPreview(invitation),
+      timestamp(invitation.expiresAt),
+      invitation.acceptedAt ?? null,
+      invitation.revokedAt ?? null,
+      json({
+        invitedByName: invitation.invitedByName,
+        legacyId: invitation.id,
+        tokenPreviewSource: invitationTokenPreviewSource(invitation),
+        revokedByName: invitation.revokedByName
+      }),
+      timestamp(invitation.createdAt)
+    ];
+    const result = previous
+      ? await client.query(
+          `
+            /* enterprise_auth_invitation_delta_compare_and_swap */
+            UPDATE enterprise_invitations
+            SET organization_unit_id = $3,
+              invited_by_user_id = $4,
+              accepted_by_user_id = $5,
+              external_key = $6,
+              email = $7,
+              name = $8,
+              roles = $9,
+              status = $10,
+              token_preview = CASE
+                WHEN $10 = 'revoked' THEN enterprise_invitations.token_preview
+                ELSE $11
+              END,
+              expires_at = $12,
+              accepted_at = $13,
+              revoked_at = $14,
+              metadata = $15,
+              updated_at = now(),
+              deleted_at = NULL
+            WHERE id = $1
+              AND tenant_id = $2
+              AND external_key = $6
+              AND status = $17
+              AND deleted_at IS NULL
+            RETURNING id
+          `,
+          [...values, previous.status]
+        )
+      : await client.query(
+          `
+            /* enterprise_auth_invitation_delta_insert */
+            INSERT INTO enterprise_invitations (
+              id, tenant_id, organization_unit_id, invited_by_user_id,
+              accepted_by_user_id, external_key, email, name, roles, status,
+              token_preview, expires_at, accepted_at, revoked_at, metadata,
+              created_at, updated_at, deleted_at
+            )
+            VALUES (
+              $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
+              $11, $12, $13, $14, $15, $16, now(), NULL
+            )
+            ON CONFLICT (id) DO NOTHING
+            RETURNING id
+          `,
+          values
+        );
+
+    if (result.rows.length !== 1) {
+      throw new EnterpriseRepositoryError(409, "Invitation changed concurrently.");
+    }
+  }
+}
+
+export async function persistEnterpriseIdentityMutationDeltaToPostgres(input: {
+  afterPersist?: (input: { client: PoolClient; tenantId: string }) => Promise<void>;
+  auditLog: AuditLogEntry[];
+  beforePersist?: (input: { client: PoolClient; tenantId: string }) => Promise<void>;
+  client?: PoolClient;
+  options?: EnterpriseIdentityPostgresMirrorOptions;
+  previousSnapshot: EnterpriseSnapshot;
+  snapshot: EnterpriseSnapshot;
+}): Promise<void> {
+  if (
+    input.previousSnapshot.tenant.id !== input.snapshot.tenant.id ||
+    removedEntityIds(
+      input.previousSnapshot.invitations,
+      input.snapshot.invitations
+    ).length > 0 ||
+    removedEntityIds(
+      input.previousSnapshot.sessions,
+      input.snapshot.sessions
+    ).length > 0
+  ) {
+    throw new EnterpriseRepositoryError(
+      409,
+      "Auth identity delta cannot change tenant authority or remove identity rows."
+    );
+  }
+
+  const persist = async (client: PoolClient) => {
+    const tenantId = await resolveTenantId(client, input.snapshot.tenant.id);
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+    await input.beforePersist?.({ client, tenantId });
+
+    await persistIdentityUserDeltaRows(
+      client,
+      tenantId,
+      identityUserDeltas(input.previousSnapshot, input.snapshot)
+    );
+    await persistInvitationDeltaRows(
+      client,
+      tenantId,
+      input.previousSnapshot.invitations,
+      input.snapshot.invitations
+    );
+
+    await persistSessionDeltaRows(
+      client,
+      tenantId,
+      input.previousSnapshot.sessions,
+      input.snapshot.sessions,
+      input.options
+    );
+    await syncAuditLog(client, tenantId, input.auditLog);
+    await input.afterPersist?.({ client, tenantId });
+  };
+
+  if (input.client) {
+    await persist(input.client);
+    return;
+  }
+
+  await withPostgresTransaction(persist, getPostgresPool());
 }
 
 async function syncAccessReviews(

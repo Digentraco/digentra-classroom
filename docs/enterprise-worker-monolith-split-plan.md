@@ -133,6 +133,31 @@ modules created (`clerkWebhookWriteModel.ts` through
 `instructionalReadModel.ts`, and `reportReadModel.ts`) plus the shared
 `sessionAuthority.ts`, `idempotency.ts`, and `outboxEnqueue.ts` modules.
 
+### 3a.1 Continuity checkpoint (2026-07-14)
+
+The historical 2026-07-12 snapshot above remains an evidence anchor. Current
+execution is instead pinned to freshly regenerated reports: the shell is
+**24,514 verifier-counted lines** at an exact **24,514** monotonic ratchet,
+`verify:cloudflare-api-worker` passes **151/151**, and the domain-ownership
+report records 26 domains, 270 runtime sources, 261 direct module tests, 276
+Worker behavior-test files / 3,823 assertions, 148 effective routes, 992
+executed request targets, 97 side-effect operations, 85 SQL declarations, and
+zero unowned or overlapping surfaces. `P06-shared-contracts` is the first
+closed package wave; the projected final shell is 1,209 lines.
+
+Immediately before the `P06-shared-contracts` close, the current local hardening sequence
+closed three independently verified regressions without changing route
+semantics: SSO lost-response recovery serializes matching bootstrap requests,
+preserves one immutable token hash, returns only an AES-GCM-bound five-minute
+recovery token after the first transaction commits, and publishes the browser
+cookie only after the fresh snapshot succeeds; idempotency prune dry-runs now
+hold tenant RLS context inside a read-only repeatable-read transaction; and an
+invitation revoke snapshot cannot replace the persisted canonical credential
+digest with a masked display preview. Each has focused tests, a combined-source
+contract/verifier path, and deliberately invalid mutation fixtures. This is
+local evidence only: it does not constitute production credential, IdP, or
+Cloudflare deployment evidence.
+
 ### 3b. Remaining-work domain rebaseline
 
 The historical slices below remain the evidence trail for work already landed.
@@ -200,13 +225,16 @@ workflow bypasses are separately fail-closed. The ownership analyzer also
 rehashes all prerequisite inputs after analysis and emits a non-signable failed
 report if any path or byte changed during the run.
 
-The remaining plan is 25 package-closing waves, starting with
-`P06-shared-contracts` and ending with `D20-ai-media-webhooks`. The order is
+The remaining plan is 24 package-closing waves, starting with
+`P02-postgres-tenancy` and ending with `D20-ai-media-webhooks`.
+`P06-shared-contracts` is closed with its canonical Worker port, direct tests,
+cross-runtime ownership contract, four negative fixtures, TypeChecker proof,
+composition bindings, and SHA-256 closure evidence. The order is
 verified
 against every aggregate-current → target-owner edge so no later aggregate
 cleanup can reopen an already closed target package, and every exercised later
-dependency must first expose its pinned final-path port. All 25 waves remain
-`pending` at this mapping checkpoint; changing one to `closed` requires exact
+dependency must first expose its pinned final-path port. The remaining 24 waves
+are `pending`; changing one to `closed` requires exact
 source, test, export, composition, digest, line-ratchet, and frozen-port
 evidence rather than a narrative status change.
 A package-closing wave may contain several test-first atomic module commits,
@@ -214,7 +242,7 @@ but it cannot close
 until its full route/application/domain/persistence/integration/test/verifier
 surface and every negative fixture are package-owned. The machine ledger
 requires every package closure to lower the entrypoint and projects a final
-1,235-line shell. Line-count-only micro-extractions are no longer accepted as
+1,209-line shell. Line-count-only micro-extractions are no longer accepted as
 package closure.
 
 ## 4. Target architecture
@@ -3398,7 +3426,7 @@ or trusted-peer substitution fails the AST/TypeChecker ownership fixtures.
 `api-worker-entrypoint-line-budget`:
 
 ```js
-const apiWorkerMaxLines = 24678; // exact current ratchet: lower, never raise
+const apiWorkerMaxLines = 24514; // exact current ratchet: lower, never raise
 ```
 
 - Fails when `apiWorkerSource.split("\n").length > apiWorkerMaxLines`.

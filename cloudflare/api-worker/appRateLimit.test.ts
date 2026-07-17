@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   enforceWorkerAppRateLimit,
   enforceWorkerEnterpriseNetworkRateLimit,
+  enforceWorkerInvitationFailureRateLimit,
   workerAppRateLimitCounterSql,
   workerEnterpriseNetworkRateLimitCounterSql,
   workerTrustedNetworkPeer
@@ -330,6 +331,87 @@ describe("Worker app rate limit", () => {
         operation: "sso-bootstrap",
         request: networkRequest({
           path: "/api/enterprise/auth/sso-session",
+          trustedPeer: "203.0.113.10"
+        }),
+        tenantExternalKey: "tenant_northview"
+      })
+    ).rejects.toMatchObject({
+      code: "worker_rate_limit_exceeded",
+      status: 429
+    } satisfies Partial<WorkerAuthorizationError>);
+  });
+
+  it("counts invitation-code failures by hashed peer, tenant, and invitation with a five-attempt cap", async () => {
+    const query = vi.fn().mockResolvedValue({ rows: [{ requestCount: 1 }] });
+    const networkPeer = "203.0.113.10";
+    const tenantExternalKey = "tenant_northview";
+    const invitationId = "invite_001";
+    const scopeKeyPreview =
+      `network:sha256:${await sha256Hex(networkPeer)}:route:enterprise-api:` +
+      `operation:invitation-accept-failure:tenant:sha256:${await sha256Hex(tenantExternalKey)}:` +
+      `invitation:sha256:${await sha256Hex(invitationId)}`;
+
+    await enforceWorkerInvitationFailureRateLimit({
+      client: { query },
+      config: {
+        ...config,
+        workerAppRateLimitMax: 120
+      },
+      invitationId,
+      now,
+      request: networkRequest({
+        path: "/api/enterprise/auth/accept-invitation",
+        trustedPeer: networkPeer
+      }),
+      tenantExternalKey
+    });
+
+    expect(query).toHaveBeenCalledWith(workerEnterpriseNetworkRateLimitCounterSql, [
+      `sha256:${await sha256Hex(scopeKeyPreview)}`,
+      scopeKeyPreview,
+      new Date("2026-07-09T20:15:00.000Z"),
+      new Date("2026-07-09T20:16:00.000Z"),
+      5,
+      60_000,
+      "api_request-01",
+      now.getTime()
+    ]);
+    expect(JSON.stringify(query.mock.calls)).not.toContain(networkPeer);
+    expect(JSON.stringify(query.mock.calls)).not.toContain(tenantExternalKey);
+    expect(JSON.stringify(query.mock.calls)).not.toContain(invitationId);
+  });
+
+  it("fails invitation-code budgeting closed without a trusted peer and at the sixth failure", async () => {
+    const missingPeerQuery = vi.fn();
+
+    await expect(
+      enforceWorkerInvitationFailureRateLimit({
+        client: { query: missingPeerQuery },
+        config: { ...config, workerAppRateLimitMax: 120 },
+        invitationId: "invite_001",
+        now,
+        request: networkRequest({
+          path: "/api/enterprise/auth/accept-invitation",
+          xForwardedFor: "203.0.113.10"
+        }),
+        tenantExternalKey: "tenant_northview"
+      })
+    ).rejects.toMatchObject({
+      code: "worker_rate_limit_unavailable",
+      status: 503
+    } satisfies Partial<WorkerAuthorizationError>);
+    expect(missingPeerQuery).not.toHaveBeenCalled();
+
+    await expect(
+      enforceWorkerInvitationFailureRateLimit({
+        client: {
+          query: vi.fn().mockResolvedValue({ rows: [{ requestCount: 6 }] })
+        },
+        config: { ...config, workerAppRateLimitMax: 120 },
+        invitationId: "invite_001",
+        now,
+        request: networkRequest({
+          path: "/api/enterprise/auth/accept-invitation",
           trustedPeer: "203.0.113.10"
         }),
         tenantExternalKey: "tenant_northview"

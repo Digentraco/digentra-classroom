@@ -389,14 +389,14 @@ export function sanitizeSsoClaimsEvaluationSecrets(
     : undefined;
 }
 
-export function sanitizeEnterpriseAuthResultSecrets(
-  authResult: EnterpriseAuthResult
-): EnterpriseAuthResult {
+export function sanitizeEnterpriseAuthResultSecrets<Result extends EnterpriseAuthResult>(
+  authResult: Result
+): Result {
   return {
     ...authResult,
     snapshot: sanitizeEnterpriseSnapshotSecrets(authResult.snapshot),
     ssoEvaluation: sanitizeSsoClaimsEvaluationSecrets(authResult.ssoEvaluation)
-  };
+  } as Result;
 }
 
 export function isTenantWideTemplateRole(actor: EnterpriseSnapshotScopeActor): boolean {

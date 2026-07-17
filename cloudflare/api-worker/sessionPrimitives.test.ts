@@ -50,6 +50,40 @@ describe("Worker session primitives", () => {
     ).toBe(issued.sessionToken);
   });
 
+  it("does not let explicit native clients fall back to cookie or bearer credential stores", async () => {
+    const issued = await issueWorkerDatabaseSessionProof({
+      audience: "digentra-classroom-api",
+      createdAt: "2026-07-02T10:00:00.000Z",
+      expiresAt: "2026-07-02T11:00:00.000Z",
+      sessionId: "sess_native_custody",
+      tenantId: "tenant_enterprise",
+      userId: "user_enterprise"
+    });
+    const nativeHeaders = {
+      "X-Digentra-Client-Platform": "native",
+      Cookie: `__Host-digentra-enterprise-session-token=${encodeURIComponent(
+        issued.sessionToken
+      )}`,
+      Authorization: `Bearer ${issued.sessionToken}`
+    };
+
+    expect(
+      requestSessionProof(
+        new Request("https://api.digentra.test/api", { headers: nativeHeaders })
+      )
+    ).toBeUndefined();
+    expect(
+      requestSessionProof(
+        new Request("https://api.digentra.test/api", {
+          headers: {
+            ...nativeHeaders,
+            "X-Digentra-Session-Token": issued.sessionToken
+          }
+        })
+      )
+    ).toBe(issued.sessionToken);
+  });
+
   it("fails closed for malformed session proofs using caller-owned errors", () => {
     const createInvalidSessionError = () => new Error("enterprise_session_invalid");
 
@@ -105,7 +139,7 @@ describe("Worker session primitives", () => {
     });
     const cookie = enterpriseSessionTokenCookieHeader({
       now: new Date("2026-07-02T10:55:00.000Z"),
-      session: { expiresAt: "2026-07-02T11:00:00.000Z" },
+      session: { expiresAt: "2026-07-02T11:00:00.000Z", status: "active" },
       sessionToken: issued.sessionToken
     });
 
@@ -116,13 +150,13 @@ describe("Worker session primitives", () => {
     expect(cookie).toContain("SameSite=Strict");
     expect(cookie).toContain("Max-Age=300");
     expect(cookie).not.toContain("Domain=");
-    expect(
+    expect(() =>
       enterpriseSessionTokenCookieHeader({
         now: new Date("2026-07-02T11:00:00.000Z"),
-        session: { expiresAt: "2026-07-02T11:00:00.000Z" },
+        session: { expiresAt: "2026-07-02T11:00:00.000Z", status: "active" },
         sessionToken: issued.sessionToken
       })
-    ).toBeUndefined();
+    ).toThrow("Enterprise session credential delivery invariant failed.");
 
     const proofRequest = requestWithEnterpriseSessionProof(
       new Request("https://api.digentra.test/api", { headers: { Accept: "application/json" } }),

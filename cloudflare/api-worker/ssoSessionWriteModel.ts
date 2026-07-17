@@ -1,18 +1,36 @@
 import type { QueryResultRow } from "pg";
 import { enterpriseDeviceTrustLevelFromDeviceName } from "../../src/features/enterprise/enterpriseSessionSecurityPolicy";
+import { assertEnterpriseSessionCredentialDelivery } from "../../src/features/enterprise/enterpriseSessionResponsePolicy";
 import type { PostgresClientLike } from "./postgresTransaction";
 import {
   WorkerPostgresCommittedTransactionError,
   withWorkerPostgresTransaction
 } from "./postgresTransaction";
 import { issueWorkerDatabaseSessionProof } from "./sessionPrimitives";
+import {
+  persistWorkerSsoSessionCredentialRecovery,
+  recoverWorkerSsoSessionCredential
+} from "./ssoSessionCredentialRecovery";
+import {
+  enterpriseSsoSessionCredentialRecoveryWindowSeconds,
+  type EnterpriseSsoSessionCredentialCustody
+} from "./ssoSessionCredentialRecoveryContract";
+import type {
+  WorkerIdempotencyClaim,
+  WorkerIdempotencyClaimInput,
+  WorkerIdempotencyRecoveryWrite
+} from "./idempotency";
+import {
+  canonicalOperationalRecordPayload,
+  sha256Hex
+} from "./cryptoPrimitives";
 
 /**
  * `WorkerCreateSsoSessionInput`, `WorkerSsoClaimsEvaluation`,
  * `EnterpriseRole`, `EnterpriseDeviceTrustLevel`, `EnterpriseSession`,
  * `WorkerInvitationExistingStaff`, and `WorkerAuditAuthority` are shared
- * with dozens of other still-inline monolith read routes and flows and
- * stay in the entrypoint; this module defines its own
+ * with other runtime modules and still-inline read routes and flows; this
+ * module defines its own
  * structurally-compatible local copies instead of importing the
  * monolith's, per the "shared types stay, new module gets a compatible
  * local copy" rule (established in Slice S2).
@@ -173,6 +191,64 @@ JOIN enterprise_users users
   AND users.tenant_id = inserted.tenant_id
   AND users.deleted_at IS NULL
 `;
+const enterpriseSsoCredentialRecoverySessionForUpdateSql = `
+/* enterprise_sso_credential_recovery_session_for_update */
+SELECT sessions.id::text AS session_uuid, sessions.external_key,
+  $7::text AS tenant_external_key, users.external_key AS user_external_key,
+  users.name AS user_name, users.email AS user_email,
+  COALESCE(sessions.metadata->'roles', '[]'::jsonb) AS roles,
+  sessions.device_name,
+  sessions.metadata->>'deviceTrustLevel' AS device_trust_level,
+  sessions.metadata->>'deviceTrustAttestedAt' AS device_trust_attested_at,
+  sessions.ip_address::text AS ip_address, sessions.user_agent,
+  sessions.status, sessions.created_at, sessions.last_seen_at,
+  sessions.expires_at, sessions.revoked_at, sessions.token_hash,
+  sessions.metadata
+FROM enterprise_sessions sessions
+JOIN enterprise_users users
+  ON users.id = sessions.user_id
+  AND users.tenant_id = sessions.tenant_id
+  AND users.status = 'active'
+  AND users.deprovisioned_at IS NULL
+  AND users.deleted_at IS NULL
+WHERE sessions.tenant_id = $1::uuid
+  AND sessions.user_id = $2::uuid
+  AND sessions.device_name = $3
+  AND sessions.metadata->>'source' = 'worker.sso_session'
+  AND sessions.metadata->>'credentialRecoveryFingerprint' = $4
+  AND sessions.ip_address IS NOT DISTINCT FROM $5::inet
+  AND COALESCE(sessions.user_agent, '') = COALESCE($6, '')
+  AND sessions.status = 'active'
+  AND sessions.revoked_at IS NULL
+  AND sessions.expires_at > statement_timestamp()
+ORDER BY sessions.created_at DESC, sessions.external_key ASC
+LIMIT 2
+FOR UPDATE OF sessions
+`;
+const workerPostgresUuidPattern =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+async function ssoCredentialRecoveryFingerprint(input: {
+  credentialCustody: EnterpriseSsoSessionCredentialCustody;
+  evaluation: WorkerSsoClaimsEvaluation;
+  requestBody: WorkerCreateSsoSessionInput;
+  tenantExternalKey: string;
+  userId: string;
+  verifiedIdentityProofDigest: string;
+}): Promise<string> {
+  return `sha256:${await sha256Hex(canonicalOperationalRecordPayload({
+    assignedRoles: input.evaluation.assignedRoles,
+    claims: input.requestBody.claims,
+    credentialCustody: input.credentialCustody,
+    deviceName: input.requestBody.deviceName,
+    email: input.requestBody.email.toLowerCase(),
+    matchedMappingIds: input.evaluation.matchedMappingIds,
+    name: input.requestBody.name ?? null,
+    tenantExternalKey: input.tenantExternalKey,
+    userId: input.userId,
+    verifiedIdentityProofDigest: input.verifiedIdentityProofDigest
+  }))}`;
+}
 
 function ssoSessionCreatedAuditMetadata(input: {
   deviceName: string;
@@ -248,6 +324,18 @@ export type SsoSessionWriteModelDependencies = {
   claimsEvaluatedAuditMetadata(
     evaluation: WorkerSsoClaimsEvaluation
   ): Record<string, string | number | boolean | null>;
+  claimWorkerIdempotencyKey(
+    input: WorkerIdempotencyClaimInput
+  ): Promise<WorkerIdempotencyClaim>;
+  completeWorkerIdempotencyKey(input: {
+    client: PostgresClientLike;
+    leaseGeneration: string;
+    recordId: string;
+    recovery?: WorkerIdempotencyRecoveryWrite;
+    responseBody: Record<string, unknown>;
+    responseStatus: number;
+    tenantUuid: string;
+  }): Promise<void>;
   createAuthorizationError(status: 403 | 404 | 409 | 429 | 503, code: string): Error;
   emailLockSql: string;
   enterpriseSessionFromRow(row: QueryResultRow, tenantExternalKey: string): EnterpriseSession;
@@ -291,6 +379,12 @@ export type SsoSessionWriteModelDependencies = {
   userRoleFromRow(row: QueryResultRow): EnterpriseRole;
   userRolesDeleteSql: string;
   userRolesInsertSql: string;
+  workerEnterpriseRequestHash(input: {
+    body: unknown;
+    operationKey: string;
+    requestMethod: string;
+    requestPath: string;
+  }): Promise<string>;
 };
 
 export function createSsoSessionWriteModel(
@@ -299,6 +393,7 @@ export function createSsoSessionWriteModel(
   createEnterpriseSsoSessionInPostgres(input: {
     audience: string;
     connectionString: string;
+    credentialCustody: EnterpriseSsoSessionCredentialCustody;
     createPostgresClient(connectionString: string): PostgresClientLike;
     now: Date;
     rateLimitConfig: {
@@ -309,7 +404,9 @@ export function createSsoSessionWriteModel(
     request: Request;
     requestBody: WorkerCreateSsoSessionInput;
     requestId: string;
+    recoveryEncryptionKey?: string;
     tenantExternalKey: string;
+    verifiedIdentityProofDigest: string;
   }): Promise<{
     session: EnterpriseSession;
     sessionToken: string;
@@ -319,6 +416,7 @@ export function createSsoSessionWriteModel(
   async function createEnterpriseSsoSessionInPostgres(input: {
     audience: string;
     connectionString: string;
+    credentialCustody: EnterpriseSsoSessionCredentialCustody;
     createPostgresClient(connectionString: string): PostgresClientLike;
     now: Date;
     rateLimitConfig: {
@@ -329,7 +427,9 @@ export function createSsoSessionWriteModel(
     request: Request;
     requestBody: WorkerCreateSsoSessionInput;
     requestId: string;
+    recoveryEncryptionKey?: string;
     tenantExternalKey: string;
+    verifiedIdentityProofDigest: string;
   }): Promise<{
     session: EnterpriseSession;
     sessionToken: string;
@@ -591,6 +691,138 @@ export function createSsoSessionWriteModel(
           throw dependencies.createAuthorizationError(409, "sso_session_roles_not_persisted");
         }
 
+        const recoveryFingerprint = await ssoCredentialRecoveryFingerprint({
+          credentialCustody: input.credentialCustody,
+          evaluation,
+          requestBody: input.requestBody,
+          tenantExternalKey: input.tenantExternalKey,
+          userId: staffExternalKey,
+          verifiedIdentityProofDigest: input.verifiedIdentityProofDigest
+        });
+        const recoveryIpAddress =
+          dependencies.requestIpAddressForSession(input.request) ?? "0.0.0.0";
+        const recoveryUserAgent = dependencies.requestUserAgentForAudit(input.request);
+        const recoveryResult = await client.query(
+          enterpriseSsoCredentialRecoverySessionForUpdateSql,
+          [
+            tenantUuid,
+            staffUserUuid,
+            input.requestBody.deviceName,
+            recoveryFingerprint,
+            recoveryIpAddress,
+            recoveryUserAgent,
+            input.tenantExternalKey
+          ]
+        );
+
+        if (recoveryResult.rows.length > 1) {
+          throw dependencies.createAuthorizationError(
+            409,
+            "sso_credential_recovery_ambiguous"
+          );
+        }
+
+        if (recoveryResult.rows.length === 1) {
+          const recoveryRow = recoveryResult.rows[0]!;
+          const sessionUuid =
+            typeof recoveryRow.session_uuid === "string"
+              ? recoveryRow.session_uuid.trim()
+              : "";
+          const session = dependencies.enterpriseSessionFromRow(
+            recoveryRow,
+            input.tenantExternalKey
+          );
+          const sessionTokenHash = typeof recoveryRow.token_hash === "string"
+            ? recoveryRow.token_hash.trim()
+            : "";
+
+          if (
+            !workerPostgresUuidPattern.test(sessionUuid) ||
+            session.userId !== staffExternalKey ||
+            session.deviceName !== input.requestBody.deviceName ||
+            session.status !== "active"
+          ) {
+            throw dependencies.createAuthorizationError(
+              409,
+              "sso_credential_recovery_integrity_violation"
+            );
+          }
+
+          const sessionToken = await recoverWorkerSsoSessionCredential({
+            actorUserUuid: staffUserUuid,
+            claimWorkerIdempotencyKey: dependencies.claimWorkerIdempotencyKey,
+            client,
+            createAuthorizationError: dependencies.createAuthorizationError,
+            credentialCustody: input.credentialCustody,
+            deviceName: input.requestBody.deviceName,
+            encryptionKey: input.recoveryEncryptionKey,
+            now: input.now,
+            session: {
+              expiresAt: session.expiresAt,
+              sessionId: session.id,
+              sessionStatus: session.status,
+              sessionTokenHash,
+              tenantExternalKey: input.tenantExternalKey,
+              userId: session.userId
+            },
+            tenantUuid,
+            verifiedIdentityProofDigest: input.verifiedIdentityProofDigest,
+            workerEnterpriseRequestHash: dependencies.workerEnterpriseRequestHash
+          });
+          assertEnterpriseSessionCredentialDelivery(
+            { session, sessionToken },
+            input.now
+          );
+
+          const recoveryAuthority: WorkerAuditAuthority = {
+            ...(organizationUnit?.id ? { organizationUnitId: organizationUnit.id } : {}),
+            ...(organizationUnit?.name ? { organizationUnitName: organizationUnit.name } : {}),
+            expiresAt: session.expiresAt,
+            externalKey: session.id,
+            roles: persistedRoles,
+            userExternalKey: staffExternalKey,
+            userName: staff.name,
+            userUuid: staffUserUuid
+          };
+          await dependencies.appendAuditLogEntry({
+            action: "session.credential_recovered",
+            authority: recoveryAuthority,
+            client,
+            createdAt: input.now,
+            entityId: session.id,
+            entityType: "session",
+            metadata: {
+              deviceName: session.deviceName,
+              recoveryWindowSeconds:
+                enterpriseSsoSessionCredentialRecoveryWindowSeconds,
+              source: "sso"
+            },
+            request: input.request,
+            requestId: input.requestId,
+            tenantExternalKey: input.tenantExternalKey,
+            tenantUuid
+          });
+          await dependencies.appendAuditLogEntry({
+            action: "sso.claims.evaluated",
+            authority: recoveryAuthority,
+            client,
+            createdAt: input.now,
+            entityId: evaluation.matchedMappingIds[0] ?? staffExternalKey,
+            entityType: "sso_claim_mapping",
+            metadata: dependencies.claimsEvaluatedAuditMetadata(evaluation),
+            request: input.request,
+            requestId: input.requestId,
+            tenantExternalKey: input.tenantExternalKey,
+            tenantUuid
+          });
+
+          return {
+            session,
+            sessionToken,
+            ssoEvaluation: evaluation
+          };
+        }
+
         const sessionId = `session_sso_${input.now.getTime()}_${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
         const sessionUuid = await dependencies.tenantExternalKeyToUuid("enterprise_session", sessionId);
         const expiresAt = new Date(input.now.getTime() + 24 * 60 * 60 * 1000).toISOString();
@@ -607,6 +839,7 @@ export function createSsoSessionWriteModel(
           userId: staffExternalKey
         });
         const sessionMetadata = {
+          credentialRecoveryFingerprint: recoveryFingerprint,
           deviceTrustLevel,
           legacyId: sessionId,
           reauthRequiredAt,
@@ -648,6 +881,38 @@ export function createSsoSessionWriteModel(
         ) {
           throw dependencies.createAuthorizationError(409, "sso_session_not_persisted");
         }
+
+        assertEnterpriseSessionCredentialDelivery(
+          {
+            session,
+            sessionToken: issuedSession.sessionToken
+          },
+          input.now
+        );
+
+        await persistWorkerSsoSessionCredentialRecovery({
+          actorUserUuid: staffUserUuid,
+          claimWorkerIdempotencyKey: dependencies.claimWorkerIdempotencyKey,
+          client,
+          completeWorkerIdempotencyKey: dependencies.completeWorkerIdempotencyKey,
+          createAuthorizationError: dependencies.createAuthorizationError,
+          credentialCustody: input.credentialCustody,
+          deviceName: input.requestBody.deviceName,
+          encryptionKey: input.recoveryEncryptionKey,
+          now: input.now,
+          session: {
+            expiresAt: session.expiresAt,
+            sessionId: session.id,
+            sessionStatus: session.status,
+            sessionTokenHash: issuedSession.sessionTokenHash,
+            tenantExternalKey: input.tenantExternalKey,
+            userId: session.userId
+          },
+          sessionToken: issuedSession.sessionToken,
+          tenantUuid,
+          verifiedIdentityProofDigest: input.verifiedIdentityProofDigest,
+          workerEnterpriseRequestHash: dependencies.workerEnterpriseRequestHash
+        });
 
         const authority: WorkerAuditAuthority = {
           ...(organizationUnit?.id ? { organizationUnitId: organizationUnit.id } : {}),

@@ -10,6 +10,12 @@ import {
   startEnterpriseApi,
   stopEnterpriseApi
 } from "../smoke/enterprise-smoke-utils.mjs";
+import {
+  assertChildProcessRunning,
+  stopChildProcessTree,
+  supportsProcessGroupSignals,
+  waitForChildProcessUrl
+} from "./enterprise-child-process-lifecycle.mjs";
 
 const require = createRequire(import.meta.url);
 const rootDir = process.cwd();
@@ -20,6 +26,7 @@ const preparePostgres = args.has("--prepare-postgres");
 const artifactDir = path.join(rootDir, "work", "e2e");
 const reportPath = resolveReportPath(parseCliOptionValue(argv, "--report"));
 const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
+const canSignalProcessGroup = supportsProcessGroupSignals();
 const expectedSchoolEndpoints = [
   "/api/enterprise/audit-log",
   "/api/enterprise/analytics",
@@ -218,32 +225,6 @@ async function getFreePort() {
   });
 }
 
-async function waitForUrl(url, child, timeoutMs = 90_000) {
-  const startedAt = Date.now();
-  let lastError;
-
-  while (Date.now() - startedAt < timeoutMs) {
-    if (child.exitCode !== null) {
-      throw new Error(`Web server exited early with code ${child.exitCode}.`);
-    }
-
-    try {
-      const response = await fetch(url);
-      if (response.ok) {
-        return;
-      }
-
-      lastError = new Error(`HTTP ${response.status}`);
-    } catch (error) {
-      lastError = error;
-    }
-
-    await new Promise((resolve) => setTimeout(resolve, 500));
-  }
-
-  throw new Error(`Web server did not become ready at ${url}: ${lastError?.message ?? "timeout"}`);
-}
-
 async function startExpoWeb({
   apiBaseUrl,
   webPort
@@ -251,11 +232,13 @@ async function startExpoWeb({
   const logPath = path.join(artifactDir, `enterprise-ui-web-${webPort}.log`);
   const logFile = await fs.open(logPath, "a");
   const origin = `http://127.0.0.1:${webPort}`;
-  const child = spawn(npmCommand, ["run", "web", "--", "--port", String(webPort)], {
+  const child = spawn(npmCommand, ["run", "web", "--", "--clear", "--port", String(webPort)], {
     cwd: rootDir,
+    detached: canSignalProcessGroup,
     env: {
       ...process.env,
       ...disabledClerkProviderEnv,
+      EXPO_NO_DOTENV: "1",
       EXPO_PUBLIC_API_BASE_URL: apiBaseUrl,
       EXPO_PUBLIC_ENTERPRISE_ACTOR_ID: "user_001",
       EXPO_PUBLIC_ENTERPRISE_TENANT_ID: "tenant_northview",
@@ -266,9 +249,12 @@ async function startExpoWeb({
   });
 
   try {
-    await waitForUrl(`${origin}/school?qa=enterprise-ui-read-model-smoke`, child);
+    await waitForChildProcessUrl(
+      `${origin}/school?qa=enterprise-ui-read-model-smoke`,
+      child
+    );
   } catch (error) {
-    child.kill("SIGINT");
+    await stopChildProcessTree(child);
     throw new Error(`${error.message}\nWeb log: ${logPath}`);
   } finally {
     await logFile.close();
@@ -279,19 +265,6 @@ async function startExpoWeb({
     origin,
     process: child
   };
-}
-
-function stopProcess(child) {
-  if (!child || child.exitCode !== null || child.killed) {
-    return;
-  }
-
-  child.kill("SIGINT");
-  setTimeout(() => {
-    if (child.exitCode === null && !child.killed) {
-      child.kill("SIGKILL");
-    }
-  }, 1500).unref();
 }
 
 async function waitForEndpointHits(responses, expectedPaths, timeoutMs = 15_000) {
@@ -937,14 +910,14 @@ async function gotoReadModelPage(
   url,
   {
     attempts = 12,
-    isServerAlive = () => true
+    webProcess
   } = {}
 ) {
   let lastError;
 
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
-    if (!isServerAlive()) {
-      throw new Error(`Web server exited before read-model route became reachable: ${url}`);
+    if (webProcess) {
+      assertChildProcessRunning(webProcess, "Expo web server");
     }
 
     try {
@@ -963,6 +936,10 @@ async function gotoReadModelPage(
 
       if (!transientDevServerError || attempt === attempts) {
         throw error;
+      }
+
+      if (webProcess) {
+        assertChildProcessRunning(webProcess, "Expo web server");
       }
 
       await new Promise((resolve) => setTimeout(resolve, Math.min(attempt * 2_000, 10_000)));
@@ -1060,9 +1037,7 @@ async function validatePage({
       }, runtimeApiBaseUrl);
     }
 
-    await gotoReadModelPage(page, url, {
-      isServerAlive: () => webProcess?.exitCode === null
-    });
+    await gotoReadModelPage(page, url, { webProcess });
     await waitForBodyText(page, textAssertions);
     const interactionEvidence = interactions ? await interactions(page, { responses }) : undefined;
     const bodyText = await waitForBodyText(page, textAssertions);
@@ -1394,7 +1369,7 @@ async function main() {
       process.exitCode = 1;
     }
   } finally {
-    stopProcess(web?.process);
+    await stopChildProcessTree(web?.process);
     stopEnterpriseApi(apiWithCors.serverProcess);
   }
 }

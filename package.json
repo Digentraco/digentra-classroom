@@ -3,6 +3,16 @@
   "version": "0.1.0",
   "private": true,
   "main": "expo-router/entry",
+  "engines": {
+    "node": "22.23.1"
+  },
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": "22.23.1",
+      "onFail": "error"
+    }
+  },
   "scripts": {
     "start": "expo start",
     "android": "expo start --android",
@@ -82,8 +92,10 @@
     "verify:enterprise-ai-ops-evidence-access": "node scripts/verify/enterprise-ai-ops-evidence-access-contract.mjs",
     "verify:enterprise-provider-credential-rotation": "node scripts/verify/enterprise-provider-credential-rotation-contract.mjs",
     "verify:enterprise-idempotency-keys": "node scripts/verify/enterprise-idempotency-keys-contract.mjs",
+    "verify:enterprise-identity-auth-race": "node scripts/verify/enterprise-identity-auth-race-contract.mjs",
     "verify:enterprise-route-side-effect-policy": "node scripts/verify/enterprise-route-side-effect-policy-contract.mjs",
     "verify:enterprise-database-completion": "node scripts/verify/enterprise-database-completion-contract.mjs",
+    "verify:enterprise-node-runtime": "node scripts/verify/enterprise-node-runtime-contract.mjs",
     "verify:enterprise-database-provider-recovery-evidence": "node scripts/verify/enterprise-database-provider-recovery-evidence-contract.mjs",
     "verify:enterprise-backup-key-custody": "node scripts/verify/enterprise-backup-key-custody-contract.mjs",
     "verify:enterprise-backup-key-custody:env": "node scripts/verify/enterprise-backup-key-custody-contract.mjs --current-env",
@@ -137,7 +149,7 @@
     "cloudflare:live-edge:evidence:collect": "node scripts/deploy/collect-cloudflare-live-edge-evidence.mjs",
     "verify:cloudflare-api-worker": "node scripts/verify/cloudflare-api-worker-contract.mjs",
     "verify:cloudflare-api-worker-domain-ownership": "npm run verify:cloudflare-api-worker && npm run verify:cloudflare-api-worker-domain-ownership:analyze",
-    "verify:cloudflare-api-worker-domain-ownership:analyze": "vitest run server/enterprise/cloudflareApiWorkerDomainOwnershipContract.test.ts server/enterprise/cloudflareApiWorkerRequestTraceContract.test.ts server/enterprise/cloudflareApiWorkerRequestTraceGlobalSetup.test.ts server/enterprise/cloudflareApiWorkerRequestTraceSetup.test.ts && node scripts/verify/cloudflare-api-worker-domain-ownership-contract.mjs",
+    "verify:cloudflare-api-worker-domain-ownership:analyze": "vitest run server/enterprise/cloudflareApiWorkerDomainOwnershipContract.test.ts server/enterprise/cloudflareApiWorkerRuntimeResponseBoundariesContract.test.ts server/enterprise/cloudflareApiWorkerInvitationCredentialCustodyContract.test.ts server/enterprise/enterpriseApiSessionCustodyContract.test.ts server/enterprise/cloudflareApiWorkerRequestTraceContract.test.ts server/enterprise/cloudflareApiWorkerRequestTraceGlobalSetup.test.ts server/enterprise/cloudflareApiWorkerRequestTraceSetup.test.ts && node scripts/verify/cloudflare-api-worker-domain-ownership-contract.mjs",
     "verify:cloudflare-hyperdrive-live": "node scripts/verify/cloudflare-hyperdrive-live-contract.mjs",
     "dev:cloudflare-api": "node scripts/dev/cloudflare-api-worker-dev.mjs",
     "local:api-worker:once": "node --import tsx scripts/dev/cloudflare-api-worker-http-bridge.ts",

@@ -121,17 +121,23 @@ export async function getEnterpriseIdpDirectoryReadinessSummary(): Promise<Enter
   return buildEnterpriseIdpDirectoryReadinessSummary(snapshot);
 }
 
-export async function getEnterpriseSnapshot(): Promise<EnterpriseSnapshot> {
+export async function getEnterpriseAuthoritativeSnapshot(): Promise<EnterpriseSnapshot> {
   const usePostgres = shouldUsePostgresEnterpriseState();
 
   if (usePostgres) {
     await assertNoEnterprisePostgresMirrorFailures();
-    return sanitizeEnterpriseSnapshotSecrets(await getPostgresEnterpriseSnapshot());
+    return getPostgresEnterpriseSnapshot();
   }
 
   const state = await loadState();
 
-  return sanitizeEnterpriseSnapshotSecrets(state.snapshot);
+  return state.snapshot;
+}
+
+export async function getEnterpriseSnapshot(): Promise<EnterpriseSnapshot> {
+  return sanitizeEnterpriseSnapshotSecrets(
+    await getEnterpriseAuthoritativeSnapshot()
+  );
 }
 
 export async function getEnterpriseRiskRegister(

@@ -29,6 +29,9 @@ import {
   runEnterpriseInvitationRevocationWorkflow,
   runInvitationAcceptanceWorkflow
 } from "./enterpriseInvitationAcceptance";
+import { invitationAcceptanceCodeHash } from "./enterpriseInvitationCode";
+
+const invitationAcceptanceCode = "00112233445566778899AABBCCDDEEFF";
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
@@ -47,7 +50,7 @@ function invitation(overrides: Partial<EnterpriseInvitation> = {}): EnterpriseIn
     roles: ["teacher"],
     status: "pending",
     tenantId: enterpriseSnapshot.tenant.id,
-    tokenPreview: "ABC123",
+    tokenPreview: invitationAcceptanceCodeHash(invitationAcceptanceCode),
     ...overrides
   };
 }
@@ -908,7 +911,7 @@ describe("enterprise invitation acceptance", () => {
     } as EnterpriseSnapshot;
     const preflight = preflightInvitationAcceptance({
       acceptance: {
-        acceptanceCode: "abc123",
+        acceptanceCode: invitationAcceptanceCode,
         deviceName: "Managed Mac",
         invitationId: expiredInvitation.id
       },
@@ -937,7 +940,7 @@ describe("enterprise invitation acceptance", () => {
     } as EnterpriseSnapshot;
     const preflight = preflightInvitationAcceptance({
       acceptance: {
-        acceptanceCode: " abc123 ",
+        acceptanceCode: ` ${invitationAcceptanceCode} `,
         deviceName: "Managed Mac",
         invitationId: "invite_unit"
       },
@@ -955,6 +958,79 @@ describe("enterprise invitation acceptance", () => {
         id: "invite_unit"
       }
     });
+  });
+
+  it("accepts a case-normalized code against a persisted SHA-256 invitation authority", () => {
+    const snapshot = {
+      ...clone(enterpriseSnapshot),
+      invitations: [
+        invitation({
+          tokenPreview: invitationAcceptanceCodeHash(
+            "00112233445566778899AABBCCDDEEFF"
+          )
+        })
+      ],
+      teachers: [teacher({ email: "TEACHER@northview.edu" })]
+    } as EnterpriseSnapshot;
+
+    const preflight = preflightInvitationAcceptance({
+      acceptance: {
+        acceptanceCode: "00112233445566778899aabbccddeeff",
+        deviceName: "Managed Mac",
+        invitationId: "invite_unit"
+      },
+      contextTenantId: enterpriseSnapshot.tenant.id,
+      nowMs: new Date("2026-06-15T00:00:00.000Z").getTime(),
+      snapshot
+    });
+
+    expect(isInvitationAcceptancePreflightBlock(preflight)).toBe(false);
+  });
+
+  it("fails invitation acceptance closed when a client-safe snapshot lacks credential authority", () => {
+    const authorityMissingInvitation = invitation();
+    delete (authorityMissingInvitation as Partial<EnterpriseInvitation>).tokenPreview;
+    const snapshot = {
+      ...clone(enterpriseSnapshot),
+      invitations: [authorityMissingInvitation],
+      teachers: [teacher({ email: "TEACHER@northview.edu" })]
+    } as EnterpriseSnapshot;
+
+    expect(preflightInvitationAcceptance({
+      acceptance: {
+        acceptanceCode: invitationAcceptanceCode,
+        deviceName: "Managed Mac",
+        invitationId: "invite_unit"
+      },
+      contextTenantId: enterpriseSnapshot.tenant.id,
+      nowMs: new Date("2026-06-15T00:00:00.000Z").getTime(),
+      snapshot
+    })).toMatchObject({
+      message: "Invitation code is invalid.",
+      statusCode: 403
+    });
+  });
+
+  it("generates a 128-bit invitation code when no deterministic test factory is supplied", () => {
+    const artifacts = buildEnterpriseInvitationCreationArtifacts({
+      actor: {
+        id: "admin_unit",
+        name: "Aylin Demir",
+        tenantId: enterpriseSnapshot.tenant.id
+      },
+      email: "teacher@northview.edu",
+      input: {
+        email: "teacher@northview.edu",
+        expiresInDays: 7,
+        roles: ["teacher"]
+      },
+      invitationIdFactory: () => "invite_random_code",
+      now: "2026-06-15T12:00:00.000Z",
+      roles: ["teacher"],
+      teacherIdFactory: () => "teacher_random_code"
+    });
+
+    expect(artifacts.invitation.tokenPreview).toMatch(/^[A-F0-9]{32}$/);
   });
 
   it("reactivates invited teachers and builds the session subject", () => {
@@ -1114,7 +1190,7 @@ describe("enterprise invitation acceptance", () => {
     };
     const result = await runInvitationAcceptanceWorkflow({
       acceptance: {
-        acceptanceCode: "abc123",
+        acceptanceCode: invitationAcceptanceCode,
         deviceName: "Managed Mac",
         invitationId: acceptedInvitation.id
       },
@@ -1215,7 +1291,7 @@ describe("enterprise invitation acceptance", () => {
 
     const result = await runInvitationAcceptanceWorkflow({
       acceptance: {
-        acceptanceCode: "abc123",
+        acceptanceCode: invitationAcceptanceCode,
         deviceName: "Managed Mac",
         invitationId: acceptedInvitation.id
       },
@@ -1322,7 +1398,7 @@ describe("enterprise invitation acceptance", () => {
     await expect(
       runInvitationAcceptanceWorkflow({
         acceptance: {
-          acceptanceCode: "abc123",
+          acceptanceCode: invitationAcceptanceCode,
           deviceName: "Managed Mac",
           invitationId: "invite_unit"
         },
@@ -1376,7 +1452,7 @@ describe("enterprise invitation acceptance", () => {
     await expect(
       runInvitationAcceptanceWorkflow({
         acceptance: {
-          acceptanceCode: "abc123",
+          acceptanceCode: invitationAcceptanceCode,
           deviceName: "Managed Mac",
           invitationId: expiredInvitation.id
         },
@@ -1470,7 +1546,7 @@ describe("enterprise invitation acceptance", () => {
     await expect(
       runInvitationAcceptanceWorkflow({
         acceptance: {
-          acceptanceCode: "abc123",
+          acceptanceCode: invitationAcceptanceCode,
           deviceName: "Managed Mac",
           invitationId: "invite_unit"
         },
@@ -1526,7 +1602,7 @@ describe("enterprise invitation acceptance", () => {
 
     const result = await runInvitationAcceptanceWorkflow({
       acceptance: {
-        acceptanceCode: "abc123",
+        acceptanceCode: invitationAcceptanceCode,
         deviceName: "Managed Mac",
         invitationId: acceptedInvitation.id
       },
@@ -1628,7 +1704,7 @@ describe("enterprise invitation acceptance", () => {
     await expect(
       runInvitationAcceptanceWorkflow({
         acceptance: {
-          acceptanceCode: "abc123",
+          acceptanceCode: invitationAcceptanceCode,
           deviceName: "Managed Mac",
           invitationId: acceptedInvitation.id
         },
@@ -1674,7 +1750,7 @@ describe("enterprise invitation acceptance", () => {
     await expect(
       runInvitationAcceptanceWorkflow({
         acceptance: {
-          acceptanceCode: "abc123",
+          acceptanceCode: invitationAcceptanceCode,
           deviceName: "Managed Mac",
           invitationId: acceptedInvitation.id
         },
@@ -1730,7 +1806,7 @@ describe("enterprise invitation acceptance", () => {
     await expect(
       runInvitationAcceptanceWorkflow({
         acceptance: {
-          acceptanceCode: "abc123",
+          acceptanceCode: invitationAcceptanceCode,
           deviceName: "Managed Mac",
           invitationId: acceptedInvitation.id
         },

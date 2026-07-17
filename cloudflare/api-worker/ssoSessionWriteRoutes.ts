@@ -1,4 +1,8 @@
 import { hyperdriveConfigured, validatedTenantExternalKey } from "./requestPrimitives";
+import {
+  enterpriseSessionCredentialCustodyForClient,
+  enterpriseSessionResponseForClient
+} from "../../src/features/enterprise/enterpriseSessionResponsePolicy";
 
 export type WorkerSsoSessionWriteRoutesConfig = {
   sessionTokenAudience: string;
@@ -13,6 +17,7 @@ export type WorkerSsoSessionWriteRoutesContext<
   Config extends WorkerSsoSessionWriteRoutesConfig
 > = {
   env: {
+    ENTERPRISE_SSO_SESSION_RECOVERY_ENCRYPTION_KEY?: string;
     HYPERDRIVE?: {
       connectionString?: string;
     };
@@ -62,13 +67,21 @@ type SsoSessionCreateInput<
 > = {
   audience: string;
   connectionString: string;
+  credentialCustody: "browser-cookie" | "native-bearer";
   createPostgresClient: Dependencies["createPostgresClient"];
   now: Date;
   rateLimitConfig: Config;
   request: Request;
   requestBody: RequestBody;
   requestId: string;
+  recoveryEncryptionKey?: string;
   tenantExternalKey: string;
+  verifiedIdentityProofDigest: string;
+};
+
+type SsoSessionResolvedInput<RequestBody> = {
+  requestBody: RequestBody;
+  verifiedIdentityProofDigest: string;
 };
 
 type SsoSessionCookieInput<Auth> = Auth extends {
@@ -97,7 +110,7 @@ export type WorkerSsoSessionWriteRoutesOptions<
   ParsedInput,
   RequestBody,
   Auth extends {
-    session: unknown;
+    session: { expiresAt: string; status: string };
     sessionToken: string;
     ssoEvaluation: unknown;
   },
@@ -110,10 +123,12 @@ export type WorkerSsoSessionWriteRoutesOptions<
   now(): Date;
   readSnapshot(input: SsoSessionSnapshotInput<Config, Dependencies>): Promise<Snapshot>;
   requestWithSessionProof(request: Request, sessionToken: string): Request;
-  resolveInput(input: SsoSessionResolveInput<Config, ParsedInput>): Promise<RequestBody>;
+  resolveInput(
+    input: SsoSessionResolveInput<Config, ParsedInput>
+  ): Promise<SsoSessionResolvedInput<RequestBody>>;
   safeErrorType(error: unknown): string;
   serviceName: string;
-  sessionCookieHeader(input: SsoSessionCookieInput<Auth>): string | undefined;
+  sessionCookieHeader(input: SsoSessionCookieInput<Auth>): string;
 };
 
 type WorkerSsoSessionGuardResult =
@@ -210,7 +225,7 @@ export function registerWorkerSsoSessionWriteRoutes<
   ParsedInput,
   RequestBody,
   Auth extends {
-    session: unknown;
+    session: { expiresAt: string; status: string };
     sessionToken: string;
     ssoEvaluation: unknown;
   },
@@ -237,8 +252,11 @@ export function registerWorkerSsoSessionWriteRoutes<
 
     try {
       const now = input.now();
+      const sessionCredentialCustody = enterpriseSessionCredentialCustodyForClient(
+        c.req.raw
+      );
       const parsedInput = await input.inputFromRequest(c.req.raw);
-      const requestBody = await input.resolveInput({
+      const resolvedInput = await input.resolveInput({
         config,
         env: c.env,
         parsedInput,
@@ -248,22 +266,30 @@ export function registerWorkerSsoSessionWriteRoutes<
       const auth = await input.createSession({
         audience: config.sessionTokenAudience,
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        credentialCustody: sessionCredentialCustody,
         createPostgresClient: input.dependencies.createPostgresClient,
         now,
         rateLimitConfig: config,
         request: c.req.raw,
-        requestBody,
+        requestBody: resolvedInput.requestBody,
         requestId,
-        tenantExternalKey: guardResult.tenantExternalKey
+        recoveryEncryptionKey:
+          c.env.ENTERPRISE_SSO_SESSION_RECOVERY_ENCRYPTION_KEY,
+        tenantExternalKey: guardResult.tenantExternalKey,
+        verifiedIdentityProofDigest: resolvedInput.verifiedIdentityProofDigest
       });
-      const sessionCookie = input.sessionCookieHeader({
-        now,
-        session: auth.session,
-        sessionToken: auth.sessionToken
-      } as SsoSessionCookieInput<Auth>);
+      let sessionCookie: string | undefined;
 
-      if (sessionCookie) {
-        c.header("Set-Cookie", sessionCookie);
+      if (sessionCredentialCustody === "browser-cookie") {
+        sessionCookie = input.sessionCookieHeader({
+          now,
+          session: auth.session,
+          sessionToken: auth.sessionToken
+        } as SsoSessionCookieInput<Auth>);
+
+        if (!sessionCookie?.trim()) {
+          throw new Error("Enterprise session credential delivery invariant failed.");
+        }
       }
 
       const snapshot = await input.readSnapshot({
@@ -275,14 +301,22 @@ export function registerWorkerSsoSessionWriteRoutes<
         tenantExternalKey: guardResult.tenantExternalKey
       });
 
+      if (sessionCookie) {
+        c.header("Set-Cookie", sessionCookie);
+      }
+
       return c.json(
         {
-          auth: {
-            session: auth.session,
-            sessionToken: auth.sessionToken,
-            snapshot,
-            ssoEvaluation: auth.ssoEvaluation
-          },
+          auth: enterpriseSessionResponseForClient(
+            sessionCredentialCustody,
+            {
+              session: auth.session,
+              sessionToken: auth.sessionToken,
+              snapshot,
+              ssoEvaluation: auth.ssoEvaluation
+            },
+            now
+          ),
           success: true
         },
         201

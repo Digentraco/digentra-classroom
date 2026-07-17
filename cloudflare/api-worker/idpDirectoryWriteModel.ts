@@ -11,6 +11,7 @@ import type { PostgresClientLike } from "./postgresTransaction";
 import { withWorkerPostgresTransaction } from "./postgresTransaction";
 import type { WorkerRetryIdpDirectoryEventInput } from "./idpDirectoryEventPrimitives";
 import type { WorkerAppRateLimitConfig } from "./appRateLimit";
+import type { WorkerSsoClaimMappingLike } from "./ssoClaimEvaluationPrimitives";
 
 export type { WorkerRetryIdpDirectoryEventInput } from "./idpDirectoryEventPrimitives";
 
@@ -674,7 +675,7 @@ export type IdpDirectoryWriteModelDependencies<Config> = {
     tenantExternalKey: string;
   }): Promise<EnterpriseIdpDirectoryReadinessSummary>;
   buildWorkerSsoClaimsEvaluation(input: {
-    mappings: unknown[];
+    mappings: WorkerSsoClaimMappingLike[];
     policy: TenantSecurityPolicy;
     requestBody: {
       claims: Record<string, WorkerSsoClaimValue>;
@@ -705,7 +706,7 @@ export type IdpDirectoryWriteModelDependencies<Config> = {
     client: PostgresClientLike;
     tenantExternalKey: string;
     tenantUuid: string;
-  }): Promise<unknown[]>;
+  }): Promise<WorkerSsoClaimMappingLike[]>;
   requiredSessionProof(request: Request): string;
   resolveWorkerSsoClaimMappingOrganizationUnit(input: {
     client: PostgresClientLike;
@@ -1912,7 +1913,7 @@ export function createIdpDirectoryWriteModel<Config>(
   async function prepareWorkerIdpDirectorySync(input: {
     authority: WorkerAuditAuthority;
     client: PostgresClientLike;
-    mappings: unknown[];
+    mappings: WorkerSsoClaimMappingLike[];
     requestBody: WorkerRunIdpDirectorySyncInput;
     securityPolicy: TenantSecurityPolicy;
     staffAccounts: WorkerIdpDirectoryStaffAccount[];

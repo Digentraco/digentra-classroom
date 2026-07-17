@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import ts from "typescript";
 
 const rootDir = process.cwd();
 const contractPath = path.join(rootDir, "src", "features", "enterprise", "enterpriseApiContract.ts");
@@ -45,6 +46,86 @@ function routeSourcePathFor(endpoint) {
   }
 
   return path.join(rootDir, endpoint.source);
+}
+
+function sourceAst(fileName, source) {
+  return ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+}
+
+function hasNamedCall(ast, name) {
+  let found = false;
+  function visit(node) {
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === name
+    ) {
+      found = true;
+    }
+    if (!found) ts.forEachChild(node, visit);
+  }
+  visit(ast);
+  return found;
+}
+
+function hasNamedImportFrom(ast, name, ownerFragment) {
+  return ast.statements.some(
+    (statement) =>
+      ts.isImportDeclaration(statement) &&
+      ts.isStringLiteral(statement.moduleSpecifier) &&
+      statement.moduleSpecifier.text.endsWith(ownerFragment) &&
+      statement.importClause?.namedBindings &&
+      ts.isNamedImports(statement.importClause.namedBindings) &&
+      statement.importClause.namedBindings.elements.some(
+        (element) => element.name.text === name
+      )
+  );
+}
+
+function hasExportedFunction(ast, name) {
+  return ast.statements.some(
+    (statement) =>
+      ts.isFunctionDeclaration(statement) &&
+      statement.name?.text === name &&
+      statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)
+  );
+}
+
+export function validateInvitationAcceptSideEffectPolicyOwnership(input) {
+  const violations = [];
+  const groups = Array.isArray(input?.policy?.groups) ? input.policy.groups : [];
+  const owningGroup = groups.find((group) =>
+    Array.isArray(group.operations) &&
+    group.operations.includes("postApiEnterpriseAuthAcceptInvitation")
+  );
+  if (
+    owningGroup?.id !== "identity-invitation-accept-idempotency-implemented" ||
+    owningGroup?.idempotency?.status !== "implemented" ||
+    owningGroup?.idempotency?.mechanism !== "postgres_invitation_accept_idempotency_helper"
+  ) {
+    violations.push("invitation_accept_idempotency_policy_owner_missing");
+  }
+
+  const routeAst = sourceAst("enterpriseIdentityAccessRoutes.ts", input?.routeSource ?? "");
+  if (
+    !hasNamedImportFrom(
+      routeAst,
+      "runEnterpriseInvitationAcceptIdempotency",
+      "enterpriseInvitationAcceptIdempotency"
+    ) ||
+    !hasNamedCall(routeAst, "runEnterpriseInvitationAcceptIdempotency")
+  ) {
+    violations.push("invitation_accept_idempotency_route_owner_missing");
+  }
+
+  const helperAst = sourceAst(
+    "enterpriseInvitationAcceptIdempotency.ts",
+    input?.helperSource ?? ""
+  );
+  if (!hasExportedFunction(helperAst, "runEnterpriseInvitationAcceptIdempotency")) {
+    violations.push("invitation_accept_idempotency_helper_owner_missing");
+  }
+  return violations;
 }
 
 async function routeSourceBlock(endpoint) {
@@ -98,7 +179,15 @@ function routeTokensForImplementedMechanism(mechanism) {
     return ["runIdempotentEnterpriseMutation"];
   }
 
-  if (mechanism === "postgres_identity_invitation_idp_idempotency_helper") {
+  if (mechanism === "postgres_invitation_create_idempotency_helper") {
+    return ["runEnterpriseInvitationCreateIdempotency"];
+  }
+
+  if (mechanism === "postgres_invitation_accept_idempotency_helper") {
+    return ["runEnterpriseInvitationAcceptIdempotency"];
+  }
+
+  if (mechanism === "postgres_identity_idp_idempotency_helper") {
     return ["runIdempotentEnterpriseMutation"];
   }
 
@@ -125,6 +214,26 @@ async function main() {
   const operationToGroup = new Map();
   const duplicateOperations = [];
   const invalidGroups = [];
+
+  const invitationAcceptOwnershipViolations =
+    validateInvitationAcceptSideEffectPolicyOwnership({
+      helperSource: await fs.readFile(
+        path.join(rootDir, "server", "enterprise", "enterpriseInvitationAcceptIdempotency.ts"),
+        "utf8"
+      ),
+      policy,
+      routeSource: await fs.readFile(
+        path.join(rootDir, "server", "api", "enterpriseIdentityAccessRoutes.ts"),
+        "utf8"
+      )
+    });
+  pushResult(
+    results,
+    "invitation-accept-idempotency-ownership",
+    "Invitation acceptance policy, route call, and exact-replay helper have one explicit AST-owned chain",
+    invitationAcceptOwnershipViolations.length === 0,
+    { violations: invitationAcceptOwnershipViolations }
+  );
 
   pushResult(
     results,
@@ -371,10 +480,42 @@ async function main() {
       ]
     },
     {
-      mechanism: "postgres_identity_invitation_idp_idempotency_helper",
-      name: "identity-invitation-idp-idempotency-helper-source-evidence",
+      mechanism: "postgres_invitation_create_idempotency_helper",
+      name: "invitation-create-idempotency-helper-source-evidence",
+      path: "server/enterprise/enterpriseInvitationCreateIdempotency.ts",
+      title: "Invitation creation helper owns PostgreSQL idempotency and encrypted credential recovery in one transaction",
+      tokens: [
+        "export async function runEnterpriseInvitationCreateIdempotency",
+        "idempotencyKeyFromRequest",
+        "enterpriseIdempotencyRequestHash",
+        "claimEnterpriseIdempotencyKey",
+        "completeEnterpriseIdempotencyKeyInTransaction",
+        "failEnterpriseIdempotencyKey",
+        "encryptEnterpriseInvitationAcceptanceCode",
+        "decryptEnterpriseInvitationAcceptanceCode"
+      ]
+    },
+    {
+      mechanism: "postgres_invitation_accept_idempotency_helper",
+      name: "invitation-accept-idempotency-helper-source-evidence",
+      path: "server/enterprise/enterpriseInvitationAcceptIdempotency.ts",
+      title: "Invitation acceptance helper owns PostgreSQL idempotency and encrypted exact session credential recovery in one transaction",
+      tokens: [
+        "export async function runEnterpriseInvitationAcceptIdempotency",
+        "idempotencyKeyFromRequest",
+        "enterpriseIdempotencyRequestHash",
+        "claimEnterpriseIdempotencyKey",
+        "completeEnterpriseIdempotencyKeyInTransaction",
+        "failEnterpriseIdempotencyKey",
+        "encryptEnterpriseInvitationSessionCredential",
+        "decryptEnterpriseInvitationSessionCredential"
+      ]
+    },
+    {
+      mechanism: "postgres_identity_idp_idempotency_helper",
+      name: "identity-idp-idempotency-helper-source-evidence",
       path: "server/api/enterpriseRouteIdempotency.ts",
-      title: "Identity invitation and IdP helper performs PostgreSQL idempotency claim, replay, completion, and failure marking",
+      title: "IdP helper performs PostgreSQL idempotency claim, replay, completion, and failure marking",
       tokens: [
         "async function runIdempotentEnterpriseMutation",
         "idempotencyKeyFromRequest",

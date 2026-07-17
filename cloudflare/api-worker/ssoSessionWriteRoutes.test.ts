@@ -67,6 +67,7 @@ class TestRouteError extends Error {
 
 const serviceName = "digentra-classroom-api";
 const fixedNow = new Date("2026-07-05T15:05:00.000Z");
+const verifiedIdentityProofDigest = `sha256:${"a".repeat(64)}`;
 
 function ssoSessionWriteConfig(
   overrides: Partial<WorkerSsoSessionWriteRoutesConfig> = {}
@@ -147,6 +148,8 @@ function createRouteHarness(input: {
   const responseHeaders = new Map<string, string>();
   const config = input.config ?? ssoSessionWriteConfig();
   const env = input.env ?? {
+    ENTERPRISE_SSO_SESSION_RECOVERY_ENCRYPTION_KEY:
+      "sso-session-recovery-key-that-is-at-least-32-characters",
     HYPERDRIVE: {
       connectionString: "postgres://hyperdrive.internal/digentra_classroom"
     }
@@ -241,7 +244,10 @@ function registerHarnessRoutes(
     now: () => fixedNow,
     readSnapshot: vi.fn(async () => snapshot()),
     requestWithSessionProof: vi.fn(() => sessionProofRequest),
-    resolveInput: vi.fn(async () => requestBody()),
+    resolveInput: vi.fn(async () => ({
+      requestBody: requestBody(),
+      verifiedIdentityProofDigest
+    })),
     safeErrorType: (error) => (error instanceof Error ? error.name : typeof error),
     serviceName,
     sessionCookieHeader: vi.fn(() =>
@@ -376,7 +382,7 @@ describe("Worker SSO session write route", () => {
     expect(createSession).not.toHaveBeenCalled();
   });
 
-  it("creates the SSO session, sets the host-only cookie, and reads the snapshot with session proof", async () => {
+  it("creates the SSO session, sets the host-only cookie, and omits the browser bearer token", async () => {
     const harness = createRouteHarness();
     const options = registerHarnessRoutes(harness);
 
@@ -389,7 +395,6 @@ describe("Worker SSO session write route", () => {
     expect(body).toEqual({
       auth: {
         session: authResult().session,
-        sessionToken: authResult().sessionToken,
         snapshot: snapshot(),
         ssoEvaluation: authResult().ssoEvaluation
       },
@@ -406,13 +411,17 @@ describe("Worker SSO session write route", () => {
     expect(options.createSession).toHaveBeenCalledWith({
       audience: "digentra-classroom-api",
       connectionString: "postgres://hyperdrive.internal/digentra_classroom",
+      credentialCustody: "browser-cookie",
       createPostgresClient: options.dependencies.createPostgresClient,
       now: fixedNow,
       rateLimitConfig: harness.context.get("config"),
       request: harness.context.req.raw,
       requestBody: requestBody(),
       requestId: "req_sso_session_routes",
-      tenantExternalKey: "tenant_northview"
+      recoveryEncryptionKey:
+        "sso-session-recovery-key-that-is-at-least-32-characters",
+      tenantExternalKey: "tenant_northview",
+      verifiedIdentityProofDigest
     });
     expect(options.sessionCookieHeader).toHaveBeenCalledWith({
       now: fixedNow,
@@ -434,19 +443,53 @@ describe("Worker SSO session write route", () => {
       request: expect.any(Request),
       tenantExternalKey: "tenant_northview"
     });
+    expect(JSON.stringify(body)).not.toContain(authResult().sessionToken);
   });
 
-  it("does not emit a Set-Cookie header when cookie generation is intentionally empty", async () => {
+  it("returns the bearer session proof only to an explicit native client", async () => {
+    const harness = createRouteHarness({
+      request: new Request("https://api.digentra.example/api/enterprise/auth/sso-session", {
+        body: JSON.stringify(parsedInput()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Client-Platform": "native",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      })
+    });
+    const options = registerHarnessRoutes(harness);
+
+    const response = await harness.routes
+      .get("/api/enterprise/auth/sso-session")
+      ?.(harness.context);
+
+    await expect(response?.json()).resolves.toMatchObject({
+      auth: {
+        sessionToken: authResult().sessionToken
+      },
+      success: true
+    });
+    expect(options.sessionCookieHeader).not.toHaveBeenCalled();
+    expect(harness.responseHeaders.has("Set-Cookie")).toBe(false);
+  });
+
+  it("fails closed when browser credential delivery cannot build a cookie", async () => {
     const harness = createRouteHarness();
     registerHarnessRoutes(harness, {
-      sessionCookieHeader: vi.fn(() => undefined)
+      sessionCookieHeader: vi.fn(() => undefined) as never
     });
 
     const response = await harness.routes
       .get("/api/enterprise/auth/sso-session")
       ?.(harness.context);
 
-    expect(response?.status).toBe(201);
+    expect(response?.status).toBe(503);
+    await expect(response?.json()).resolves.toEqual({
+      error: "sso_session_unavailable",
+      requestId: "req_sso_session_routes",
+      success: false
+    });
     expect(harness.responseHeaders.has("Set-Cookie")).toBe(false);
   });
 
@@ -522,6 +565,7 @@ describe("Worker SSO session write route", () => {
       error: "snapshot_unavailable",
       success: false
     });
+    expect(snapshotHarness.responseHeaders.has("Set-Cookie")).toBe(false);
   });
 
   it("redacts unexpected SSO session failures", async () => {

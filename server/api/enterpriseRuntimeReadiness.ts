@@ -122,6 +122,20 @@ export function buildEnterpriseRuntimeReadinessChecks(
     }),
     checkFromRequirements({
       details: {
+        encryptionKeyConfigured: isConfiguredProductionValue(
+          env.ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY,
+          32
+        )
+      },
+      name: "invitation-credential-recovery",
+      requirementNames: [
+        "enterprise_invitation_recovery_encryption_key-configured"
+      ],
+      requirements,
+      required
+    }),
+    checkFromRequirements({
+      details: {
         audienceConfigured: isConfiguredProductionValue(env.ENTERPRISE_SSO_JWT_AUDIENCE),
         issuerHttps: isProductionHttpsUrl(env.ENTERPRISE_SSO_JWT_ISSUER),
         keyMaterialConfigured: hasSsoKeyMaterial,

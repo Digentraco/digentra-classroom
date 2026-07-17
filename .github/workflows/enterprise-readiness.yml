@@ -60,7 +60,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: "22.23.1"
           cache: npm
 
       - name: Install dependencies
@@ -373,7 +373,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: "22.23.1"
           cache: npm
 
       - name: Install dependencies
@@ -400,7 +400,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: "22.23.1"
           cache: npm
 
       - name: Install dependencies
@@ -466,7 +466,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: "22.23.1"
           cache: npm
 
       - name: Install dependencies
@@ -549,7 +549,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: "22.23.1"
           cache: npm
 
       - name: Install dependencies
@@ -606,7 +606,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: "22.23.1"
           cache: npm
 
       - name: Install dependencies
@@ -689,7 +689,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: "22.23.1"
           cache: npm
 
       - name: Install dependencies
@@ -880,6 +880,7 @@ jobs:
       ENTERPRISE_AUTH_KEY_CUSTODY_EVIDENCE_PATH: work/enterprise-auth-key-custody-evidence.json
       ENTERPRISE_DB_CREDENTIAL_ISOLATION_EVIDENCE_PATH: work/enterprise-database-credential-isolation-evidence.json
       ENTERPRISE_INTEGRATION_ALLOWED_HOSTS: ${{ vars.ENTERPRISE_INTEGRATION_ALLOWED_HOSTS }}
+      ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY: ${{ secrets.ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY }}
       ENTERPRISE_KMS_KEYRING_LIVE_EVIDENCE_JSON: ${{ secrets.PRODUCTION_KMS_KEYRING_LIVE_EVIDENCE_JSON }}
       ENTERPRISE_KMS_KEYRING_LIVE_EVIDENCE_PATH: work/enterprise-kms-keyring-live-evidence.json
       ENTERPRISE_LIVE_RESPONSE_REDACTION_EVIDENCE_PATH: work/enterprise-live-response-redaction-evidence.json
@@ -943,7 +944,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: "22.23.1"
           cache: npm
 
       - name: Install dependencies
@@ -1034,7 +1035,23 @@ jobs:
         run: WRANGLER_LOG=none ./node_modules/.bin/wrangler versions list --config wrangler.api.jsonc --env production --name "$CLOUDFLARE_API_WORKER_NAME" --json > work/cloudflare-api-worker-versions-before.json
 
       - name: Upload Cloudflare API Worker production version
-        run: WRANGLER_LOG=none ./node_modules/.bin/wrangler versions upload --config wrangler.api.jsonc --env production --name "$CLOUDFLARE_API_WORKER_NAME" --tag "$CLOUDFLARE_CHANGE_TICKET" --message "$CLOUDFLARE_CHANGE_TICKET protected api worker upload" --keep-vars --outdir work/cloudflare-api-worker-upload | tee work/cloudflare-api-worker-version-upload.log
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${ENTERPRISE_METRICS_ACCESS_TOKEN:-}" ]]; then
+            echo "ENTERPRISE_METRICS_ACCESS_TOKEN is required for Cloudflare API Worker metrics protection." >&2
+            exit 1
+          fi
+          if [[ -z "${ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY:-}" ]]; then
+            echo "ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY is required for invitation credential recovery." >&2
+            exit 1
+          fi
+          umask 077
+          secrets_dir="$(mktemp -d "$RUNNER_TEMP/digentra-api-worker-secrets.XXXXXX")"
+          secrets_file="$secrets_dir/secrets.json"
+          trap 'rm -rf "$secrets_dir"' EXIT HUP INT TERM
+          node scripts/deploy/write-cloudflare-api-worker-secrets-file.mjs "$secrets_file"
+          WRANGLER_LOG=none ./node_modules/.bin/wrangler versions upload --config wrangler.api.jsonc --env production --name "$CLOUDFLARE_API_WORKER_NAME" --tag "$CLOUDFLARE_CHANGE_TICKET" --message "$CLOUDFLARE_CHANGE_TICKET protected api worker upload" --keep-vars --secrets-file "$secrets_file" --outdir work/cloudflare-api-worker-upload | tee work/cloudflare-api-worker-version-upload.log
 
       - name: Capture Cloudflare API Worker versions after upload
         run: WRANGLER_LOG=none ./node_modules/.bin/wrangler versions list --config wrangler.api.jsonc --env production --name "$CLOUDFLARE_API_WORKER_NAME" --json > work/cloudflare-api-worker-versions-after.json
@@ -1070,16 +1087,6 @@ jobs:
       - name: Resolve signed external approval provenance
         if: env.CLOUDFLARE_APPROVAL_MODEL == 'external_signed_approval'
         run: node scripts/deploy/resolve-github-environment-approvals.mjs --external-evidence
-
-      - name: Sync Cloudflare API Worker runtime secrets
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ -z "${ENTERPRISE_METRICS_ACCESS_TOKEN:-}" ]]; then
-            echo "ENTERPRISE_METRICS_ACCESS_TOKEN is required for Cloudflare API Worker metrics protection." >&2
-            exit 1
-          fi
-          printf '%s' "$ENTERPRISE_METRICS_ACCESS_TOKEN" | WRANGLER_LOG=none ./node_modules/.bin/wrangler secret put ENTERPRISE_METRICS_ACCESS_TOKEN --config wrangler.api.jsonc --env production
 
       - name: Deploy Cloudflare API Worker production version
         run: WRANGLER_LOG=none ./node_modules/.bin/wrangler versions deploy "$CLOUDFLARE_API_WORKER_VERSION_ID@100" --config wrangler.api.jsonc --env production --name "$CLOUDFLARE_API_WORKER_NAME" --message "$CLOUDFLARE_CHANGE_TICKET protected api worker deploy" --yes

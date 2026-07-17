@@ -155,6 +155,8 @@ const env = {
   ENABLE_WORKER_USAGE_REPORT_READ_MODEL: "false",
   ENTERPRISE_METRICS_ACCESS_TOKEN: "metrics_token_12345678901234567890",
   ENTERPRISE_IDP_WEBHOOK_SECRET_ENCRYPTION_KEY: "unit-idp-webhook-secret-encryption-key-2026",
+  ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY:
+    "unit-invitation-recovery-encryption-key-2026",
   ENTERPRISE_SESSION_TOKEN_AUDIENCE: "digentra-classroom-api",
   FAL_WEBHOOK_SECRET: "unit-fal-webhook-secret-2026",
   HYPERDRIVE: {
@@ -351,6 +353,12 @@ function createWorkerSessionProof(
     token
   };
 }
+
+const workerInvitationAcceptanceCode = "00112233445566778899AABBCCDDEEFF";
+const workerInvitationAcceptanceCodeDigest =
+  `sha256:${createHash("sha256")
+    .update(workerInvitationAcceptanceCode, "utf8")
+    .digest("hex")}`;
 
 function sessionAuthorityRow(input: {
   organizationUnitId?: string;
@@ -1959,6 +1967,7 @@ function invitationAcceptWritePreviewEnv(
     APP_ENV: "staging",
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_INVITATION_ACCEPT_WRITE_MODEL: "true",
+    WORKER_APP_RATE_LIMIT_REQUIRED: "true",
     ...overrides
   } as ApiWorkerBindings;
 }
@@ -2644,6 +2653,7 @@ function ssoSessionPreviewEnv(
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_SSO_SESSION_WRITE_MODEL: "true",
     ENABLE_WORKER_SNAPSHOT_READ_MODEL: "true",
+    ENTERPRISE_SSO_SESSION_RECOVERY_ENCRYPTION_KEY: "s".repeat(48),
     ...overrides
   };
 }
@@ -11099,7 +11109,8 @@ function fakePostgresClient(input: {
         return {
           rows: input.aiJobSubmissionIdempotencyInsertRows ?? [
             {
-              id: "idem_worker_ai_job_001"
+              id: "idem_worker_ai_job_001",
+              lease_generation: "1"
             }
           ]
         };
@@ -11121,7 +11132,8 @@ function fakePostgresClient(input: {
         return {
           rows: input.aiJobSubmissionIdempotencyRestartRows ?? [
             {
-              id: "idem_worker_ai_job_001"
+              id: "idem_worker_ai_job_001",
+              lease_generation: "2"
             }
           ]
         };
@@ -12256,6 +12268,59 @@ function aiOutboxDispatchQueueBinding(input: {
 describe("Cloudflare API Worker", () => {
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it("fails closed with security headers when a route throws unexpectedly", async () => {
+    const app = createApiWorkerApp();
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    app.get("/__test/unhandled-error", () => {
+      throw new Error("sensitive database failure detail");
+    });
+
+    const response = await app.fetch(
+      new Request("https://api.digentra.example/__test/unhandled-error", {
+        headers: {
+          "X-Digentra-Request-Id": "api_unhandled_error_001"
+        }
+      }),
+      env,
+      context() as never
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "internal_error",
+      requestId: "api_unhandled_error_001",
+      success: false
+    });
+    expect(response.status).toBe(500);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(response.headers.get("Content-Security-Policy")).toContain(
+      "object-src 'none'"
+    );
+    expect(response.headers.get("Cross-Origin-Opener-Policy")).toBe("same-origin");
+    expect(response.headers.get("Strict-Transport-Security")).toContain(
+      "includeSubDomains"
+    );
+    expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
+    expect(response.headers.get("X-Digentra-Request-Id")).toBe(
+      "api_unhandled_error_001"
+    );
+    expect(response.headers.get("X-Frame-Options")).toBe("DENY");
+    const errorEntry = JSON.parse(String(consoleError.mock.calls[0]?.[0]));
+    expect(errorEntry).toMatchObject({
+      error: "api_worker_unhandled_error",
+      identityContext: "enterprise_audit_log",
+      level: "error",
+      method: "GET",
+      path: "/__test/unhandled-error",
+      requestId: "api_unhandled_error_001",
+      status: 500
+    });
+    expect(errorEntry.timestamp).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(JSON.stringify(consoleError.mock.calls)).not.toContain(
+      "sensitive database failure detail"
+    );
   });
 
   it("serves the first migrated read-only health endpoint with enterprise headers", async () => {
@@ -32949,8 +33014,11 @@ describe("Cloudflare API Worker", () => {
       aiJobSubmissionIdempotencyInsertRows: [],
       aiJobSubmissionIdempotencySelectRows: [
         {
+          actor_user_id: legacyIdToUuid("enterprise_user", "user_admin"),
           id: "idem_worker_ai_job_replay",
           locked_until: new Date("2026-06-25T09:15:00.000Z"),
+          request_method: "POST",
+          request_path: "/api/enterprise/ai/jobs",
           request_hash: requestHash,
           response_body: {
             result: {
@@ -33036,8 +33104,11 @@ describe("Cloudflare API Worker", () => {
       aiJobSubmissionIdempotencyInsertRows: [],
       aiJobSubmissionIdempotencySelectRows: [
         {
+          actor_user_id: legacyIdToUuid("enterprise_user", "user_admin"),
           id: "idem_worker_ai_job_processing",
           locked_until: new Date("2099-07-09T21:01:00.000Z"),
+          request_method: "POST",
+          request_path: "/api/enterprise/ai/jobs",
           request_hash: requestHash,
           response_body: null,
           response_status: null,
@@ -39479,6 +39550,7 @@ describe("Cloudflare API Worker", () => {
         }),
         headers: {
           "Content-Type": "application/json",
+          "Idempotency-Key": "invitation-create:integration:domain-denied",
           "X-Digentra-Session-Token": sessionProof.token,
           "X-Digentra-Tenant-Id": "tenant_northview"
         },
@@ -39541,6 +39613,7 @@ describe("Cloudflare API Worker", () => {
         }),
         headers: {
           "Content-Type": "application/json",
+          "Idempotency-Key": "invitation-create:integration:pending-duplicate",
           "X-Digentra-Session-Token": sessionProof.token,
           "X-Digentra-Tenant-Id": "tenant_northview"
         },
@@ -39599,6 +39672,7 @@ describe("Cloudflare API Worker", () => {
         }),
         headers: {
           "Content-Type": "application/json",
+          "Idempotency-Key": "invitation-create:integration:active-staff",
           "X-Digentra-Session-Token": sessionProof.token,
           "X-Digentra-Tenant-Id": "tenant_northview"
         },
@@ -39689,6 +39763,7 @@ describe("Cloudflare API Worker", () => {
         }),
         headers: {
           "Content-Type": "application/json",
+          "Idempotency-Key": "invitation-create:integration:success",
           "User-Agent": "unit-invitation-create",
           "X-Digentra-Request-Id": "req_invitation_create_001",
           "X-Digentra-Session-Token": sessionProof.token,
@@ -39701,6 +39776,7 @@ describe("Cloudflare API Worker", () => {
     );
     const body = await response.json() as {
       result: {
+        acceptanceCode: string;
         invitation: Record<string, unknown>;
       };
       success: boolean;
@@ -39746,6 +39822,7 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(201);
     expect(body).toEqual({
       result: {
+        acceptanceCode: expect.stringMatching(/^[A-F0-9]{32}$/),
         invitation: {
           createdAt: now,
           email: "new.teacher@northview.edu",
@@ -39757,8 +39834,7 @@ describe("Cloudflare API Worker", () => {
           organizationUnitId: "org_school_northview_elementary",
           roles: ["teacher", "reviewer"],
           status: "pending",
-          tenantId: "tenant_northview",
-          tokenPreview: expect.stringMatching(/^[A-F0-9]{8}$/)
+          tenantId: "tenant_northview"
         }
       },
       success: true
@@ -39826,7 +39902,7 @@ describe("Cloudflare API Worker", () => {
       "new.teacher@northview.edu",
       "New Teacher",
       JSON.stringify(["teacher", "reviewer"]),
-      body.result.invitation.tokenPreview,
+      expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
       "2026-07-02T19:20:00.000Z",
       {
         invitedByExternalKey: "user_admin",
@@ -39857,6 +39933,14 @@ describe("Cloudflare API Worker", () => {
       expect.stringMatching(/^[a-f0-9]{64}$/)
     ]);
     expect(auditCall?.values?.[13]).toBe(now);
+    expect(invitationInsertCall?.values?.[8]).toBe(
+      `sha256:${createHash("sha256")
+        .update(body.result.acceptanceCode, "utf8")
+        .digest("hex")}`
+    );
+    expect(JSON.stringify(calls)).not.toContain(
+      body.result.acceptanceCode
+    );
     expect(sql.at(-1)).toBe("COMMIT");
     expect(sql).not.toContain("ROLLBACK");
     expect(fakeClient.end).toHaveBeenCalledOnce();
@@ -39885,6 +39969,7 @@ describe("Cloudflare API Worker", () => {
         }),
         headers: {
           "Content-Type": "application/json",
+          "Idempotency-Key": "invitation-create:integration:persistence-failure",
           "X-Digentra-Request-Id": "req_invitation_create_failure",
           "X-Digentra-Session-Token": sessionProof.token,
           "X-Digentra-Tenant-Id": "tenant_northview"
@@ -39933,6 +40018,7 @@ describe("Cloudflare API Worker", () => {
         }),
         headers: {
           "Content-Type": "application/json",
+          "Idempotency-Key": "invitation-create:integration:audit-failure",
           "X-Digentra-Request-Id": "req_invitation_create_audit_failure",
           "X-Digentra-Session-Token": sessionProof.token,
           "X-Digentra-Tenant-Id": "tenant_northview"
@@ -40010,7 +40096,8 @@ describe("Cloudflare API Worker", () => {
       }),
       {
         ...env,
-        ENABLE_WORKER_SSO_SESSION_WRITE_MODEL: "true"
+        ENABLE_WORKER_SSO_SESSION_WRITE_MODEL: "true",
+        ENTERPRISE_SSO_SESSION_RECOVERY_ENCRYPTION_KEY: "s".repeat(48)
       },
       context()
     );
@@ -40218,7 +40305,7 @@ describe("Cloudflare API Worker", () => {
     const body = await response.json() as {
       auth: {
         session: Record<string, unknown>;
-        sessionToken: string;
+        sessionToken?: string;
         snapshot: Record<string, unknown>;
         ssoEvaluation: Record<string, unknown>;
       };
@@ -40247,7 +40334,7 @@ describe("Cloudflare API Worker", () => {
 
     expect(response.status).toBe(201);
     expect(body.success).toBe(true);
-    expect(body.auth.sessionToken).toMatch(/^dst1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
+    expect(body.auth).not.toHaveProperty("sessionToken");
     expect(body.auth.session).toMatchObject({
       deviceName: "Managed MacBook Pro",
       status: "active",
@@ -40264,7 +40351,9 @@ describe("Cloudflare API Worker", () => {
     });
     expect(JSON.stringify(body)).not.toContain("attacker@northview.edu");
     expect(JSON.stringify(body)).not.toContain("owners");
-    expect(cookie).toContain("__Host-digentra-enterprise-session-token=");
+    expect(cookie).toMatch(
+      /__Host-digentra-enterprise-session-token=dst1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+;/
+    );
     expect(cookie).toContain("HttpOnly");
     expect(cookie).toContain("Secure");
     expect(cookie).toContain("SameSite=Strict");
@@ -40315,6 +40404,7 @@ describe("Cloudflare API Worker", () => {
       expectedSessionExpiresAt,
       expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
       {
+        credentialRecoveryFingerprint: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
         deviceTrustLevel: "managed",
         legacyId: expect.stringMatching(/^session_sso_\d+_[a-f0-9]{8}$/),
         reauthRequiredAt: expectedReauthRequiredAt,
@@ -40542,7 +40632,7 @@ describe("Cloudflare API Worker", () => {
     const response = await worker.fetch(
       new Request("https://api.digentra.example/api/enterprise/auth/accept-invitation", {
         body: JSON.stringify({
-          acceptanceCode: "INVITEC7F2",
+          acceptanceCode: workerInvitationAcceptanceCode,
           deviceName: "Managed MacBook Pro",
           invitationId: "invitation_teacher_001"
         }),
@@ -40566,35 +40656,44 @@ describe("Cloudflare API Worker", () => {
   });
 
   it("rejects invalid Worker invitation acceptance bodies before opening PostgreSQL", async () => {
-    const createPostgresClient = vi.fn();
-    const worker = createApiWorkerApp({
-      createPostgresClient: createPostgresClient as never
-    });
-    const response = await worker.fetch(
-      new Request("https://api.digentra.example/api/enterprise/auth/accept-invitation", {
-        body: JSON.stringify({
-          acceptanceCode: "INVITEC7F2",
-          deviceName: "Managed MacBook Pro",
-          invitationId: "invitation_teacher_001",
-          sessionToken: "should_not_cross_boundary"
+    for (const requestBody of [
+      {
+        acceptanceCode: workerInvitationAcceptanceCode,
+        deviceName: "Managed MacBook Pro",
+        invitationId: "invitation_teacher_001",
+        sessionToken: "should_not_cross_boundary"
+      },
+      {
+        acceptanceCode: "0000AAAA",
+        deviceName: "Managed MacBook Pro",
+        invitationId: "invitation_teacher_001"
+      }
+    ]) {
+      const createPostgresClient = vi.fn();
+      const worker = createApiWorkerApp({
+        createPostgresClient: createPostgresClient as never
+      });
+      const response = await worker.fetch(
+        new Request("https://api.digentra.example/api/enterprise/auth/accept-invitation", {
+          body: JSON.stringify(requestBody),
+          headers: {
+            "Content-Type": "application/json",
+            "X-Digentra-Tenant-Id": "tenant_northview"
+          },
+          method: "POST"
         }),
-        headers: {
-          "Content-Type": "application/json",
-          "X-Digentra-Tenant-Id": "tenant_northview"
-        },
-        method: "POST"
-      }),
-      invitationAcceptWritePreviewEnv(),
-      context()
-    );
-    const body = await response.json();
+        invitationAcceptWritePreviewEnv(),
+        context()
+      );
+      const body = await response.json();
 
-    expect(response.status).toBe(400);
-    expect(body).toEqual({
-      error: "invalid_request_body",
-      success: false
-    });
-    expect(createPostgresClient).not.toHaveBeenCalled();
+      expect(response.status).toBe(400);
+      expect(body).toEqual({
+        error: "invalid_request_body",
+        success: false
+      });
+      expect(createPostgresClient).not.toHaveBeenCalled();
+    }
   });
 
   it("accepts Worker invitations through Hyperdrive with session hash authority, cookie, snapshot, and sealed audit", async () => {
@@ -40625,7 +40724,7 @@ describe("Cloudflare API Worker", () => {
           },
           name: "Ava Teacher",
           roles: ["teacher", "reviewer"],
-          token_preview: "INVITEC7F2"
+          token_preview: workerInvitationAcceptanceCodeDigest
         })
       ],
       invitationAcceptStaffRows: [acceptedStaffRow],
@@ -40701,12 +40800,14 @@ describe("Cloudflare API Worker", () => {
     const response = await worker.fetch(
       new Request("https://api.digentra.example/api/enterprise/auth/accept-invitation", {
         body: JSON.stringify({
-          acceptanceCode: "invitec7f2",
+          acceptanceCode: workerInvitationAcceptanceCode,
           deviceName: "Managed MacBook Pro",
           invitationId: "invitation_teacher_001"
         }),
         headers: {
+          "CF-Connecting-IP": "203.0.113.71",
           "Content-Type": "application/json",
+          "Idempotency-Key": "invitation-accept:integration:success",
           "User-Agent": "unit-invitation-accept",
           "X-Digentra-Request-Id": "req_invitation_accept_001",
           "X-Digentra-Tenant-Id": "tenant_northview"
@@ -40719,11 +40820,8 @@ describe("Cloudflare API Worker", () => {
     const body = await response.json() as {
       auth: {
         session: Record<string, unknown>;
-        sessionToken: string;
+        sessionToken?: string;
         snapshot: Record<string, unknown>;
-      };
-      result: {
-        invitation: Record<string, unknown>;
       };
       success: boolean;
     };
@@ -40748,28 +40846,22 @@ describe("Cloudflare API Worker", () => {
 
     expect(response.status).toBe(200);
     expect(body.success).toBe(true);
-    expect(body.auth.sessionToken).toMatch(/^dst1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
+    expect(body.auth).not.toHaveProperty("sessionToken");
     expect(body.auth.session).toMatchObject({
       deviceName: "Managed MacBook Pro",
       status: "active",
       tenantId: "tenant_northview",
       userId: "teacher_northview_001"
     });
-    expect(body.result.invitation).toMatchObject({
-      acceptedAt: now,
-      acceptedByUserId: "teacher_northview_001",
-      email: "teacher@northview.edu",
-      id: "invitation_teacher_001",
-      roles: ["teacher", "reviewer"],
-      status: "accepted",
-      tenantId: "tenant_northview"
-    });
+    expect(body).not.toHaveProperty("result");
     expect(body.auth.snapshot).toMatchObject({
       tenant: {
         id: "tenant_northview"
       }
     });
-    expect(cookie).toContain("__Host-digentra-enterprise-session-token=");
+    expect(cookie).toMatch(
+      /__Host-digentra-enterprise-session-token=dst1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+;/
+    );
     expect(cookie).toContain("HttpOnly");
     expect(cookie).toContain("Secure");
     expect(cookie).toContain("SameSite=Strict");
@@ -40809,13 +40901,14 @@ describe("Cloudflare API Worker", () => {
       staffUuid,
       expect.stringMatching(/^session_\d+_[a-f0-9]{8}$/),
       "Managed MacBook Pro",
-      "0.0.0.0",
+      "203.0.113.71",
       "unit-invitation-accept",
       now,
       expectedSessionExpiresAt,
       expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
       {
         deviceTrustLevel: "managed",
+        invitationId: "invitation_teacher_001",
         legacyId: expect.stringMatching(/^session_\d+_[a-f0-9]{8}$/),
         reauthRequiredAt: expectedReauthRequiredAt,
         roles: ["teacher", "reviewer"],
@@ -40845,12 +40938,12 @@ describe("Cloudflare API Worker", () => {
     expect(snapshotClient.end).toHaveBeenCalledOnce();
   });
 
-  it("rolls back Worker invitation acceptance when the acceptance code is wrong", async () => {
+  it("commits the Worker invitation failure budget without creating a session when the code is wrong", async () => {
     const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
     const fakeClient = fakePostgresClient({
       invitationAcceptRows: [
         snapshotInvitationCoreRow({
-          token_preview: "INVITEC7F2"
+          token_preview: workerInvitationAcceptanceCodeDigest
         })
       ]
     });
@@ -40861,12 +40954,14 @@ describe("Cloudflare API Worker", () => {
     const response = await worker.fetch(
       new Request("https://api.digentra.example/api/enterprise/auth/accept-invitation", {
         body: JSON.stringify({
-          acceptanceCode: "wrongc7f2",
+          acceptanceCode: "FFEEDDCCBBAA99887766554433221100",
           deviceName: "Managed MacBook Pro",
           invitationId: "invitation_teacher_001"
         }),
         headers: {
+          "CF-Connecting-IP": "203.0.113.71",
           "Content-Type": "application/json",
+          "Idempotency-Key": "invitation-accept:integration:wrong-code",
           "X-Digentra-Tenant-Id": "tenant_northview"
         },
         method: "POST"
@@ -40886,8 +40981,13 @@ describe("Cloudflare API Worker", () => {
       text: "SELECT set_config('app.tenant_id', $1, true)",
       values: [expectedTenantUuid]
     });
-    expect(sql).toContain("ROLLBACK");
-    expect(sql).not.toContain("COMMIT");
+    expect(sql).toContain("COMMIT");
+    expect(sql).not.toContain("ROLLBACK");
+    expect(
+      fakeClient.calls.filter((call) =>
+        call.text.includes("INSERT INTO enterprise_rate_limit_counters")
+      )
+    ).toHaveLength(2);
     expect(sql.some((statement) => statement.includes("enterprise_invitation_accept_user_upsert"))).toBe(false);
     expect(sql.some((statement) => statement.includes("enterprise_invitation_accept_session_insert"))).toBe(false);
     expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(false);
@@ -40899,7 +40999,7 @@ describe("Cloudflare API Worker", () => {
       invitationAcceptRows: [
         snapshotInvitationCoreRow({
           expires_at: new Date("2026-06-24T19:30:00.000Z"),
-          token_preview: "INVITEC7F2"
+          token_preview: workerInvitationAcceptanceCodeDigest
         })
       ]
     });
@@ -40910,12 +41010,14 @@ describe("Cloudflare API Worker", () => {
     const response = await worker.fetch(
       new Request("https://api.digentra.example/api/enterprise/auth/accept-invitation", {
         body: JSON.stringify({
-          acceptanceCode: "INVITEC7F2",
+          acceptanceCode: workerInvitationAcceptanceCode,
           deviceName: "Managed MacBook Pro",
           invitationId: "invitation_teacher_001"
         }),
         headers: {
+          "CF-Connecting-IP": "203.0.113.71",
           "Content-Type": "application/json",
+          "Idempotency-Key": "invitation-accept:integration:expired",
           "X-Digentra-Tenant-Id": "tenant_northview"
         },
         method: "POST"
@@ -40955,7 +41057,7 @@ describe("Cloudflare API Worker", () => {
         snapshotInvitationCoreRow({
           email: "teacher@northview.edu",
           roles: ["teacher"],
-          token_preview: "INVITEC7F2"
+          token_preview: workerInvitationAcceptanceCodeDigest
         })
       ],
       invitationAcceptStaffRows: [
@@ -40973,12 +41075,14 @@ describe("Cloudflare API Worker", () => {
     const response = await worker.fetch(
       new Request("https://api.digentra.example/api/enterprise/auth/accept-invitation", {
         body: JSON.stringify({
-          acceptanceCode: "INVITEC7F2",
+          acceptanceCode: workerInvitationAcceptanceCode,
           deviceName: "Managed MacBook Pro",
           invitationId: "invitation_teacher_001"
         }),
         headers: {
+          "CF-Connecting-IP": "203.0.113.71",
           "Content-Type": "application/json",
+          "Idempotency-Key": "invitation-accept:integration:session-failure",
           "X-Digentra-Request-Id": "req_invitation_accept_failure",
           "X-Digentra-Tenant-Id": "tenant_northview"
         },
@@ -41012,7 +41116,7 @@ describe("Cloudflare API Worker", () => {
         snapshotInvitationCoreRow({
           email: "teacher@northview.edu",
           roles: ["teacher"],
-          token_preview: "INVITEC7F2"
+          token_preview: workerInvitationAcceptanceCodeDigest
         })
       ],
       invitationAcceptStaffRows: [
@@ -41031,12 +41135,14 @@ describe("Cloudflare API Worker", () => {
     const response = await worker.fetch(
       new Request("https://api.digentra.example/api/enterprise/auth/accept-invitation", {
         body: JSON.stringify({
-          acceptanceCode: "INVITEC7F2",
+          acceptanceCode: workerInvitationAcceptanceCode,
           deviceName: "Managed MacBook Pro",
           invitationId: "invitation_teacher_001"
         }),
         headers: {
+          "CF-Connecting-IP": "203.0.113.71",
           "Content-Type": "application/json",
+          "Idempotency-Key": "invitation-accept:integration:session-audit-failure",
           "X-Digentra-Request-Id": "req_invitation_accept_session_audit_failure",
           "X-Digentra-Tenant-Id": "tenant_northview"
         },
@@ -41075,7 +41181,7 @@ describe("Cloudflare API Worker", () => {
         snapshotInvitationCoreRow({
           email: "teacher@northview.edu",
           roles: ["teacher"],
-          token_preview: "INVITEC7F2"
+          token_preview: workerInvitationAcceptanceCodeDigest
         })
       ],
       invitationAcceptStaffRows: [
@@ -41094,12 +41200,14 @@ describe("Cloudflare API Worker", () => {
     const response = await worker.fetch(
       new Request("https://api.digentra.example/api/enterprise/auth/accept-invitation", {
         body: JSON.stringify({
-          acceptanceCode: "INVITEC7F2",
+          acceptanceCode: workerInvitationAcceptanceCode,
           deviceName: "Managed MacBook Pro",
           invitationId: "invitation_teacher_001"
         }),
         headers: {
+          "CF-Connecting-IP": "203.0.113.71",
           "Content-Type": "application/json",
+          "Idempotency-Key": "invitation-accept:integration:invitation-audit-failure",
           "X-Digentra-Request-Id": "req_invitation_accept_audit_failure",
           "X-Digentra-Tenant-Id": "tenant_northview"
         },

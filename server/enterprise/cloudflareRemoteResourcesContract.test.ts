@@ -429,6 +429,138 @@ export function workerAppRateLimitStoreFor(env: object, isProduction: boolean): 
 }
 `;
 
+const enterpriseSecretTextRedactionSource = `
+export function redactEnterpriseKnownCredentialText(
+  value: string,
+  replacement: string
+): string {
+  return value.includes("secret") ? replacement : value;
+}
+`;
+
+const modularRequestObservationSource = [
+  'import { redactEnterpriseKnownCredentialText } from "../../src/features/enterprise/enterpriseSecretTextRedaction";',
+  'export const workerPreRoutingObservationRouteId = "/[pre-routing]";',
+  'export const workerUnmatchedObservationRouteId = "/[unmatched]";',
+  'const workerObservationRouteTemplatePattern = /^\\/[A-Za-z0-9._~/:*-]{0,239}$/;',
+  'const workerObservationSensitiveRoutePattern = /(?:sk-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,}|ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9]{16,}_[A-Za-z0-9_]{20,}|(?:AKIA|ASIA)[0-9A-Z]{16})/i;',
+  'const workerObservationRedactionSentinel = "[digentra-observation-route-redacted]";',
+  'export type WorkerRequestObservationConfig = { releaseChannel: string };',
+  'export type WorkerRequestObservationContext = { waitUntil(promise: Promise<unknown>): void };',
+  'export function workerObservationRouteId(routeTemplate: string | undefined): string {',
+  '  const candidate = routeTemplate?.trim() ?? "";',
+  '  if (candidate === workerPreRoutingObservationRouteId || candidate === workerUnmatchedObservationRouteId) {',
+  '    return candidate;',
+  '  }',
+  '  return candidate && workerObservationRouteTemplatePattern.test(candidate) &&',
+  '    !workerObservationSensitiveRoutePattern.test(candidate) &&',
+  '    redactEnterpriseKnownCredentialText(candidate, workerObservationRedactionSentinel) === candidate',
+  '    ? candidate : workerUnmatchedObservationRouteId;',
+  '}',
+  'export function scheduleRequestObservation(input: {',
+  '  config: WorkerRequestObservationConfig;',
+  '  context: WorkerRequestObservationContext;',
+  '  method: string;',
+  '  requestId: string;',
+  '  routeTemplate?: string;',
+  '  serviceName: string;',
+  '  startedAt: number;',
+  '  status: number;',
+  '}): void {',
+  '  input.context.waitUntil(',
+  '    Promise.resolve().then(() => {',
+  '      console.info(JSON.stringify({',
+  '        durationMs: Math.max(0, Date.now() - input.startedAt),',
+  '        identityContext: "enterprise_audit_log",',
+  '        level: "info",',
+  '        method: input.method.trim().toUpperCase(),',
+  '        path: workerObservationRouteId(input.routeTemplate),',
+  '        releaseChannel: input.config.releaseChannel,',
+  '        requestId: input.requestId,',
+  '        service: input.serviceName,',
+  '        status: input.status,',
+  '        timestamp: new Date().toISOString()',
+  '      }));',
+  '    })',
+  '  );',
+  '}',
+  ''
+].join("\n");
+
+const modularResponsePrimitivesSource = replaceBetween(
+  responsePrimitivesSource.replace(
+    'export const defaultCorsHeaders = ["Authorization", "Content-Type"];',
+    'export const defaultWorkerHstsMaxAge = "63072000";\n' +
+      'export const defaultCorsHeaders = ["Authorization", "Content-Type"];'
+  ),
+  "export function applyEnterpriseHeaders",
+  "export function safeJson",
+  [
+    'export function applyWorkerSecurityHeaders(response: Response, frameAncestors = "\\\'none\\\'"): void {',
+    '  response.headers.set("Cache-Control", "no-store");',
+    '  response.headers.set("Content-Security-Policy", `frame-ancestors ${frameAncestors}; object-src \'none\'`);',
+    '  response.headers.set("Cross-Origin-Opener-Policy", "same-origin");',
+    '  response.headers.set("Cross-Origin-Resource-Policy", "cross-origin");',
+    '  response.headers.set("Origin-Agent-Cluster", "?1");',
+    '  response.headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");',
+    '  response.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");',
+    '  response.headers.set("X-Content-Type-Options", "nosniff");',
+    '  response.headers.set("X-Frame-Options", "DENY");',
+    '  response.headers.set("X-Permitted-Cross-Domain-Policies", "none");',
+    '  response.headers.set("X-XSS-Protection", "0");',
+    '}',
+    'export function applyWorkerHstsHeader(response: Response, maxAge = defaultWorkerHstsMaxAge): void {',
+    '  response.headers.set("Strict-Transport-Security", `max-age=${maxAge}; includeSubDomains; preload`);',
+    '}',
+    'export function applyEnterpriseHeaders(',
+    '  response: Response,',
+    '  config: WorkerEnterpriseHeaderConfig,',
+    '  requestId: string',
+    '): void {',
+    '  applyWorkerSecurityHeaders(response, config.frameAncestors);',
+    '  response.headers.set("X-Digentra-Edge", "cloudflare-workers");',
+    '  response.headers.set("X-Digentra-Edge-Deployment", config.deploymentId);',
+    '  response.headers.set("X-Digentra-Edge-Release-Channel", config.releaseChannel);',
+    '  response.headers.set("X-Digentra-Edge-Security-Policy", config.securityPolicyId);',
+    '  response.headers.set("X-Digentra-Request-Id", requestId);',
+    '  if (config.isProduction) {',
+    '    applyWorkerHstsHeader(response, config.hstsMaxAge);',
+    '  }',
+    '}',
+    ''
+  ].join("\n")
+);
+
+const modularApiWorkerSource = replaceBetween(
+  apiWorkerSource.replace(
+    'import { applyEnterpriseHeaders, safeJson } from "./api-worker/responsePrimitives";',
+    'import { applyEnterpriseHeaders, safeJson } from "./api-worker/responsePrimitives";\n' +
+      'import { scheduleRequestObservation, workerPreRoutingObservationRouteId } from "./api-worker/requestObservation";'
+  ),
+  "function scheduleRequestObservation",
+  "function retryQueueMessage",
+  ""
+).replace(
+  [
+    "    config: input.config,",
+    "    context: input.context,",
+    "    path: new URL(input.request.url).pathname,",
+    "    requestId: input.requestId,",
+    "    startedAt: input.startedAt,",
+    "    status: response.status"
+  ].join("\n"),
+  [
+    "    config: input.config,",
+    "    context: input.context,",
+    "    method: input.request.method,",
+    "    requestId: input.requestId,",
+    "    routeTemplate: workerPreRoutingObservationRouteId,",
+    "    serviceName,",
+    "    startedAt: input.startedAt,",
+    "    status: response.status"
+  ].join("\n")
+);
+
 function bundleSourcesFor(
   extraSources: BundleRuntimeSource[] = [],
   workerSource = apiWorkerSource
@@ -441,6 +573,26 @@ function bundleSourcesFor(
     { path: "cloudflare/api-worker/responsePrimitives.ts", source: responsePrimitivesSource },
     { path: "cloudflare/api-worker/configPrimitives.ts", source: configPrimitivesSource },
     ...extraSources
+  ];
+}
+
+function modularBundleSourcesFor(
+  workerSource = modularApiWorkerSource,
+  observationSource = modularRequestObservationSource,
+  responseSource = modularResponsePrimitivesSource
+): BundleRuntimeSource[] {
+  return [
+    { path: "cloudflare/api-worker.ts", source: workerSource },
+    { path: "cloudflare/api-worker/runtimeGuards.ts", source: runtimeGuardsSource },
+    { path: "cloudflare/api-worker/workerConfig.ts", source: workerConfigSource },
+    { path: "cloudflare/api-worker/requestPrimitives.ts", source: requestPrimitivesSource },
+    { path: "cloudflare/api-worker/requestObservation.ts", source: observationSource },
+    { path: "cloudflare/api-worker/responsePrimitives.ts", source: responseSource },
+    { path: "cloudflare/api-worker/configPrimitives.ts", source: configPrimitivesSource },
+    {
+      path: "src/features/enterprise/enterpriseSecretTextRedaction.ts",
+      source: enterpriseSecretTextRedactionSource
+    }
   ];
 }
 
@@ -482,6 +634,98 @@ describe("cloudflare remote-resource secret ownership", () => {
       "cloudflare/api-worker/runtimeGuards.ts",
       "cloudflare/api-worker/workerConfig.ts"
     ]);
+  });
+
+  it("accepts independently owned response and request-observation modules", () => {
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      modularApiWorkerSource,
+      runtimeGuardsSource,
+      workerConfigSource,
+      modularResponsePrimitivesSource,
+      configPrimitivesSource,
+      modularBundleSourcesFor()
+    );
+
+    expect(result).toMatchObject({
+      name: "cloudflare-worker-secret-config-contract",
+      status: "passed"
+    });
+    expect(wiringFlag(result, "httpHeaderOwnerValid")).toBe(true);
+    expect(wiringFlag(result, "httpObservationOwnerValid")).toBe(true);
+    expect(wiringDetail(result, "bundleImportGraphSourceCount")).toBe(8);
+  });
+
+  it("rejects raw request URLs substituted for the pre-routing observation identity", () => {
+    const worker = modularApiWorkerSource.replace(
+      "routeTemplate: workerPreRoutingObservationRouteId",
+      "routeTemplate: new URL(input.request.url).pathname"
+    );
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      worker,
+      runtimeGuardsSource,
+      workerConfigSource,
+      modularResponsePrimitivesSource,
+      configPrimitivesSource,
+      modularBundleSourcesFor(worker)
+    );
+
+    expect(result.status).toBe("failed");
+    expect(wiringFlag(result, "httpObservationOwnerValid")).toBe(true);
+    expect(wiringFlag(result, "httpFinalizedResponseOwnerValid")).toBe(false);
+  });
+
+  it("rejects a no-op independently owned request-observation module", () => {
+    const observationOwnerIndex = modularRequestObservationSource.indexOf(
+      "export function scheduleRequestObservation"
+    );
+    expect(observationOwnerIndex).toBeGreaterThanOrEqual(0);
+    const observation = modularRequestObservationSource.slice(0, observationOwnerIndex) +
+      "export function scheduleRequestObservation(..._input: unknown[]): void {}\n";
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      modularApiWorkerSource,
+      runtimeGuardsSource,
+      workerConfigSource,
+      modularResponsePrimitivesSource,
+      configPrimitivesSource,
+      modularBundleSourcesFor(modularApiWorkerSource, observation)
+    );
+
+    expect(result.status).toBe("failed");
+    expect(wiringFlag(result, "httpObservationOwnerValid")).toBe(false);
+  });
+
+  it.each([
+    [
+      "baseline security headers",
+      "  applyWorkerSecurityHeaders(response, config.frameAncestors);",
+      "  void response;"
+    ],
+    [
+      "production HSTS",
+      "    applyWorkerHstsHeader(response, config.hstsMaxAge);",
+      "    void response;"
+    ]
+  ])("rejects loss of modular %s delegation", (_surface, target, replacement) => {
+    const response = modularResponsePrimitivesSource.replace(target, replacement);
+    const result = checkSecretOwnership(
+      apiConfig,
+      edgeConfig,
+      modularApiWorkerSource,
+      runtimeGuardsSource,
+      workerConfigSource,
+      response,
+      configPrimitivesSource,
+      modularBundleSourcesFor(modularApiWorkerSource, modularRequestObservationSource, response)
+    );
+
+    expect(result.status).toBe("failed");
+    expect(wiringFlag(result, "httpHeaderOwnerValid")).toBe(false);
   });
 
   it("rejects monolith token padding when runtime guards do not own forbidden bindings", () => {

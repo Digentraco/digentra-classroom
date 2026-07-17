@@ -1,8 +1,10 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { secureHeaders } from "hono/secure-headers";
+import { routePath } from "hono/route";
 import { Client } from "pg";
 import type { QueryResultRow } from "pg";
+import { booleanValue, enterpriseInvitationAcceptanceCodeRegex, enterpriseInvitationRoleValues } from "./api-worker/platform/shared-contracts";
 import { registerWorkerAccessReviewCompletionWriteRoutes } from "./api-worker/accessReviewCompletionWriteRoutes";
 import { accessReviewCompletionInputFromRequest } from "./api-worker/accessReviewCompletionPrimitives";
 import { registerWorkerAccessReviewCreationWriteRoutes } from "./api-worker/accessReviewCreationWriteRoutes";
@@ -278,6 +280,7 @@ import {
   workerLegacyIdToUuid,
   workerPathParamPattern
 } from "./api-worker/requestPrimitives";
+import { scheduleRequestObservation, workerPreRoutingObservationRouteId } from "./api-worker/requestObservation";
 import {
   loadConfig,
   type ApiWorkerBindings,
@@ -322,6 +325,7 @@ import {
 import {
   enforceWorkerAppRateLimit,
   enforceWorkerEnterpriseNetworkRateLimit,
+  enforceWorkerInvitationFailureRateLimit,
   workerTrustedNetworkPeer
 } from "./api-worker/appRateLimit";
 import { aiMediaAssetLifecycleInputFromRequest } from "./api-worker/aiMediaLifecyclePrimitives";
@@ -420,6 +424,7 @@ import {
   defaultCorsHeaders,
   safeJson
 } from "./api-worker/responsePrimitives";
+import { workerUnhandledErrorResponse } from "./api-worker/unhandledErrorResponse";
 import {
   canonicalOperationalRecordPayload,
   sha256Hex
@@ -478,6 +483,15 @@ import {
   workerSsoJwtProof,
   workerSsoNameFromPayload
 } from "./api-worker/ssoJwtPrimitives";
+import {
+  buildWorkerSsoClaimsEvaluation,
+  ssoClaimsEvaluatedAuditMetadata,
+  workerSsoAssignedRoles,
+  workerSsoDomain,
+  type WorkerEvaluateSsoClaimsInput,
+  type WorkerSsoClaimsEvaluation,
+  type WorkerSsoClaimValue
+} from "./api-worker/ssoClaimEvaluationPrimitives";
 import {
   requiredWorkerSignedWebhookHeader,
   verifyWorkerAiWebhookSignature
@@ -789,7 +803,6 @@ type WorkerSsoConfiguration = {
   enforcedForStaff: boolean;
   enforcedForStudents: boolean;
 };
-type WorkerSsoClaimValue = string | string[] | boolean | number;
 type WorkerSsoClaimMapping = ReturnType<typeof snapshotSsoClaimMappingsFromRows>[number];
 type WorkerSsoClaimMappingInput = {
   allowStudentAccess: boolean;
@@ -800,10 +813,6 @@ type WorkerSsoClaimMappingInput = {
   matchValue: string;
   organizationUnitId?: string;
   status: WorkerSsoClaimMapping["status"];
-};
-type WorkerEvaluateSsoClaimsInput = {
-  claims: Record<string, WorkerSsoClaimValue>;
-  email: string;
 };
 type WorkerCreateSsoSessionInput = WorkerEvaluateSsoClaimsInput & {
   deviceName: string;
@@ -879,17 +888,6 @@ type WorkerRunIdpDirectoryWebhookInput = {
   signature: string;
   timestamp: string;
   users: WorkerIdpDirectoryUserRow[];
-};
-type WorkerSsoClaimsEvaluation = {
-  allowed: boolean;
-  assignedRoles: EnterpriseRole[];
-  blockReason?: string;
-  email: string;
-  matchedMappingIds: string[];
-  normalizedClaims: Record<string, never>;
-  organizationUnitId?: string;
-  organizationUnitName?: string;
-  tenantId: string;
 };
 type WorkerTenantStatus = "implementation" | "active" | "suspended";
 type WorkerTenantPlan = "pilot" | "school" | "district" | "enterprise";
@@ -2853,12 +2851,9 @@ const enterprisePermissions = new Set<EnterprisePermission>([
   "branding.manage",
   "student.access"
 ]);
-const workerEnterpriseInvitationRoles = new Set<EnterpriseRole>([
-  "curriculum_lead",
-  "reviewer",
-  "school_admin",
-  "teacher"
-]);
+const workerEnterpriseInvitationRoles = new Set<EnterpriseRole>(
+  enterpriseInvitationRoleValues
+);
 const workerInvitationStaffStatuses = new Set<WorkerInvitationExistingStaff["status"]>([
   "active",
   "deprovisioned",
@@ -5920,7 +5915,10 @@ async function resolveWorkerSsoSessionInput(input: {
   parsedInput: WorkerSsoSessionRequestInput;
   request: Request;
   tenantExternalKey: string;
-}): Promise<WorkerCreateSsoSessionInput> {
+}): Promise<{
+  requestBody: WorkerCreateSsoSessionInput;
+  verifiedIdentityProofDigest: string;
+}> {
   const createSsoJwtError = (status: 401 | 503, code: string) =>
     new WorkerAuthorizationError(status, code);
   const token = workerSsoJwtBearerToken(input.request, createSsoJwtError) ??
@@ -5936,11 +5934,22 @@ async function resolveWorkerSsoSessionInput(input: {
       throw new WorkerAuthorizationError(400, "invalid_request_body");
     }
 
-    return {
+    const requestBody: WorkerCreateSsoSessionInput = {
       claims: input.parsedInput.claims,
       deviceName: input.parsedInput.deviceName,
       email: input.parsedInput.email,
       ...(input.parsedInput.name ? { name: input.parsedInput.name } : {})
+    };
+
+    return {
+      requestBody,
+      verifiedIdentityProofDigest: `sha256:${await sha256Hex(
+        canonicalOperationalRecordPayload({
+          requestBody,
+          source: "validated_nonproduction_sso_input",
+          tenantExternalKey: input.tenantExternalKey
+        })
+      )}`
     };
   }
 
@@ -5963,10 +5972,13 @@ async function resolveWorkerSsoSessionInput(input: {
   });
 
   return {
-    claims: workerSsoJwtClaimsFromPayload(payload),
-    deviceName: input.parsedInput.deviceName,
-    email,
-    ...(name ? { name } : {})
+    requestBody: {
+      claims: workerSsoJwtClaimsFromPayload(payload),
+      deviceName: input.parsedInput.deviceName,
+      email,
+      ...(name ? { name } : {})
+    },
+    verifiedIdentityProofDigest: `sha256:${await sha256Hex(token)}`
   };
 }
 
@@ -7591,9 +7603,7 @@ async function acceptEnterpriseInvitationInputFromRequest(
 
   if (
     !acceptanceCode ||
-    acceptanceCode.length < 4 ||
-    acceptanceCode.length > 40 ||
-    !/^[A-Za-z0-9_-]+$/.test(acceptanceCode)
+    !enterpriseInvitationAcceptanceCodeRegex.test(acceptanceCode)
   ) {
     throw new WorkerAuthorizationError(400, "invalid_request_body");
   }
@@ -7970,10 +7980,6 @@ async function aiProviderCredentialWriteInputFromRequest(
 
 function safeErrorType(error: unknown): string {
   return error instanceof Error && error.name ? error.name : typeof error;
-}
-
-function booleanValue(value: unknown, fallback: boolean): boolean {
-  return typeof value === "boolean" ? value : fallback;
 }
 
 function enterpriseSessionPayloadError(): Error {
@@ -20277,7 +20283,6 @@ async function evaluateWorkerAiJobGovernance(input: {
   };
 }
 
-
 function tenantSecurityPolicyUpdatedAuditMetadata(
   policy: TenantSecurityPolicy
 ): Record<string, string | number | boolean | null> {
@@ -20291,80 +20296,6 @@ function tenantSecurityPolicyUpdatedAuditMetadata(
     legalHoldReason: policy.legalHoldReason ?? null,
     requireApprovalBeforeSharing: policy.requireApprovalBeforeSharing
   };
-}
-
-
-function workerSsoDomain(value: string | undefined): string | undefined {
-  const normalized = value?.trim().toLowerCase().replace(/^@/, "");
-
-  return normalized || undefined;
-}
-
-function workerSsoClaimComparable(value: string): string {
-  return value.trim().toLowerCase();
-}
-
-function workerSsoClaimValueMatches(
-  value: WorkerSsoClaimValue | undefined,
-  matchValue: string
-): boolean {
-  if (value === undefined) {
-    return false;
-  }
-
-  const expected = workerSsoClaimComparable(matchValue);
-
-  if (Array.isArray(value)) {
-    return value.some((item) => workerSsoClaimComparable(item) === expected);
-  }
-
-  return workerSsoClaimComparable(String(value)) === expected;
-}
-
-function workerSsoAssignedRoles(
-  roles: EnterpriseRole[],
-  allowStudentAccess?: boolean
-): EnterpriseRole[] {
-  const normalizedRoles = Array.from(new Set(roles));
-
-  if (normalizedRoles.length === 0) {
-    throw new WorkerAuthorizationError(409, "sso_claim_mapping_roles_invalid");
-  }
-
-  if (normalizedRoles.includes("owner")) {
-    throw new WorkerAuthorizationError(409, "sso_claim_mapping_owner_role_invalid");
-  }
-
-  if (normalizedRoles.includes("student") && !allowStudentAccess) {
-    throw new WorkerAuthorizationError(409, "sso_claim_mapping_student_role_invalid");
-  }
-
-  return normalizedRoles;
-}
-
-function workerSsoMappingMatches(input: {
-  claims: Record<string, WorkerSsoClaimValue>;
-  email: string;
-  mapping: WorkerSsoClaimMapping;
-}): boolean {
-  if (input.mapping.status !== "enabled") {
-    return false;
-  }
-
-  if (input.mapping.matchType === "email_domain") {
-    const emailDomain = workerSsoDomain(input.email.split("@")[1]);
-
-    return Boolean(emailDomain && emailDomain === workerSsoDomain(input.mapping.matchValue));
-  }
-
-  const claimKey = input.mapping.claimKey ??
-    (input.mapping.matchType === "group" ? "groups" : undefined);
-
-  if (!claimKey) {
-    return false;
-  }
-
-  return workerSsoClaimValueMatches(input.claims[claimKey], input.mapping.matchValue);
 }
 
 async function readWorkerSsoClaimMappingsForEvaluation(input: {
@@ -20458,7 +20389,6 @@ async function resolveWorkerSsoReadinessOrganizationUnit(input: {
   };
 }
 
-
 function workerSsoConfigurationOrDefault(
   row: QueryResultRow | undefined
 ): WorkerSsoConfiguration {
@@ -20474,74 +20404,6 @@ function workerSsoConfigurationOrDefault(
   }
 }
 
-
-function buildWorkerSsoClaimsEvaluation(input: {
-  mappings: WorkerSsoClaimMapping[];
-  policy: TenantSecurityPolicy;
-  requestBody: WorkerEvaluateSsoClaimsInput;
-  tenantExternalKey: string;
-}): WorkerSsoClaimsEvaluation {
-  const emailDomain = workerSsoDomain(input.requestBody.email.split("@")[1]);
-
-  if (!emailDomain) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const allowedDomains = input.policy.allowedEmailDomains.map((domain) =>
-    domain.trim().toLowerCase()
-  );
-  const domainAllowed = allowedDomains.length === 0 || allowedDomains.includes(emailDomain);
-  const matchedMappings = domainAllowed
-    ? input.mappings.filter((mapping) =>
-        workerSsoMappingMatches({
-          claims: input.requestBody.claims,
-          email: input.requestBody.email,
-          mapping
-        })
-      )
-    : [];
-  const assignedRoles = Array.from(
-    new Set(matchedMappings.flatMap((mapping) => mapping.assignedRoles))
-  );
-  const organizationMapping = matchedMappings.find((mapping) => mapping.organizationUnitId);
-  const blockReason = !domainAllowed
-    ? "Email domain is not allowed for this tenant."
-    : !matchedMappings.length
-      ? "No enabled SSO claim mapping matched this identity."
-      : !assignedRoles.length
-        ? "Matched SSO claim mappings did not assign any roles."
-        : undefined;
-
-  return {
-    allowed: !blockReason,
-    assignedRoles,
-    ...(blockReason ? { blockReason } : {}),
-    email: input.requestBody.email,
-    matchedMappingIds: matchedMappings.map((mapping) => mapping.id),
-    normalizedClaims: {},
-    ...(organizationMapping?.organizationUnitId
-      ? { organizationUnitId: organizationMapping.organizationUnitId }
-      : {}),
-    ...(organizationMapping?.organizationUnitName
-      ? { organizationUnitName: organizationMapping.organizationUnitName }
-      : {}),
-    tenantId: input.tenantExternalKey
-  };
-}
-
-function ssoClaimsEvaluatedAuditMetadata(
-  evaluation: WorkerSsoClaimsEvaluation
-): Record<string, string | number | boolean | null> {
-  return {
-    allowed: evaluation.allowed,
-    assignedRoles: evaluation.assignedRoles.join(","),
-    blockReason: evaluation.blockReason ?? null,
-    emailDomain: workerSsoDomain(evaluation.email.split("@")[1]) ?? "unknown",
-    matchedMappingCount: evaluation.matchedMappingIds.length
-  };
-}
-
-
 function tenantPlanUpdatedAuditMetadata(
   plan: WorkerTenantPlanUpdate
 ): Record<string, string | number | boolean | null> {
@@ -20554,30 +20416,6 @@ function tenantPlanUpdatedAuditMetadata(
     studentLimit: plan.studentLimit
   };
 }
-function scheduleRequestObservation(input: {
-  config: ApiWorkerConfig;
-  context: WorkerContext;
-  path: string;
-  requestId: string;
-  startedAt: number;
-  status: number;
-}) {
-  input.context.waitUntil(
-    Promise.resolve().then(() => {
-      console.info(
-        JSON.stringify({
-          durationMs: Math.max(0, Date.now() - input.startedAt),
-          path: input.path,
-          releaseChannel: input.config.releaseChannel,
-          requestId: input.requestId,
-          service: serviceName,
-          status: input.status
-        })
-      );
-    })
-  );
-}
-
 function finalizedEarlyResponse(
   response: Response,
   input: {
@@ -20592,15 +20430,16 @@ function finalizedEarlyResponse(
   scheduleRequestObservation({
     config: input.config,
     context: input.context,
-    path: new URL(input.request.url).pathname,
+    method: input.request.method,
     requestId: input.requestId,
+    routeTemplate: workerPreRoutingObservationRouteId,
+    serviceName,
     startedAt: input.startedAt,
     status: response.status
   });
 
   return response;
 }
-
 function retryQueueMessage<T>(
   message: QueueMessageLike<T>,
   delaySeconds: number
@@ -20799,10 +20638,10 @@ const {
   enforceAppRateLimit: enforceWorkerAppRateLimit,
   timestampMs
 });
-
 const {
   claimWorkerIdempotencyKey,
   completeWorkerIdempotencyKey,
+  failWorkerIdempotencyKey,
   workerEnterpriseRequestHash,
   workerIdempotencyKeyFromRequest
 } = createIdempotency({
@@ -20812,9 +20651,6 @@ const {
     }
 
     return new WorkerAuthorizationError(status, code);
-  },
-  nowMs() {
-    return Date.now();
   },
   timestampMs
 });
@@ -20976,7 +20812,9 @@ const { createEnterpriseSsoSessionInPostgres } = createSsoSessionWriteModel({
   assertInvitationEmailDomain: assertWorkerInvitationEmailDomain,
   assertInvitationSeatCapacity: assertWorkerInvitationSeatCapacity,
   buildSsoClaimsEvaluation: buildWorkerSsoClaimsEvaluation,
+  claimWorkerIdempotencyKey,
   claimsEvaluatedAuditMetadata: ssoClaimsEvaluatedAuditMetadata,
+  completeWorkerIdempotencyKey,
   createAuthorizationError(status, code) {
     return new WorkerAuthorizationError(status, code);
   },
@@ -20999,7 +20837,8 @@ const { createEnterpriseSsoSessionInPostgres } = createSsoSessionWriteModel({
   tenantProfileFromRow: procurementTenantProfileFromRow,
   userRoleFromRow,
   userRolesDeleteSql,
-  userRolesInsertSql
+  userRolesInsertSql,
+  workerEnterpriseRequestHash
 });
 
 const {
@@ -21012,11 +20851,16 @@ const {
   assertInvitationOrganizationUnitAllowed: assertWorkerInvitationOrganizationUnitAllowed,
   assertInvitationSeatCapacity: assertWorkerInvitationSeatCapacity,
   authorizeWorkerSessionForRoute,
+  claimWorkerIdempotencyKey,
+  completeWorkerIdempotencyKey,
+  failWorkerIdempotencyKey,
   createAuthorizationError(status, code) {
     return new WorkerAuthorizationError(status, code);
   },
   emailLockSql: enterpriseInvitationCreateEmailLockSql,
   enterpriseSessionFromRow,
+  enforceInvitationFailureRateLimit: enforceWorkerInvitationFailureRateLimit,
+  enforceRateLimit: enforceWorkerEnterpriseNetworkRateLimit,
   existingStaffForUpdateSql: enterpriseInvitationExistingStaffForUpdateSql,
   existingStaffFromRow: workerInvitationExistingStaffFromRow,
   generatedInvitedTeacherExternalKey: generatedWorkerInvitedTeacherExternalKey,
@@ -21041,7 +20885,9 @@ const {
   timestampMs,
   userRoleFromRow,
   userRolesDeleteSql,
-  userRolesInsertSql
+  userRolesInsertSql,
+  workerEnterpriseRequestHash,
+  workerIdempotencyKeyFromRequest
 });
 
 const {
@@ -22242,8 +22088,10 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     scheduleRequestObservation({
       config,
       context: c.executionCtx,
-      path: new URL(c.req.url).pathname,
+      method: c.req.raw.method,
       requestId,
+      routeTemplate: routePath(c, -1),
+      serviceName,
       startedAt,
       status: c.res.status
     });
@@ -24620,29 +24468,18 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       404
     );
   });
-
   app.onError((error, c) => {
-    const requestId = c.get("requestId") ?? requestIdFor(c.req.raw);
-
-    console.error(
-      JSON.stringify({
-        error: "api_worker_unhandled_error",
-        errorType: safeErrorType(error),
-        requestId,
-        service: serviceName
-      })
-    );
-
-    return c.json(
-      {
-        error: "internal_error",
-        requestId,
-        success: false
-      },
-      500
-    );
+    return workerUnhandledErrorResponse({
+      config: c.get("config") as ApiWorkerConfig | undefined,
+      error,
+      request: c.req.raw,
+      requestId: c.get("requestId") ?? requestIdFor(c.req.raw),
+      routeTemplate: routePath(c, -1),
+      safeErrorType,
+      serviceName,
+      startedAt: c.get("startedAt") ?? Date.now()
+    });
   });
-
   return app;
 }
 
@@ -24671,7 +24508,6 @@ function createApiWorkerEntrypoint(
 }
 
 const workerEntrypoint = createApiWorkerEntrypoint();
-
 export { createApiWorkerApp, createApiWorkerEntrypoint };
 export type { AiOutboxDispatchQueueMessage, ApiWorkerBindings, PostgresClientLike };
 export default workerEntrypoint;

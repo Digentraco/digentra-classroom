@@ -120,6 +120,7 @@ type WorkerGenerateResourceInitialization =
       finalized?: false;
       governance: AiJobSubmissionGovernanceDecision;
       idempotencyRecordId: string;
+      idempotencyLeaseGeneration: string;
       jobId: string;
       modelId: string;
       providerKey: Extract<WorkerAiProviderKey, "google" | "openai">;
@@ -197,6 +198,7 @@ export type GenerateResourceWriteModelDependencies<Config> = {
   }): Promise<AiJobSubmissionIdempotencyClaim>;
   completeIdempotencyKey(input: {
     client: PostgresClientLike;
+    leaseGeneration: string;
     recordId: string;
     responseBody: Record<string, unknown>;
     responseStatus: number;
@@ -437,6 +439,7 @@ export function createGenerateResourceWriteModel<Config>(
 
           await dependencies.completeIdempotencyKey({
             client,
+            leaseGeneration: idempotencyClaim.leaseGeneration,
             recordId: idempotencyClaim.recordId,
             responseBody,
             responseStatus: 409,
@@ -526,6 +529,7 @@ export function createGenerateResourceWriteModel<Config>(
           finalized: false,
           governance,
           idempotencyRecordId: idempotencyClaim.recordId,
+          idempotencyLeaseGeneration: idempotencyClaim.leaseGeneration,
           jobId,
           modelId: input.modelId,
           providerKey: input.providerKey,
@@ -541,6 +545,7 @@ export function createGenerateResourceWriteModel<Config>(
     client: PostgresClientLike;
     error: unknown;
     idempotencyRecordId: string;
+    idempotencyLeaseGeneration: string;
     jobId: string;
     tenantUuid: string;
   }): Promise<void> {
@@ -581,6 +586,7 @@ export function createGenerateResourceWriteModel<Config>(
         ]);
         await dependencies.completeIdempotencyKey({
           client,
+          leaseGeneration: input.idempotencyLeaseGeneration,
           recordId: input.idempotencyRecordId,
           responseBody,
           responseStatus,
@@ -594,6 +600,7 @@ export function createGenerateResourceWriteModel<Config>(
     authority: WorkerSessionAuthority;
     client: PostgresClientLike;
     idempotencyRecordId: string;
+    idempotencyLeaseGeneration: string;
     jobId: string;
     modelResult: WorkerGenerateResourceTextResult;
     now: Date;
@@ -692,6 +699,7 @@ export function createGenerateResourceWriteModel<Config>(
         });
         await dependencies.completeIdempotencyKey({
           client,
+          leaseGeneration: input.idempotencyLeaseGeneration,
           recordId: input.idempotencyRecordId,
           responseBody,
           responseStatus: 200,
@@ -763,6 +771,7 @@ export function createGenerateResourceWriteModel<Config>(
           client,
           error,
           idempotencyRecordId: initialized.idempotencyRecordId,
+          idempotencyLeaseGeneration: initialized.idempotencyLeaseGeneration,
           jobId: initialized.jobId,
           tenantUuid: initialized.tenantUuid
         });
@@ -778,6 +787,7 @@ export function createGenerateResourceWriteModel<Config>(
           authority: initialized.authority,
           client,
           idempotencyRecordId: initialized.idempotencyRecordId,
+          idempotencyLeaseGeneration: initialized.idempotencyLeaseGeneration,
           jobId: initialized.jobId,
           modelResult,
           now: input.now,
@@ -792,6 +802,7 @@ export function createGenerateResourceWriteModel<Config>(
           client,
           error,
           idempotencyRecordId: initialized.idempotencyRecordId,
+          idempotencyLeaseGeneration: initialized.idempotencyLeaseGeneration,
           jobId: initialized.jobId,
           tenantUuid: initialized.tenantUuid
         });

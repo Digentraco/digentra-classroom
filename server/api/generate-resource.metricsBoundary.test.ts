@@ -52,6 +52,7 @@ const productionEnv: Record<string, string> = {
   ENTERPRISE_AI_WORKER_POLL_STALE_SECONDS: "60",
   ENTERPRISE_AI_WORKER_TENANTS: "tenant_northview",
   ENTERPRISE_AUTH_PROVIDER: "clerk",
+  ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY: fixtureCredential("invitation-recovery"),
   ENTERPRISE_INTEGRATION_ALLOWED_HOSTS: "webhooks.digentra.example",
   ENTERPRISE_METRICS_ACCESS_TOKEN: fixtureCredential("metrics"),
   ENTERPRISE_SESSION_TOKEN_AUDIENCE: "digentra-classroom-api",

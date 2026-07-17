@@ -30,6 +30,7 @@ function productionEnv(overrides: Record<string, string> = {}) {
     ENTERPRISE_AI_WORKER_TENANTS: "tenant_northview",
     ENTERPRISE_AUTH_PROVIDER: "clerk",
     ENTERPRISE_INTEGRATION_ALLOWED_HOSTS: "webhooks.digentra.example",
+    ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY: "invitation_recovery_key_12345678901234567890",
     ENTERPRISE_METRICS_ACCESS_TOKEN: "metrics_token_12345678901234567890",
     ENTERPRISE_SESSION_TOKEN_AUDIENCE: "digentra-classroom-api",
     ENTERPRISE_SESSION_TOKEN_SECRET: "session_secret_12345678901234567890",
@@ -160,6 +161,12 @@ describe("runtime config", () => {
         ENTERPRISE_SESSION_TOKEN_SECRET: "short"
       }))
     ).toThrow("ENTERPRISE_SESSION_TOKEN_SECRET must be at least 32 characters");
+
+    expect(() =>
+      loadRuntimeConfig(productionEnv({
+        ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY: ""
+      }))
+    ).toThrow("ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY is required in production");
   });
 
   it("requires the production AI worker and explicit tenant scope", () => {

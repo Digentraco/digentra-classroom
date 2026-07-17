@@ -161,16 +161,18 @@ async function generateResourceWithEnterpriseLedger(
 
 async function markIdempotencyFailure(input: {
   error: unknown;
+  leaseGeneration: string | undefined;
   recordId: string | undefined;
   tenantExternalKey: string | undefined;
 }): Promise<void> {
-  if (!input.recordId || !input.tenantExternalKey) {
+  if (!input.leaseGeneration || !input.recordId || !input.tenantExternalKey) {
     return;
   }
 
   try {
     await failEnterpriseIdempotencyKey({
       error: input.error,
+      leaseGeneration: input.leaseGeneration,
       recordId: input.recordId,
       tenantExternalKey: input.tenantExternalKey
     });
@@ -225,6 +227,7 @@ async function runIdempotentResourceGeneration(input: {
   }
 
   let idempotencyRecordId: string | undefined;
+  let idempotencyLeaseGeneration: string | undefined;
   let idempotencyTenantExternalKey: string | undefined;
   const actor = input.actor;
   const snapshot = input.snapshot;
@@ -248,6 +251,7 @@ async function runIdempotentResourceGeneration(input: {
     }
 
     idempotencyRecordId = idempotencyClaim.recordId;
+    idempotencyLeaseGeneration = idempotencyClaim.leaseGeneration;
     await enforceAiGenerationPolicyPreflight(input.requestBody, actor, snapshot);
     const resource = await generateResourceWithEnterpriseLedger(
       input.requestBody,
@@ -261,6 +265,7 @@ async function runIdempotentResourceGeneration(input: {
     };
 
     await completeEnterpriseIdempotencyKey({
+      leaseGeneration: idempotencyLeaseGeneration,
       recordId: idempotencyRecordId,
       responseBody,
       responseStatus: 200,
@@ -270,6 +275,7 @@ async function runIdempotentResourceGeneration(input: {
   } catch (error) {
     await markIdempotencyFailure({
       error,
+      leaseGeneration: idempotencyLeaseGeneration,
       recordId: idempotencyRecordId,
       tenantExternalKey: idempotencyTenantExternalKey
     });

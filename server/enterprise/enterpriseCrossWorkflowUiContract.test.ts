@@ -1,6 +1,8 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   assertCrossWorkflowUiBehaviorEvidence,
+  validateCrossWorkflowHarnessLifecycleSource,
   validateCrossWorkflowUiBehaviorEvidence
 } from "../../scripts/verify/enterprise-cross-workflow-ui-contract.mjs";
 
@@ -80,6 +82,121 @@ function validCrossWorkflowReport() {
 }
 
 describe("enterprise cross-workflow UI contract", () => {
+  it("requires exact-route readiness and owned Expo process shutdown", () => {
+    const source = readFileSync(
+      "scripts/e2e/enterprise-ui-cross-workflow-sweep.mjs",
+      "utf8"
+    );
+    const lifecycleSource = readFileSync(
+      "scripts/e2e/enterprise-child-process-lifecycle.mjs",
+      "utf8"
+    );
+
+    expect(validateCrossWorkflowHarnessLifecycleSource(source, lifecycleSource)).toEqual([]);
+  });
+
+  it.each([
+    [
+      "process-group isolation",
+      "const canSignalProcessGroup = supportsProcessGroupSignals();",
+      "const canSignalProcessGroup = false;",
+      "cross_workflow_ui_harness_process_group_isolation_missing"
+    ],
+    [
+      "exact-route readiness",
+      "  await waitForChildProcessUrl(url, web.process, { timeoutMs: 45_000 });",
+      "  void url;",
+      "cross_workflow_ui_harness_exact_route_readiness_missing"
+    ],
+    [
+      "clean Metro cache",
+      '["run", "web", "--", "--clear", "--port", String(webPort)]',
+      '["run", "web", "--", "--port", String(webPort)]',
+      "cross_workflow_ui_harness_cache_isolation_missing"
+    ],
+    [
+      "dotenv isolation",
+      '      EXPO_NO_DOTENV: "1",\n',
+      "",
+      "cross_workflow_ui_harness_dotenv_isolation_missing"
+    ],
+    [
+      "awaited shutdown",
+      "    await stopChildProcessTree(web?.process);",
+      "    stopChildProcessTree(web?.process);",
+      "cross_workflow_ui_harness_awaited_shutdown_missing"
+    ]
+  ])("rejects loss of harness %s", (_surface, target, replacement, violation) => {
+    const source = readFileSync(
+      "scripts/e2e/enterprise-ui-cross-workflow-sweep.mjs",
+      "utf8"
+    );
+    const lifecycleSource = readFileSync(
+      "scripts/e2e/enterprise-child-process-lifecycle.mjs",
+      "utf8"
+    );
+    expect(source).toContain(target);
+
+    expect(
+      validateCrossWorkflowHarnessLifecycleSource(
+        source.replace(target, replacement),
+        lifecycleSource
+      )
+    ).toContain(violation);
+  });
+
+  it("rejects a shared child lifecycle helper that loses forced process-tree shutdown", () => {
+    const source = readFileSync(
+      "scripts/e2e/enterprise-ui-cross-workflow-sweep.mjs",
+      "utf8"
+    );
+    const lifecycleSource = readFileSync(
+      "scripts/e2e/enterprise-child-process-lifecycle.mjs",
+      "utf8"
+    );
+    const forcedShutdown = 'signalChildProcessTree(child, "SIGKILL", {';
+    expect(lifecycleSource).toContain(forcedShutdown);
+
+    expect(
+      validateCrossWorkflowHarnessLifecycleSource(
+        source,
+        lifecycleSource.replace(forcedShutdown, "void child;")
+      )
+    ).toContain("cross_workflow_ui_harness_process_group_isolation_missing");
+  });
+
+  it.each([
+    [
+      "abortable readiness",
+      "const controller = new AbortController();"
+    ],
+    [
+      "post-kill exit wait",
+      'child.once("close", finish);'
+    ],
+    [
+      "bounded terminal failure",
+      'fail(new Error(`${label} did not exit after SIGKILL.`));'
+    ]
+  ])("rejects a shared child lifecycle helper that loses %s", (_surface, target) => {
+    const source = readFileSync(
+      "scripts/e2e/enterprise-ui-cross-workflow-sweep.mjs",
+      "utf8"
+    );
+    const lifecycleSource = readFileSync(
+      "scripts/e2e/enterprise-child-process-lifecycle.mjs",
+      "utf8"
+    );
+    expect(lifecycleSource).toContain(target);
+
+    expect(
+      validateCrossWorkflowHarnessLifecycleSource(
+        source,
+        lifecycleSource.replace(target, "void 0;")
+      )
+    ).toContain("cross_workflow_ui_harness_process_group_isolation_missing");
+  });
+
   it("accepts runtime cross-workflow browser evidence", () => {
     expect(() =>
       assertCrossWorkflowUiBehaviorEvidence(validCrossWorkflowReport(), {

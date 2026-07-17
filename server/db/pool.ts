@@ -94,7 +94,9 @@ export async function withPostgresClient<T>(
 }
 
 async function runPostgresTransaction<T>(
-  beginStatement: "BEGIN" | "BEGIN READ ONLY",
+  beginStatement:
+    | "BEGIN"
+    | "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
   callback: (client: PoolClient) => Promise<T>,
   pool?: Pool
 ): Promise<T> {
@@ -134,5 +136,9 @@ export async function withPostgresReadTransaction<T>(
   callback: (client: PoolClient) => Promise<T>,
   pool?: Pool
 ): Promise<T> {
-  return runPostgresTransaction("BEGIN READ ONLY", callback, pool);
+  return runPostgresTransaction(
+    "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
+    callback,
+    pool
+  );
 }

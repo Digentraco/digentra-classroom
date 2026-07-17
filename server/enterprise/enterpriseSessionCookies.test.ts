@@ -37,7 +37,8 @@ describe("enterprise session cookies", () => {
 
     setEnterpriseSessionTokenCookie(response, {
       session: {
-        expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString()
+        expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+        status: "active"
       },
       sessionToken: "dst1.cookie-proof-token"
     } as never);
@@ -51,6 +52,33 @@ describe("enterprise session cookies", () => {
     expect(setCookie).toContain("Path=/");
     expect(setCookie).toMatch(/Max-Age=\d+/);
     expect(setCookie).not.toMatch(/;\s*Domain=/i);
+  });
+
+  it("fails closed instead of silently omitting invalid issued credentials", () => {
+    const now = Date.now();
+
+    for (const auth of [
+      {
+        session: { expiresAt: new Date(now + 60_000).toISOString(), status: "active" },
+        sessionToken: ""
+      },
+      {
+        session: { expiresAt: "not-a-date", status: "active" },
+        sessionToken: "dst1.invalid-expiry-token"
+      },
+      {
+        session: { expiresAt: new Date(now - 1).toISOString(), status: "active" },
+        sessionToken: "dst1.expired-session-token"
+      },
+      {
+        session: { expiresAt: new Date(now + 60_000).toISOString(), status: "revoked" },
+        sessionToken: "dst1.revoked-session-token"
+      }
+    ]) {
+      expect(() =>
+        setEnterpriseSessionTokenCookie(responseMock().response, auth as never)
+      ).toThrow("Enterprise session credential delivery invariant failed.");
+    }
   });
 
   it("parses encoded session proofs from the cookie header", () => {

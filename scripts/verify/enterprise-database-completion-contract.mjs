@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { buildEnvFileRuntimeEnv, loadEnvFile } from "../dev/run-with-env-file.mjs";
+import { buildLocalPostgresEnv } from "../dev/run-with-local-postgres-env.mjs";
 import { buildReleaseProvenance } from "../lib/releaseProvenance.mjs";
 
 const rootDir = process.cwd();
@@ -11,6 +12,9 @@ const reportPath = path.join(rootDir, "work", "enterprise-database-completion-re
 export const databaseCompletionBehaviorTestFiles = [
   "server/db/verifyEnterpriseDatabase.test.ts",
   "server/db/enterpriseDatabaseCompletionContract.test.ts",
+  "server/db/enterpriseIdentityAuthRaceVerifier.test.ts",
+  "server/db/enterpriseIdentityAuthRaceContract.test.ts",
+  "server/db/legacyInvitationCredentialCutoverVerifier.test.ts",
   "server/enterprise/enterpriseApprovalValidation.test.ts",
   "server/enterprise/enterpriseAiPolicyPreflightValidation.test.ts",
   "server/enterprise/enterpriseAiSafetyValidation.test.ts",
@@ -41,6 +45,8 @@ export const databaseCompletionBehaviorTestFiles = [
   "server/enterprise/enterpriseTemplateValidation.test.ts",
   "server/enterprise/enterpriseSessionTokens.test.ts",
   "server/enterprise/enterpriseSmokeUtilsProcessLifecycle.test.ts",
+  "server/enterprise/enterpriseE2eChildProcessLifecycle.test.ts",
+  "server/enterprise/enterpriseNodeRuntimeContract.test.ts",
   "server/enterprise/authorization.test.ts",
   "server/enterprise/enterpriseRepositoryKernelPostgresAuthority.test.ts"
 ];
@@ -125,6 +131,7 @@ export const observabilityEvidenceBehaviorTestFiles = [
 ];
 
 export const databaseCompletionPackageScriptEvidence = Object.freeze({
+  enterpriseNodeRuntime: "verify:enterprise-node-runtime",
   webUiReadModelSmoke: "test:e2e:enterprise-ui",
   enterpriseWorkerRuntimeBrowser: "test:e2e:enterprise-worker-runtime",
   webUiCrossWorkflow: "test:e2e:enterprise-ui-cross-workflow",
@@ -147,6 +154,7 @@ export const databaseCompletionPackageScriptEvidence = Object.freeze({
   enterpriseObjectAuthorization: "verify:enterprise-object-auth",
   enterpriseWebhookReplay: "verify:enterprise-webhook-replay",
   enterpriseIdempotencyKeys: "verify:enterprise-idempotency-keys",
+  enterpriseIdentityAuthRace: "verify:enterprise-identity-auth-race",
   enterpriseProviderCredentialRotation: "verify:enterprise-provider-credential-rotation",
   enterpriseIntegrationAllowlist: "verify:enterprise-integration-allowlist",
   enterpriseOutboxWebhookSigning: "verify:enterprise-outbox-webhook-signing",
@@ -201,6 +209,8 @@ export const databaseCompletionNamedBehaviorEvidence = Object.freeze({
 });
 
 export const requiredFiles = [
+  ".node-version",
+  "mise.toml",
   "server/db/config.ts",
   "server/db/config.test.ts",
   "server/db/migrate.ts",
@@ -311,6 +321,21 @@ export const requiredFiles = [
   "server/db/migrations/113_idp_directory_webhook_secret_authority.sql",
   "server/db/migrations/114_idp_directory_webhook_secret_grant_reconciliation.sql",
   "server/db/migrations/115_backup_role_rls_policy_reconciliation.sql",
+  "server/db/migrations/116_invitation_acceptance_code_digest.sql",
+  "server/db/migrations/117_invitation_creation_credential_recovery.sql",
+  "server/db/migrations/118_revoke_legacy_pending_invitation_credentials.sql",
+  "server/db/migrations/119_runtime_role_user_roles_row_lock_grant.sql",
+  "server/db/migrations/120_repair_legacy_pending_invitation_credential_revocation.sql",
+  "server/db/migrations/121_api_idempotency_lease_generation.sql",
+  "server/db/migrations/122_sso_session_credential_recovery.sql",
+  "server/db/ssoSessionCredentialRecoveryMigration.test.ts",
+  "server/db/enterpriseIdentityAuthRaceVerifier.ts",
+  "server/db/enterpriseIdentityAuthRaceVerifier.test.ts",
+  "server/db/enterpriseIdentityAuthRaceContract.test.ts",
+  "server/db/legacyInvitationCredentialCutoverVerifier.ts",
+  "server/db/legacyInvitationCredentialCutoverVerifier.test.ts",
+  "scripts/verify/checks/enterprise-identity-auth-race.mjs",
+  "scripts/verify/enterprise-identity-auth-race-contract.mjs",
   "server/db/foreignKeyIndexCoverage.ts",
   "server/db/foreignKeyIndexCoverage.test.ts",
   "server/db/production-role-bootstrap.sql",
@@ -430,6 +455,8 @@ export const requiredFiles = [
   "scripts/db/backfillOperationalRecordPayloadDigests.ts",
   "scripts/db/pruneApiIdempotencyKeys.ts",
   "scripts/e2e/enterprise-ui-read-model-smoke.mjs",
+  "scripts/e2e/enterprise-child-process-lifecycle.mjs",
+  "scripts/verify/enterprise-node-runtime-contract.mjs",
   "scripts/verify/enterprise-database-promotion-evidence-contract.mjs",
   "scripts/verify/enterprise-database-provider-recovery-evidence-contract.mjs",
   "scripts/verify/enterprise-database-credential-isolation-evidence-contract.mjs",
@@ -460,6 +487,184 @@ export const requiredFiles = [
 
 export const sourceContracts = [
   {
+    file: "server/db/migrations/116_invitation_acceptance_code_digest.sql",
+    title: "Invitation acceptance credentials are irreversibly reduced to validated SHA-256 authorities",
+    checks: [
+      {
+        name: "invitation-acceptance-code-digest-authority",
+        tokens: [
+          "ALTER TABLE enterprise_invitations NO FORCE ROW LEVEL SECURITY",
+          "UPDATE enterprise_invitations",
+          "encode(digest(upper(btrim(token_preview)), 'sha256'), 'hex')",
+          "ALTER TABLE enterprise_invitations FORCE ROW LEVEL SECURITY",
+          "ADD CONSTRAINT enterprise_invitations_token_preview_digest_check",
+          "CHECK (token_preview ~ '^sha256:[0-9a-f]{64}$') NOT VALID",
+          "VALIDATE CONSTRAINT enterprise_invitations_token_preview_digest_check",
+          "plaintext invitation acceptance codes cannot be restored from digests"
+        ],
+        forbiddenTokens: [
+          "-- migrate:no-transaction",
+          "SET token_preview = btrim(token_preview)",
+          "DROP CONSTRAINT IF EXISTS enterprise_invitations_token_preview_digest_check"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/db/migrations/118_revoke_legacy_pending_invitation_credentials.sql",
+    title: "Legacy low-entropy pending invitation credentials are revoked by an append-only cutover",
+    checks: [
+      {
+        name: "legacy-pending-invitation-credential-revocation",
+        tokens: [
+          "UPDATE enterprise_invitations",
+          "status = 'revoked'",
+          "revoked_at = COALESCE(revoked_at, statement_timestamp())",
+          "legacy_acceptance_code_entropy_cutover",
+          "'credentialReissueRequired', true",
+          "'credentialRevokedAt', statement_timestamp()",
+          "updated_at = statement_timestamp()",
+          "statement_timestamp()",
+          "WHERE status = 'pending'",
+          "intentionally not reversed; revoked low-entropy invitation credentials cannot be made trustworthy again"
+        ],
+        forbiddenTokens: [
+          "-- migrate:no-transaction",
+          "SET status = 'pending'",
+          "'credentialReissueRequired', false"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/db/migrations/119_runtime_role_user_roles_row_lock_grant.sql",
+    title: "Runtime role can take the tenant-scoped user-role row locks required by authorization",
+    checks: [
+      {
+        name: "runtime-role-user-roles-row-lock-grant",
+        tokens: [
+          "to_regrole('digentra_app')",
+          "to_regclass('public.enterprise_user_roles')",
+          "GRANT UPDATE ON TABLE public.enterprise_user_roles TO digentra_app",
+          "SELECT ... FOR UPDATE",
+          "rollback remains fail-closed"
+        ],
+        forbiddenTokens: [
+          "GRANT ALL",
+          "BYPASSRLS",
+          "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES",
+          "REVOKE UPDATE ON TABLE public.enterprise_user_roles FROM digentra_app"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/db/migrations/120_repair_legacy_pending_invitation_credential_revocation.sql",
+    title: "Legacy invitation cutover repairs FORCE-RLS owner visibility without leaving RLS disabled",
+    checks: [
+      {
+        name: "legacy-pending-invitation-force-rls-repair",
+        tokens: [
+          "ALTER TABLE enterprise_invitations NO FORCE ROW LEVEL SECURITY",
+          "UPDATE enterprise_invitations",
+          "status = 'revoked'",
+          "legacy_acceptance_code_entropy_cutover",
+          "WHERE status = 'pending'",
+          "ALTER TABLE enterprise_invitations FORCE ROW LEVEL SECURITY",
+          "EXCEPTION",
+          "WHEN OTHERS THEN",
+          "RAISE",
+          "intentionally not reversed; revoked low-entropy invitation credentials cannot be made trustworthy again"
+        ],
+        forbiddenTokens: [
+          "-- migrate:no-transaction",
+          "SET status = 'pending'",
+          "'credentialReissueRequired', false"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/db/migrations/121_api_idempotency_lease_generation.sql",
+    title: "API idempotency leases carry a monotonic database-enforced fencing generation",
+    checks: [
+      {
+        name: "api-idempotency-lease-generation-fencing",
+        tokens: [
+          "ADD COLUMN lease_generation BIGINT NOT NULL DEFAULT 1",
+          "enterprise_api_idempotency_keys_lease_generation_check",
+          "CHECK (lease_generation > 0) NOT VALID",
+          "VALIDATE CONSTRAINT enterprise_api_idempotency_keys_lease_generation_check"
+        ],
+        forbiddenTokens: [
+          "-- migrate:no-transaction",
+          "DEFAULT 0",
+          "CHECK (lease_generation >= 0)"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/db/migrations/117_invitation_creation_credential_recovery.sql",
+    title: "Invitation creation recovery is encrypted, short-lived, and bound to exact idempotency authority",
+    checks: [
+      {
+        name: "invitation-creation-credential-recovery-custody",
+        tokens: [
+          "ADD COLUMN recovery_ciphertext TEXT",
+          "enterprise_api_idempotency_keys_recovery_custody_check",
+          "actor_user_id IS NOT NULL",
+          "operation_key = 'enterprise.invitations.create'",
+          "request_method = 'POST'",
+          "request_path = '/api/enterprise/invitations'",
+          "response_status = 201",
+          "response_body = jsonb_build_object(",
+          "response_body #>> '{result,invitation,status}' = 'pending'",
+          "recovery_purpose = 'invitation_acceptance_code'",
+          "recovery_expires_at <= completed_at + interval '5 minutes'",
+          "VALIDATE CONSTRAINT enterprise_api_idempotency_keys_recovery_custody_check",
+          "enterprise_api_idempotency_keys_recovery_expiry_idx"
+        ],
+        forbiddenTokens: [
+          "recovery_expires_at <= created_at + interval '15 minutes'",
+          "acceptanceCode",
+          "tokenPreview",
+          "operation_key = 'enterprise.invitations.accept'",
+          "recovery_purpose = 'invitation_session_token'"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/db/migrations/122_sso_session_credential_recovery.sql",
+    title: "Invitation acceptance and SSO recovery extend custody through a validated append-only constraint transition",
+    checks: [
+      {
+        name: "sso-session-credential-recovery-custody",
+        tokens: [
+          "enterprise_api_idempotency_keys_recovery_custody_check_v2",
+          "operation_key = 'enterprise.invitations.create'",
+          "operation_key = 'enterprise.invitations.accept'",
+          "operation_key = 'enterprise.sso.sessions.create'",
+          "request_path = '/api/enterprise/auth/accept-invitation'",
+          "request_path = '/api/enterprise/auth/sso-session'",
+          "recovery_purpose = 'invitation_acceptance_code'",
+          "recovery_purpose = 'invitation_session_token'",
+          "recovery_purpose = 'sso_session_token'",
+          "VALIDATE CONSTRAINT enterprise_api_idempotency_keys_recovery_custody_check_v2",
+          "DROP CONSTRAINT enterprise_api_idempotency_keys_recovery_custody_check",
+          "RENAME CONSTRAINT enterprise_api_idempotency_keys_recovery_custody_check_v2 TO enterprise_api_idempotency_keys_recovery_custody_check"
+        ],
+        forbiddenTokens: [
+          "-- migrate:no-transaction",
+          "sessionToken",
+          "raw_token",
+          "bearer"
+        ]
+      }
+    ]
+  },
+  {
     file: "package.json",
     title: "Database release commands are wired into the enterprise package scripts",
     checks: [
@@ -484,12 +689,14 @@ export const sourceContracts = [
         name: "database-completion-gate-command",
         tokens: [
           "\"verify:enterprise-database-completion\": \"node scripts/verify/enterprise-database-completion-contract.mjs\"",
+          "\"verify:enterprise-node-runtime\": \"node scripts/verify/enterprise-node-runtime-contract.mjs\"",
           "\"verify:enterprise-database-provider-recovery-evidence\": \"node scripts/verify/enterprise-database-provider-recovery-evidence-contract.mjs\"",
           "\"verify:enterprise-database-promotion-evidence\": \"node scripts/verify/enterprise-database-promotion-evidence-contract.mjs\"",
           "\"verify:enterprise-database-credential-isolation-live-evidence\": \"node scripts/verify/enterprise-database-credential-isolation-evidence-contract.mjs\"",
           "\"verify:enterprise-database-credential-isolation-live-evidence:env\": \"node scripts/verify/enterprise-database-credential-isolation-evidence-contract.mjs --current-env\"",
           "\"verify:enterprise-api-lifecycle\": \"node scripts/verify/enterprise-api-lifecycle-contract.mjs\"",
           "\"verify:cloudflare-api-worker\": \"node scripts/verify/cloudflare-api-worker-contract.mjs\"",
+          "\"verify:enterprise-identity-auth-race\": \"node scripts/verify/enterprise-identity-auth-race-contract.mjs\"",
           "\"deploy:cloudflare-api:dry-run\": \"CLOUDFLARE_ENV=production wrangler versions upload --config wrangler.api.jsonc --env production --name digentra-classroom-api-production --dry-run --outdir work/cloudflare-api-worker-dry-run\"",
           "\"verify:enterprise-db\": \"npm run db:verify && npm run verify:enterprise-database-completion\"",
           "\"verify:enterprise:postgres\": \"ENTERPRISE_STATE_BACKEND=file npm run test:unit && ENTERPRISE_STATE_BACKEND=file npm run smoke:enterprise && ENTERPRISE_STATE_BACKEND=postgres node scripts/verify/enterprise-production-readiness.mjs --include-postgres\""
@@ -497,6 +704,123 @@ export const sourceContracts = [
       }
     ]
   },
+  {
+    file: "scripts/verify/enterprise-identity-auth-race-contract.mjs",
+    title: "Identity auth race evidence is AST, typechecker, behavior, and package-script bound",
+    checks: [
+      {
+        name: "identity-auth-race-contract-verifier",
+        tokens: [
+          "analyzeEnterpriseIdentityAuthRaceSources",
+          "analyzeEnterpriseIdentityAuthRaceTypeOwnership",
+          "enterpriseIdentityAuthRaceBehaviorTestFiles",
+          "evaluateEnterpriseIdentityAuthRaceContract",
+          "enterprise-identity-auth-race-contract-report.json",
+          "outputSha256",
+          "behavior_process_failed",
+          "identity-auth-race-ast-ownership",
+          "identity-auth-race-typechecker-ownership"
+        ],
+        forbiddenTokens: ["outputTail", "stdout:", "stderr:"]
+      }
+    ]
+  },
+  {
+    file: "scripts/verify/checks/enterprise-identity-auth-race.mjs",
+    title: "Identity auth race ownership rejects runtime and fixture authority drift",
+    checks: [
+      {
+        name: "identity-auth-race-ast-typechecker-gate",
+        tokens: [
+          "runtime_writer_call_missing",
+          "runtime_pool_connection_count_invalid",
+          "postgres_lock_observation_missing",
+          "race_cleanup_not_finally_owned",
+          "fixture_pool_authority_invalid",
+          "runtime_pool_authority_invalid",
+          "race_evidence_redaction_invalid",
+          "invitation_revoke_digest_preservation_missing",
+          "getTypeChecker",
+          "resolvedSymbolFile"
+        ]
+      }
+    ]
+  },
+  {
+    file: "scripts/verify/enterprise-node-runtime-contract.mjs",
+    title: "Local npm, lockfile, and enterprise CI share one fail-closed Node runtime authority",
+    checks: [
+      {
+        name: "enterprise-node-runtime-authority",
+        tokens: [
+          "canonicalNodeRuntimeVersion = \"22.23.1\"",
+          "canonicalNodeRuntimeMajor = 22",
+          "runtime-version-mismatch",
+          "package-engine-mismatch",
+          "package-dev-engine-missing",
+          "lockfile-engine-mismatch",
+          "node-version-file-mismatch",
+          "mise-node-version-mismatch",
+          "workflow-node-version-mismatch",
+          "enterprise-node-runtime-report.json"
+        ]
+      }
+    ]
+  },
+  {
+    file: "scripts/e2e/enterprise-child-process-lifecycle.mjs",
+    title: "Enterprise E2E child processes fail closed on exit codes and termination signals",
+    checks: [
+      {
+        name: "enterprise-e2e-child-process-lifecycle-authority",
+        tokens: [
+          "exitCode === null && signalCode === null",
+          "exited early with signal ${state.signalCode}",
+          "assertChildProcessRunning(child, label)",
+          "async function fetchWithDeadline(fetchImpl, url, timeoutMs)",
+          "const controller = new AbortController();",
+          "return await Promise.race([",
+          "signalChildProcessTree(child, \"SIGKILL\"",
+          "killProcessGroup(-child.pid, signal)",
+          "spawnSync(\"taskkill\", args",
+          "child.once(\"close\", finish)",
+          "did not exit after SIGKILL",
+          "await sleep(pollIntervalMs)",
+          "assertChildProcessRunning(child, label);"
+        ],
+        forbiddenTokens: ["child.killed"]
+      }
+    ]
+  },
+  ...[
+    ["read-model", "scripts/e2e/enterprise-ui-read-model-smoke.mjs"],
+    ["cross-workflow", "scripts/e2e/enterprise-ui-cross-workflow-sweep.mjs"],
+    ["role-journey", "scripts/e2e/enterprise-role-journey-sweep.mjs"],
+    ["session-tenant-operation", "scripts/e2e/enterprise-session-tenant-operation-sweep.mjs"],
+    ["worker-runtime", "scripts/e2e/enterprise-worker-runtime-browser-smoke.mjs"]
+  ].map(([name, file]) => ({
+    file,
+    title: `${name} E2E harness delegates child-process ownership to the shared lifecycle module`,
+    checks: [
+      {
+        name: `enterprise-e2e-${name}-child-process-ownership`,
+        tokens: [
+          "./enterprise-child-process-lifecycle.mjs",
+          "stopChildProcessTree",
+          "waitForChildProcessUrl",
+          "detached: canSignalProcessGroup",
+          "EXPO_NO_DOTENV: \"1\""
+        ],
+        forbiddenTokens: [
+          "async function waitForUrl(",
+          "function stopProcess(",
+          "function signalChild(",
+          "child.exitCode !== null",
+          "child.exitCode === null"
+        ]
+      }
+    ]
+  })),
   {
     file: "scripts/e2e/enterprise-ui-read-model-smoke.mjs",
     title: "PostgreSQL UI read-model smoke writes a persistent evidence artifact",
@@ -1160,6 +1484,7 @@ export const sourceContracts = [
           "policy-decision-integrity-postgres",
           "integration-integrity-postgres",
           "identity-access-lifecycle-integrity-postgres",
+          "legacy-invitation-credential-cutover-postgres",
           "roster-classroom-lifecycle-integrity-postgres",
           "learning-delivery-lifecycle-integrity-postgres",
           "session-lifecycle-integrity-postgres",
@@ -2050,7 +2375,7 @@ export const sourceContracts = [
           "activeTransactionClient",
           "runPostgresTransaction",
           "beginStatement",
-          "\"BEGIN READ ONLY\"",
+          "\"BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY\"",
           "withPostgresReadTransaction",
           "return callback(activeTransactionClient)",
           "transactionClientStorage.run(client, () => callback(client))",
@@ -2076,7 +2401,7 @@ export const sourceContracts = [
           "expect(innerClient).toBe(outerClient)",
           "[\"BEGIN\", \"SELECT 1\", \"COMMIT\"]",
           "[\"BEGIN\", \"SELECT before_failure\", \"ROLLBACK\"]",
-          "[\"BEGIN READ ONLY\", \"SELECT read_model\", \"COMMIT\"]",
+          "\"BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY\"",
           "\"SELECT before_read_failure\""
         ]
       }
@@ -6836,62 +7161,68 @@ export const sourceContracts = [
       {
         name: "sso-session-repository-postgres-authoritative-writer",
         tokens: [
-          "mirrorEnterpriseIdentityStateToPostgres",
-          "mirrorEnterpriseOperationalStateToPostgres",
+          "persistEnterpriseIdentityMutationDeltaToPostgres",
           "isEnterpriseProductionRuntime",
           "shouldUsePostgresEnterpriseState",
           "function shouldUsePostgresAuthoritativeSessionWrites",
-          "persistEnterpriseInvitationMutationToPostgres: async ({ auditLog, snapshot }) =>",
-          "await mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog);",
           "persistSsoSessionCreationToPostgres: async ({ auditLog, snapshot }) =>",
+          "return withPostgresTransaction(async (client) => {",
           "issuedSessionToken = issueCreatedSessionToken({ auditLog, snapshot });",
+          "client,",
           "sessionTokenMirrorOptions(issuedSessionToken)",
-          "await mirrorEnterpriseIdentityStateToPostgres(",
-          "persistEnterpriseSessionRevocationToPostgres: async ({ auditLog, snapshot }) =>",
-          "await mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog);",
-          "persistEnterpriseUserDeprovisioningToPostgres: async ({ auditLog, snapshot }) =>",
-          "withPostgresTransaction(async (client) =>",
-          "await mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog, client);",
-          "await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog, client);",
+          "previousSnapshot: requiredIdentityMutationBaseSnapshot(",
+          "\"SSO session creation\"",
           "if (shouldUsePostgresAuthoritativeSessionWrites()) {",
           "return attachIssuedSessionToken(result, issuedSessionToken);",
-          "return snapshot;",
           "mirrorIssuedSessionResultToPostgres(result)"
-        ]
+        ],
+        forbiddenTokens: ["mirrorEnterpriseIdentityStateToPostgres"]
       },
       {
         name: "invitation-repository-postgres-authoritative-writer",
         tokens: [
-          "persistEnterpriseInvitationMutationToPostgres",
-          "mirrorEnterpriseIdentityStateToPostgres",
+          "persistEnterpriseInvitationMutationToPostgres: async ({ auditLog, snapshot }) =>",
+          "persistEnterpriseIdentityMutationDeltaToPostgres",
+          "previousSnapshot: requiredIdentityMutationBaseSnapshot(",
+          "\"invitation creation\"",
+          "\"invitation revocation\"",
+          "\"invitation acceptance\"",
           "if (shouldUsePostgresAuthoritativeSessionWrites()) {",
           "return attachIssuedSessionToken(result, issuedSessionToken);",
           "return snapshot;",
           "mirrorIssuedSessionResultToPostgres(result)",
           "maybeMirrorEnterpriseIdentitySnapshotToPostgres(snapshot)"
-        ]
+        ],
+        forbiddenTokens: ["mirrorEnterpriseIdentityStateToPostgres"]
       },
       {
         name: "session-revocation-repository-postgres-authoritative-writer",
         tokens: [
-          "persistEnterpriseSessionRevocationToPostgres",
-          "mirrorEnterpriseIdentityStateToPostgres",
+          "persistEnterpriseSessionRevocationToPostgres: async ({ auditLog, snapshot }) =>",
+          "persistEnterpriseIdentityMutationDeltaToPostgres",
+          "previousSnapshot: requiredIdentityMutationBaseSnapshot(",
+          "\"session revocation\"",
           "if (shouldUsePostgresAuthoritativeSessionWrites()) {",
           "return snapshot;",
           "maybeMirrorEnterpriseIdentitySnapshotToPostgres(snapshot)"
-        ]
+        ],
+        forbiddenTokens: ["mirrorEnterpriseIdentityStateToPostgres"]
       },
       {
         name: "user-deprovisioning-repository-postgres-authoritative-writer",
         tokens: [
-          "persistEnterpriseUserDeprovisioningToPostgres",
-          "withPostgresTransaction(async (client) =>",
-          "mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog, client)",
-          "mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog, client)",
+          "persistEnterpriseUserDeprovisioningToPostgres: async ({ auditLog, snapshot }) =>",
+          "withPostgresTransaction(async (client) => {",
+          "persistEnterpriseIdentityMutationDeltaToPostgres",
+          "client,",
+          "previousSnapshot: requiredIdentityMutationBaseSnapshot(",
+          "\"user deprovisioning\"",
+          "await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog, client);",
           "if (shouldUsePostgresAuthoritativeSessionWrites()) {",
           "return result;",
           "maybeMirrorEnterpriseOperationalResultToPostgres(result)"
-        ]
+        ],
+        forbiddenTokens: ["mirrorEnterpriseIdentityStateToPostgres"]
       }
     ]
   },
@@ -7156,15 +7487,20 @@ export const sourceContracts = [
           "Production invitation acceptance must not update JSON state.",
           "Production invitation acceptance must not use JSON mirror fallback.",
           "expect(withPostgresTransaction).toHaveBeenCalledTimes(1);",
-          "expect(mirrorEnterpriseIdentityStateToPostgres).toHaveBeenCalledWith(",
+          "persistEnterpriseIdentityMutationDeltaToPostgres",
+          "expect(persistEnterpriseIdentityMutationDeltaToPostgres).toHaveBeenCalledWith(",
+          "previousSnapshot: baseSnapshot,",
+          "client: transactionClient,",
           "transactionClient",
           "mirrorEnterpriseOperationalStateToPostgres",
-          "mirrorEnterpriseIdentityStateToPostgres",
           "maybeMirrorEnterpriseIdentityResultToPostgres",
           "maybeMirrorEnterpriseIdentitySnapshotToPostgres",
           "expect(loadState).not.toHaveBeenCalled()",
           "expect(updateState).not.toHaveBeenCalled()",
           "expect(maybeMirrorEnterpriseIdentityResultToPostgres).not.toHaveBeenCalled()"
+        ],
+        forbiddenTokens: [
+          "expect(mirrorEnterpriseIdentityStateToPostgres).toHaveBeenCalledWith("
         ]
       }
     ]
@@ -7584,13 +7920,20 @@ export const sourceContracts = [
           "requiredSignedWebhookSignatureHeader",
           "IdP webhook timestamp header is required.",
           "IdP webhook signature header is required.",
-          "auth: sanitizeEnterpriseAuthResultSecrets(auth)",
+          "function enterpriseAuthResponseForClient(",
+          "const custody = enterpriseSessionCredentialCustodyForClient(request);",
+          "if (custody === \"browser-cookie\") {",
+          "setEnterpriseSessionTokenCookie(",
+          "return enterpriseSessionResponseForClient(",
+          "sanitizeEnterpriseAuthResultSecrets(auth)",
+          "auth: enterpriseAuthResponseForClient(request, response, auth)",
           "snapshot: sanitizeEnterpriseSnapshotSecrets(await updateRolePermissions(",
           "snapshot: sanitizeEnterpriseSnapshotSecrets(await updateUserRoles(",
           "snapshot: sanitizeEnterpriseSnapshotSecrets(result.snapshot)",
           "snapshot: sanitizeEnterpriseSnapshotSecrets(await upsertIdentityProviderDirectorySyncJob(",
           "job: sanitizeIdentityProviderDirectorySyncJob(result.job)"
-        ]
+        ],
+        forbiddenTokens: ["auth: sanitizeEnterpriseAuthResultSecrets(auth)"]
       },
       {
         name: "identity-access-route-body-param-boundary-validation",
@@ -9160,7 +9503,7 @@ export const sourceContracts = [
           "enterprise_schema_migrations', ARRAY['SELECT']::TEXT[]",
           "enterprise_sessions', ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']::TEXT[]",
           "enterprise_policy_decisions', ARRAY['SELECT', 'INSERT', 'UPDATE']::TEXT[]",
-          "enterprise_user_roles', ARRAY['SELECT', 'INSERT', 'DELETE']::TEXT[]",
+          "enterprise_user_roles', ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']::TEXT[]",
           "enterprise_api_idempotency_keys', ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']::TEXT[]",
           "array_to_string(grant_row.privileges, ', ')",
           "GRANT SELECT ON ALL TABLES IN SCHEMA public TO digentra_backup",
@@ -9394,6 +9737,18 @@ function missingTokens(contents, tokens) {
   return tokens.filter((token) => !contents.includes(token));
 }
 
+export function sourceContractTokenEvidence(contents, check) {
+  const missing = missingTokens(contents, check.tokens);
+  const forbidden = check.forbiddenTokens?.filter((token) =>
+    contents.includes(token)) ?? [];
+
+  return {
+    forbidden,
+    missing,
+    valid: missing.length === 0 && forbidden.length === 0
+  };
+}
+
 function findUnscopedPostgresReadModelRelationshipJoins(contents) {
   const lines = contents.split("\n");
   const currentRelationshipTables = new Set([
@@ -9614,6 +9969,82 @@ export function spawnSyncWithCompletionTimeout(command, args, options) {
 
 function databaseCompletionEnvFilePath(runtimeEnv = process.env) {
   return runtimeEnv.ENTERPRISE_DATABASE_COMPLETION_ENV_FILE?.trim() || ".env";
+}
+
+const localPostgresProfileExpectedValues = Object.freeze({
+  APP_ENV: "development",
+  CLOUDFLARE_ENV: "local",
+  DEPLOYMENT_TARGET: "local",
+  IS_ENTERPRISE_PRODUCTION_BUILD: "false",
+  MOBILE_RELEASE_CHANNEL: "development"
+});
+const localPostgresProfileForbiddenKeys = Object.freeze([
+  "CLOUDFLARE_ACCOUNT_ID",
+  "CLOUDFLARE_API_TOKEN",
+  "CLOUDFLARE_APPROVAL_EVIDENCE_PATH",
+  "ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH",
+  "ENTERPRISE_SSO_LIVE_EVIDENCE_JWT",
+  "ENTERPRISE_SSO_LIVE_EVIDENCE_TENANT_ID",
+  "MOBILE_STORE_RELEASE_EVIDENCE_PATH"
+]);
+
+export function evaluateLocalPostgresProfileIsolation(env) {
+  const mismatchedProfile = Object.entries(localPostgresProfileExpectedValues)
+    .filter(([key, expected]) => env[key] !== expected)
+    .map(([key]) => key);
+  const retainedProductionAuthority = localPostgresProfileForbiddenKeys.filter(
+    (key) => typeof env[key] === "string" && env[key].trim().length > 0
+  );
+  const enabledEvidenceRequirements = Object.entries(env)
+    .filter(
+      ([key, value]) =>
+        /^REQUIRE_.*EVIDENCE/u.test(key) &&
+        typeof value === "string" &&
+        value.trim().toLowerCase() !== "false"
+    )
+    .map(([key]) => key)
+    .sort();
+
+  return {
+    enabledEvidenceRequirements,
+    mismatchedProfile,
+    retainedProductionAuthority,
+    valid:
+      mismatchedProfile.length === 0 &&
+      retainedProductionAuthority.length === 0 &&
+      enabledEvidenceRequirements.length === 0
+  };
+}
+
+export function localPostgresProfileIsolationEvidence() {
+  const baseEnv = {
+    DATABASE_BACKUP_URL: "postgres://digentra_backup@127.0.0.1:5432/digentra_classroom",
+    DATABASE_MIGRATION_URL:
+      "postgres://digentra_migrator@127.0.0.1:5432/digentra_classroom",
+    DATABASE_RESTORE_URL: "postgres://digentra_restore@127.0.0.1:5432/postgres",
+    DATABASE_ROLE_DRILL_URL: "postgres://digentra@127.0.0.1:5432/digentra_classroom",
+    DATABASE_URL: "postgres://digentra_app@127.0.0.1:5432/digentra_classroom",
+    LOCAL_POSTGRES_ADMIN_URL: "postgres://digentra@127.0.0.1:5432/digentra_classroom"
+  };
+  const hostileRuntimeEnv = {
+    APP_ENV: "production",
+    CLOUDFLARE_ACCOUNT_ID: "fixture-production-account",
+    CLOUDFLARE_API_TOKEN: "fixture-production-token",
+    CLOUDFLARE_APPROVAL_EVIDENCE_PATH: "/fixture/production-approval.json",
+    CLOUDFLARE_ENV: "production",
+    DEPLOYMENT_TARGET: "cloudflare-production",
+    ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH: "/fixture/production-artifact.json",
+    ENTERPRISE_SSO_LIVE_EVIDENCE_JWT: "fixture-production-jwt",
+    ENTERPRISE_SSO_LIVE_EVIDENCE_TENANT_ID: "tenant_production_fixture",
+    IS_ENTERPRISE_PRODUCTION_BUILD: "true",
+    MOBILE_RELEASE_CHANNEL: "production",
+    MOBILE_STORE_RELEASE_EVIDENCE_PATH: "/fixture/production-store.json",
+    REQUIRE_ENTERPRISE_SSO_LIVE_EVIDENCE: "true",
+    REQUIRE_MOBILE_STORE_RELEASE_EVIDENCE: "true"
+  };
+  const env = buildLocalPostgresEnv(baseEnv, hostileRuntimeEnv);
+
+  return evaluateLocalPostgresProfileIsolation(env);
 }
 
 function loadOptionalDatabaseCompletionFileEnv(runtimeEnv = process.env) {
@@ -9921,6 +10352,7 @@ async function main() {
   await fs.mkdir(path.dirname(reportPath), { recursive: true });
 
   const results = [];
+  const localPostgresProfileIsolation = localPostgresProfileIsolationEvidence();
   const behaviorTestRun = runVitestBehaviorTests(databaseCompletionBehaviorTestFiles);
   const privacyBehaviorTestRun = runVitestBehaviorTests(dataGovernancePrivacyBehaviorTestFiles);
   const releaseSecurityBehaviorTestRun = runVitestBehaviorTests(releaseSecurityBehaviorTestFiles);
@@ -9941,6 +10373,8 @@ async function main() {
     runVitestBehaviorTests(runtimeE2eEvidenceBehaviorTestFiles);
   const observabilityEvidenceBehaviorTestRun =
     runVitestBehaviorTests(observabilityEvidenceBehaviorTestFiles);
+  const enterpriseNodeRuntimeRun =
+    runPackageScript(databaseCompletionPackageScriptEvidence.enterpriseNodeRuntime);
   const webUiReadModelSmokeRun = runPackageScript(databaseCompletionPackageScriptEvidence.webUiReadModelSmoke);
   const enterpriseWorkerRuntimeBrowserRun = runPackageScript(
     databaseCompletionPackageScriptEvidence.enterpriseWorkerRuntimeBrowser
@@ -9986,6 +10420,8 @@ async function main() {
     runPackageScript(databaseCompletionPackageScriptEvidence.enterpriseWebhookReplay);
   const enterpriseIdempotencyKeysRun =
     runPackageScript(databaseCompletionPackageScriptEvidence.enterpriseIdempotencyKeys);
+  const enterpriseIdentityAuthRaceRun =
+    runPackageScript(databaseCompletionPackageScriptEvidence.enterpriseIdentityAuthRace);
   const enterpriseProviderCredentialRotationRun =
     runPackageScript(databaseCompletionPackageScriptEvidence.enterpriseProviderCredentialRotation);
   const enterpriseIntegrationAllowlistRun =
@@ -10055,10 +10491,29 @@ async function main() {
 
   pushResult(
     results,
+    "database-completion-local-postgres-profile-isolation",
+    "Database completion executes the local PostgreSQL profile builder against hostile production selectors and evidence authority",
+    localPostgresProfileIsolation.valid,
+    localPostgresProfileIsolation
+  );
+  pushResult(
+    results,
     "database-completion-critical-behavior-tests",
     "Database completion contract executes critical database verifier, auth, SSO, and read-model behavior tests",
     behaviorTestRun.exitCode === 0 && !behaviorTestRun.signal && !behaviorTestRun.error,
     behaviorTestRun
+  );
+  pushResult(
+    results,
+    "database-completion-enterprise-node-runtime",
+    "Database completion contract rejects local Node runtime drift from the enterprise CI authority",
+    enterpriseNodeRuntimeRun.exitCode === 0 &&
+      !enterpriseNodeRuntimeRun.signal &&
+      !enterpriseNodeRuntimeRun.error,
+    {
+      ...enterpriseNodeRuntimeRun,
+      requiredScript: "verify:enterprise-node-runtime"
+    }
   );
   pushResult(
     results,
@@ -10767,6 +11222,18 @@ async function main() {
   );
   pushResult(
     results,
+    "database-completion-enterprise-identity-auth-race",
+    "Database completion contract executes the lock-observed PostgreSQL identity auth race ownership verifier",
+    enterpriseIdentityAuthRaceRun.exitCode === 0 &&
+      !enterpriseIdentityAuthRaceRun.signal &&
+      !enterpriseIdentityAuthRaceRun.error,
+    {
+      ...enterpriseIdentityAuthRaceRun,
+      requiredScript: "verify:enterprise-identity-auth-race"
+    }
+  );
+  pushResult(
+    results,
     "database-completion-enterprise-provider-credential-rotation",
     "Database completion contract executes the provider credential rotation verifier across repository, route, and frontend/mobile client behavior",
     enterpriseProviderCredentialRotationRun.exitCode === 0 &&
@@ -11031,7 +11498,7 @@ async function main() {
   }
 
   const migrationFiles = await listMigrationFiles();
-  const expectedLatestMigration = "115_backup_role_rls_policy_reconciliation.sql";
+  const expectedLatestMigration = "122_sso_session_credential_recovery.sql";
   const migrationNumbers = migrationFiles.map((file) => Number(file.slice(0, 3)));
   const missingMigrationNumbers = Array.from(
     { length: Math.max(...migrationNumbers, 0) },
@@ -11074,10 +11541,9 @@ async function main() {
     }
 
     for (const check of contract.checks) {
-      const missing = missingTokens(contents, check.tokens);
-      const forbidden = check.forbiddenTokens?.filter((token) => contents.includes(token)) ?? [];
+      const { forbidden, missing, valid } = sourceContractTokenEvidence(contents, check);
 
-      pushResult(results, check.name, `${contract.title}: ${check.name}`, missing.length === 0 && forbidden.length === 0, {
+      pushResult(results, check.name, `${contract.title}: ${check.name}`, valid, {
         file: contract.file,
         forbidden,
         missing,

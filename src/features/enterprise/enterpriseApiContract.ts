@@ -1110,6 +1110,77 @@ export const ENTERPRISE_API_ENDPOINTS = [
   }
 ] as const;
 
+export const ENTERPRISE_SESSION_ISSUANCE_CONTRACT = {
+  "browser": {
+    "custody": "browser-cookie",
+    "responseBodySessionToken": false,
+    "responseCookie": "__Host-digentra-enterprise-session-token"
+  },
+  "native": {
+    "custody": "native-bearer",
+    "requestHeaderValue": "native",
+    "responseBodyPath": "auth.sessionToken",
+    "responseBodySessionToken": true,
+    "responseCookie": false
+  },
+  "paths": [
+    "/api/enterprise/auth/accept-invitation",
+    "/api/enterprise/auth/demo-session",
+    "/api/enterprise/auth/sso-session"
+  ],
+  "selectorHeader": "X-Digentra-Client-Platform",
+  "unclassified": "browser-cookie"
+} as const;
+
+export const ENTERPRISE_INVITATION_CREATION_CONTRACT = {
+  "acceptanceCodePattern": "^[A-F0-9]{32}$",
+  "failureStatuses": [
+    400,
+    401,
+    403,
+    409,
+    423,
+    500,
+    503
+  ],
+  "forbiddenResponseKeys": [
+    "snapshot",
+    "tokenPreview"
+  ],
+  "idempotencyHeader": "Idempotency-Key",
+  "method": "POST",
+  "path": "/api/enterprise/invitations",
+  "replayHeader": "x-digentra-idempotency-replayed",
+  "responseResultKeys": [
+    "acceptanceCode",
+    "invitation"
+  ],
+  "responseStatus": 201,
+  "responseTopLevelKeys": [
+    "result",
+    "success"
+  ]
+} as const;
+
+export type EnterpriseBrowserSessionAuth<Auth extends { sessionToken?: unknown }> =
+  Omit<Auth, "sessionToken"> & { sessionToken?: never };
+export type EnterpriseNativeSessionAuth<Auth extends { sessionToken?: unknown }> =
+  Omit<Auth, "sessionToken"> & { sessionToken: string };
+export type EnterpriseSessionIssuanceClientResult<
+  Auth extends { sessionToken?: unknown }
+> =
+  | {
+      auth: EnterpriseBrowserSessionAuth<Auth>;
+      success: true;
+    }
+  | {
+      auth: EnterpriseNativeSessionAuth<Auth>;
+      success: true;
+    };
+
+export type EnterpriseSessionIssuancePath =
+  (typeof ENTERPRISE_SESSION_ISSUANCE_CONTRACT.paths)[number];
+
 export type EnterpriseApiEndpoint = (typeof ENTERPRISE_API_ENDPOINTS)[number];
 export type EnterpriseApiMethod = EnterpriseApiEndpoint["method"];
 export type EnterpriseApiOperationId = EnterpriseApiEndpoint["operationId"];

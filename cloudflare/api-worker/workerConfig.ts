@@ -189,7 +189,9 @@ export type ApiWorkerBindings = {
   ENTERPRISE_SSO_JWT_ISSUER?: string;
   ENTERPRISE_SSO_JWT_NAME_CLAIM?: string;
   ENTERPRISE_SSO_JWT_TENANT_CLAIM?: string;
+  ENTERPRISE_SSO_SESSION_RECOVERY_ENCRYPTION_KEY?: string;
   ENTERPRISE_IDP_WEBHOOK_SECRET_ENCRYPTION_KEY?: string;
+  ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY?: string;
   ENTERPRISE_SESSION_TOKEN_AUDIENCE?: string;
   ENTERPRISE_MEDIA_LOCAL_BASE_URL?: string;
   ENTERPRISE_MEDIA_STORAGE_ACCESS_KEY_ID?: string;
@@ -381,9 +383,43 @@ export type ApiWorkerConfig = {
 export function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
   const isProduction = env.APP_ENV?.trim() === "production";
   const securityPolicyId = env.API_WORKER_SECURITY_POLICY_ID?.trim();
+  const invitationCreateWriteModelEnabled = boolEnabled(
+    env.ENABLE_WORKER_INVITATION_CREATE_WRITE_MODEL,
+    false
+  );
+  const invitationAcceptWriteModelEnabled = boolEnabled(
+    env.ENABLE_WORKER_INVITATION_ACCEPT_WRITE_MODEL,
+    false
+  );
+  const invitationRecoveryEncryptionKey =
+    env.ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY?.trim();
+  const ssoSessionWriteModelEnabled = boolEnabled(
+    env.ENABLE_WORKER_SSO_SESSION_WRITE_MODEL,
+    false
+  );
+  const ssoSessionRecoveryEncryptionKey =
+    env.ENTERPRISE_SSO_SESSION_RECOVERY_ENCRYPTION_KEY?.trim();
 
   if (isProduction && !securityPolicyId) {
     throw new Error("API_WORKER_SECURITY_POLICY_ID is required for production API Workers.");
+  }
+
+  if (
+    (invitationCreateWriteModelEnabled || invitationAcceptWriteModelEnabled) &&
+    (!invitationRecoveryEncryptionKey || invitationRecoveryEncryptionKey.length < 32)
+  ) {
+    throw new Error(
+      "ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY is required when Worker invitation credential recovery is enabled."
+    );
+  }
+
+  if (
+    ssoSessionWriteModelEnabled &&
+    (!ssoSessionRecoveryEncryptionKey || ssoSessionRecoveryEncryptionKey.length < 32)
+  ) {
+    throw new Error(
+      "ENTERPRISE_SSO_SESSION_RECOVERY_ENCRYPTION_KEY is required when Worker SSO session credential recovery is enabled."
+    );
   }
 
   return {
@@ -877,18 +913,12 @@ export function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       env.ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL,
       false
     ),
-    invitationAcceptWriteModelEnabled: boolEnabled(
-      env.ENABLE_WORKER_INVITATION_ACCEPT_WRITE_MODEL,
-      false
-    ),
+    invitationAcceptWriteModelEnabled,
     invitationRevokeWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_INVITATION_REVOKE_WRITE_MODEL,
       false
     ),
-    invitationCreateWriteModelEnabled: boolEnabled(
-      env.ENABLE_WORKER_INVITATION_CREATE_WRITE_MODEL,
-      false
-    ),
+    invitationCreateWriteModelEnabled,
     ssoClaimMappingWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_SSO_CLAIM_MAPPING_WRITE_MODEL,
       false
@@ -901,10 +931,7 @@ export function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       env.ENABLE_WORKER_SSO_READINESS_READ_MODEL,
       false
     ),
-    ssoSessionWriteModelEnabled: boolEnabled(
-      env.ENABLE_WORKER_SSO_SESSION_WRITE_MODEL,
-      false
-    ),
+    ssoSessionWriteModelEnabled,
     ssoWriteModelEnabled: boolEnabled(env.ENABLE_WORKER_SSO_WRITE_MODEL, false),
     userDeprovisionWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_USER_DEPROVISION_WRITE_MODEL,

@@ -45,6 +45,10 @@ const requiredApiWorkerSecretNames = [
 
 const conditionalApiWorkerSecretRules = [
   {
+    flag: "ENABLE_WORKER_INVITATION_CREATE_WRITE_MODEL",
+    secretName: "ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY"
+  },
+  {
     flag: "ENABLE_WORKER_IDP_DIRECTORY_WEBHOOK_WRITE_MODEL",
     secretName: "ENTERPRISE_IDP_WEBHOOK_SECRET_ENCRYPTION_KEY"
   },
@@ -89,8 +93,9 @@ const expectedScripts = new Map([
 
 const requiredWorkflowTokens = [
   "REQUIRE_CLOUDFLARE_REMOTE_RESOURCE_EVIDENCE: \"true\"",
-  "Sync Cloudflare API Worker runtime secrets",
-  "printf '%s' \"$ENTERPRISE_METRICS_ACCESS_TOKEN\" | WRANGLER_LOG=none ./node_modules/.bin/wrangler secret put ENTERPRISE_METRICS_ACCESS_TOKEN --config wrangler.api.jsonc --env production",
+  "Upload Cloudflare API Worker production version",
+  "node scripts/deploy/write-cloudflare-api-worker-secrets-file.mjs \"$secrets_file\"",
+  "--secrets-file \"$secrets_file\"",
   "npm run verify:cloudflare-remote-resources:env",
   "work/cloudflare-remote-resources-report.json"
 ];
@@ -336,15 +341,17 @@ function checkPackageScripts(packageJson) {
 
 function checkWorkflowWiring(workflowSource) {
   const missingTokens = requiredWorkflowTokens.filter((token) => !workflowSource.includes(token));
-  const secretSyncIndex = workflowSource.indexOf("Sync Cloudflare API Worker runtime secrets");
+  const candidateUploadIndex = workflowSource.indexOf(
+    "Upload Cloudflare API Worker production version"
+  );
   const remoteResourceGateIndex = workflowSource.indexOf("npm run verify:cloudflare-remote-resources:env");
 
   if (
-    secretSyncIndex === -1 ||
+    candidateUploadIndex === -1 ||
     remoteResourceGateIndex === -1 ||
-    remoteResourceGateIndex > secretSyncIndex
+    remoteResourceGateIndex > candidateUploadIndex
   ) {
-    missingTokens.push("cloudflare_remote_resource_gate_before_secret_sync");
+    missingTokens.push("cloudflare_remote_resource_gate_before_candidate_upload");
   }
 
   return missingTokens.length
@@ -439,7 +446,8 @@ function createSecretOwnershipProgram(
   runtimeGuardsSource,
   workerConfigSource,
   responsePrimitivesSource,
-  configPrimitivesSource
+  configPrimitivesSource,
+  requestObservationSource
 ) {
   const virtualRoot = path.join(path.sep, "__digentra_worker_secret_contract__");
   const fileNames = {
@@ -465,6 +473,12 @@ function createSecretOwnershipProgram(
       "api-worker",
       "requestPrimitives.ts"
     ),
+    requestObservation: path.join(
+      virtualRoot,
+      "cloudflare",
+      "api-worker",
+      "requestObservation.ts"
+    ),
     responsePrimitives: path.join(
       virtualRoot,
       "cloudflare",
@@ -476,6 +490,13 @@ function createSecretOwnershipProgram(
       "cloudflare",
       "api-worker",
       "runtimeGuards.ts"
+    ),
+    secretTextRedaction: path.join(
+      virtualRoot,
+      "src",
+      "features",
+      "enterprise",
+      "enterpriseSecretTextRedaction.ts"
     ),
     workerConfig: path.join(
       virtualRoot,
@@ -506,7 +527,8 @@ function createSecretOwnershipProgram(
         "declare const console: { error(value?: unknown): void; info(value?: unknown): void };\n" +
         "declare const Promise: { resolve(value?: unknown): { then(callback: unknown): unknown } };\n" +
         "declare const Math: { max(...values: number[]): number };\n" +
-        "declare const Date: { now(): number };\n" +
+        "interface Date { toISOString(): string }\n" +
+        "declare const Date: { new(): Date; now(): number };\n" +
         "declare const globalThis: Record<string, unknown>;"
     ],
     [
@@ -517,6 +539,14 @@ function createSecretOwnershipProgram(
     [fileNames.runtimeGuards, runtimeGuardsSource],
     [fileNames.workerConfig, workerConfigSource]
   ]);
+  if (requestObservationSource !== undefined) {
+    sources.set(fileNames.requestObservation, requestObservationSource);
+    sources.set(
+      fileNames.secretTextRedaction,
+      "export function redactEnterpriseKnownCredentialText(" +
+        "value: string, replacement: string): string;"
+    );
+  }
   const compilerOptions = {
     module: ts.ModuleKind.ESNext,
     noLib: true,
@@ -564,6 +594,14 @@ function createSecretOwnershipProgram(
       } else if (normalizedContainingFile === fileNames.apiWorker &&
           moduleName === "./api-worker/responsePrimitives") {
         resolvedFileName = fileNames.responsePrimitives;
+      } else if (normalizedContainingFile === fileNames.apiWorker &&
+          moduleName === "./api-worker/requestObservation" &&
+          requestObservationSource !== undefined) {
+        resolvedFileName = fileNames.requestObservation;
+      } else if (normalizedContainingFile === fileNames.requestObservation &&
+          moduleName ===
+            "../../src/features/enterprise/enterpriseSecretTextRedaction") {
+        resolvedFileName = fileNames.secretTextRedaction;
       }
 
       return resolvedFileName
@@ -589,6 +627,9 @@ function createSecretOwnershipProgram(
     honoAst: program.getSourceFile(fileNames.hono),
     honoSecureHeadersAst: program.getSourceFile(fileNames.honoSecureHeaders),
     program,
+    requestObservationAst: requestObservationSource === undefined
+      ? undefined
+      : program.getSourceFile(fileNames.requestObservation),
     responsePrimitivesAst: program.getSourceFile(fileNames.responsePrimitives),
     runtimeGuardsAst: program.getSourceFile(fileNames.runtimeGuards),
     workerConfigAst: program.getSourceFile(fileNames.workerConfig)
@@ -647,6 +688,16 @@ function hasOnlyExportModifier(node) {
 function exportedFunction(sourceFile, name) {
   const declaration = topLevelFunction(sourceFile, name);
   return declaration && hasOnlyExportModifier(declaration) ? declaration : undefined;
+}
+
+function exportedConstVariable(sourceFile, name) {
+  const declaration = topLevelVariable(sourceFile, name);
+  const statement = declaration?.parent?.parent;
+  return declaration && declaration.parent.declarations.length === 1 &&
+    isConstVariable(declaration) && ts.isVariableStatement(statement) &&
+    hasOnlyExportModifier(statement)
+    ? declaration
+    : undefined;
 }
 
 function stringArrayValues(declaration) {
@@ -2126,6 +2177,190 @@ function scheduleRequestObservationFunctionValid(
     );
 }
 
+function scheduleRequestObservationModuleFunctionValid(
+  sourceFile,
+  libSourceFile,
+  checker
+) {
+  const declaration = exportedFunction(sourceFile, "scheduleRequestObservation");
+  const routeOwner = exportedFunction(sourceFile, "workerObservationRouteId");
+  if (!declaration?.body || declaration.asteriskToken ||
+      declaration.modifiers?.some((modifier) =>
+        modifier.kind === ts.SyntaxKind.AsyncKeyword) ||
+      declaration.parameters.length !== 1 ||
+      !ts.isIdentifier(declaration.parameters[0].name) ||
+      declaration.type?.kind !== ts.SyntaxKind.VoidKeyword ||
+      topLevelDeclarationsNamed(sourceFile, "scheduleRequestObservation").length !== 1 ||
+      !routeOwner ||
+      !functionReferencesAreCalls(sourceFile, declaration, checker) ||
+      !functionReferencesAreCalls(sourceFile, routeOwner, checker) ||
+      declaration.body.statements.length !== 1) return false;
+
+  const input = declaration.parameters[0].name;
+  const waitUntilCall = directCallFromStatement(declaration.body.statements[0]);
+  if (!waitUntilCall || !ts.isPropertyAccessExpression(waitUntilCall.expression) ||
+      waitUntilCall.expression.name.text !== "waitUntil" ||
+      !propertyAccessPathMatches(
+        waitUntilCall.expression.expression,
+        input,
+        ["context"],
+        checker
+      ) || waitUntilCall.arguments.length !== 1) return false;
+
+  const thenCall = unwrapExpression(waitUntilCall.arguments[0]);
+  if (!thenCall || !ts.isCallExpression(thenCall) || thenCall.arguments.length !== 1 ||
+      !ts.isPropertyAccessExpression(thenCall.expression) ||
+      thenCall.expression.name.text !== "then") return false;
+  const resolveCall = unwrapExpression(thenCall.expression.expression);
+  if (!resolveCall || !ts.isCallExpression(resolveCall) || resolveCall.arguments.length !== 0 ||
+      !ts.isPropertyAccessExpression(resolveCall.expression) ||
+      !ts.isIdentifier(resolveCall.expression.expression) ||
+      resolveCall.expression.expression.text !== "Promise" ||
+      !identifierResolvesToSourceFile(
+        checker,
+        resolveCall.expression.expression,
+        libSourceFile
+      ) || resolveCall.expression.name.text !== "resolve") return false;
+
+  const callback = unwrapExpression(thenCall.arguments[0]);
+  if (!callback || !ts.isArrowFunction(callback) || callback.parameters.length !== 0 ||
+      !ts.isBlock(callback.body) || callback.body.statements.length !== 1) return false;
+  const consoleCall = directCallFromStatement(callback.body.statements[0]);
+  if (!consoleCall || consoleCall.arguments.length !== 1 ||
+      !ts.isPropertyAccessExpression(consoleCall.expression) ||
+      !ts.isIdentifier(consoleCall.expression.expression) ||
+      consoleCall.expression.expression.text !== "console" ||
+      !identifierResolvesToSourceFile(
+        checker,
+        consoleCall.expression.expression,
+        libSourceFile
+      ) || consoleCall.expression.name.text !== "info") return false;
+
+  const stringifyCall = unwrapExpression(consoleCall.arguments[0]);
+  if (!stringifyCall || !ts.isCallExpression(stringifyCall) ||
+      stringifyCall.arguments.length !== 1 ||
+      !ts.isPropertyAccessExpression(stringifyCall.expression) ||
+      !ts.isIdentifier(stringifyCall.expression.expression) ||
+      stringifyCall.expression.expression.text !== "JSON" ||
+      !identifierResolvesToSourceFile(
+        checker,
+        stringifyCall.expression.expression,
+        libSourceFile
+      ) || stringifyCall.expression.name.text !== "stringify") return false;
+
+  const payload = unwrapExpression(stringifyCall.arguments[0]);
+  if (!objectHasExactPropertyNames(payload, [
+    "durationMs",
+    "identityContext",
+    "level",
+    "method",
+    "path",
+    "releaseChannel",
+    "requestId",
+    "service",
+    "status",
+    "timestamp"
+  ])) return false;
+
+  const stringPropertyEquals = (name, expected) => {
+    const value = objectPropertyValue(payload, name);
+    return Boolean(value && ts.isStringLiteral(value) && value.text === expected);
+  };
+  const durationCall = objectPropertyValue(payload, "durationMs");
+  if (!durationCall || !ts.isCallExpression(durationCall) ||
+      durationCall.arguments.length !== 2 ||
+      !ts.isPropertyAccessExpression(durationCall.expression) ||
+      !ts.isIdentifier(durationCall.expression.expression) ||
+      durationCall.expression.expression.text !== "Math" ||
+      !identifierResolvesToSourceFile(
+        checker,
+        durationCall.expression.expression,
+        libSourceFile
+      ) || durationCall.expression.name.text !== "max" ||
+      !numericArgument(durationCall, 0, "0")) return false;
+  const elapsed = unwrapExpression(durationCall.arguments[1]);
+  const nowCall = elapsed && ts.isBinaryExpression(elapsed)
+    ? unwrapExpression(elapsed.left)
+    : undefined;
+  if (!elapsed || !ts.isBinaryExpression(elapsed) ||
+      elapsed.operatorToken.kind !== ts.SyntaxKind.MinusToken ||
+      !nowCall || !ts.isCallExpression(nowCall) || nowCall.arguments.length !== 0 ||
+      !ts.isPropertyAccessExpression(nowCall.expression) ||
+      !ts.isIdentifier(nowCall.expression.expression) ||
+      nowCall.expression.expression.text !== "Date" ||
+      !identifierResolvesToSourceFile(
+        checker,
+        nowCall.expression.expression,
+        libSourceFile
+      ) || nowCall.expression.name.text !== "now" ||
+      !propertyAccessPathMatches(elapsed.right, input, ["startedAt"], checker)) {
+    return false;
+  }
+
+  const methodCall = objectPropertyValue(payload, "method");
+  const trimCall = methodCall && ts.isCallExpression(methodCall) &&
+      methodCall.arguments.length === 0 &&
+      ts.isPropertyAccessExpression(methodCall.expression) &&
+      methodCall.expression.name.text === "toUpperCase"
+    ? unwrapExpression(methodCall.expression.expression)
+    : undefined;
+  if (!trimCall || !ts.isCallExpression(trimCall) || trimCall.arguments.length !== 0 ||
+      !ts.isPropertyAccessExpression(trimCall.expression) ||
+      trimCall.expression.name.text !== "trim" ||
+      !propertyAccessPathMatches(trimCall.expression.expression, input, ["method"], checker)) {
+    return false;
+  }
+
+  const pathCall = objectPropertyValue(payload, "path");
+  if (!pathCall || !ts.isCallExpression(pathCall) ||
+      !callTargetsDeclaration(pathCall, routeOwner, checker) ||
+      pathCall.arguments.length !== 1 ||
+      !propertyAccessPathMatches(pathCall.arguments[0], input, ["routeTemplate"], checker)) {
+    return false;
+  }
+
+  const timestampCall = objectPropertyValue(payload, "timestamp");
+  const dateConstruction = timestampCall && ts.isCallExpression(timestampCall) &&
+      timestampCall.arguments.length === 0 &&
+      ts.isPropertyAccessExpression(timestampCall.expression) &&
+      timestampCall.expression.name.text === "toISOString"
+    ? unwrapExpression(timestampCall.expression.expression)
+    : undefined;
+  return Boolean(
+    stringPropertyEquals("identityContext", "enterprise_audit_log") &&
+    stringPropertyEquals("level", "info") &&
+    propertyAccessPathMatches(
+      objectPropertyValue(payload, "releaseChannel"),
+      input,
+      ["config", "releaseChannel"],
+      checker
+    ) &&
+    propertyAccessPathMatches(
+      objectPropertyValue(payload, "requestId"),
+      input,
+      ["requestId"],
+      checker
+    ) &&
+    propertyAccessPathMatches(
+      objectPropertyValue(payload, "service"),
+      input,
+      ["serviceName"],
+      checker
+    ) &&
+    propertyAccessPathMatches(
+      objectPropertyValue(payload, "status"),
+      input,
+      ["status"],
+      checker
+    ) &&
+    dateConstruction && ts.isNewExpression(dateConstruction) &&
+    ts.isIdentifier(dateConstruction.expression) &&
+    dateConstruction.expression.text === "Date" &&
+    identifierResolvesToSourceFile(checker, dateConstruction.expression, libSourceFile) &&
+    dateConstruction.arguments?.length === 0
+  );
+}
+
 function retryQueueBatchFunctionEvidence(
   sourceFile,
   libSourceFile,
@@ -2476,6 +2711,19 @@ function templatePropertyValueValid(node, head, tail, root, pathSegments, checke
   );
 }
 
+function templateIdentifierValueValid(node, head, tail, identifier, checker) {
+  const value = unwrapExpression(node);
+  return Boolean(
+    value && ts.isTemplateExpression(value) && value.head.text === head &&
+    value.templateSpans.length === 1 && value.templateSpans[0].literal.text === tail &&
+    identifierExpressionMatches(
+      value.templateSpans[0].expression,
+      identifier,
+      checker
+    )
+  );
+}
+
 function enterpriseHeaderCallValid(
   statement,
   responseParameter,
@@ -2580,6 +2828,160 @@ function applyEnterpriseHeadersFunctionValid(sourceFile, checker) {
   );
 }
 
+function applyWorkerSecurityHeadersFunctionValid(sourceFile, checker) {
+  const declaration = exportedFunction(sourceFile, "applyWorkerSecurityHeaders");
+  if (!declaration?.body || declaration.asteriskToken ||
+      declaration.modifiers?.some((modifier) =>
+        modifier.kind === ts.SyntaxKind.AsyncKeyword) ||
+      declaration.parameters.length !== 2 ||
+      !declaration.parameters.every((parameter) => ts.isIdentifier(parameter.name)) ||
+      !typeReferenceNamed(declaration.parameters[0].type, "Response") ||
+      !declaration.parameters[1].initializer ||
+      !ts.isStringLiteral(declaration.parameters[1].initializer) ||
+      declaration.parameters[1].initializer.text !== "'none'" ||
+      declaration.type?.kind !== ts.SyntaxKind.VoidKeyword ||
+      topLevelDeclarationsNamed(sourceFile, "applyWorkerSecurityHeaders").length !== 1 ||
+      !functionReferencesAreCalls(sourceFile, declaration, checker) ||
+      declaration.body.statements.length !== 11) return false;
+
+  const [response, frameAncestors] = declaration.parameters.map((parameter) => parameter.name);
+  const literalHeader = (index, name, value) => enterpriseHeaderCallValid(
+    declaration.body.statements[index],
+    response,
+    name,
+    (node) => ts.isStringLiteral(node) && node.text === value,
+    checker
+  );
+  return literalHeader(0, "Cache-Control", "no-store") &&
+    enterpriseHeaderCallValid(
+      declaration.body.statements[1],
+      response,
+      "Content-Security-Policy",
+      (node) => templateIdentifierValueValid(
+        node,
+        "frame-ancestors ",
+        "; object-src 'none'",
+        frameAncestors,
+        checker
+      ),
+      checker
+    ) &&
+    literalHeader(2, "Cross-Origin-Opener-Policy", "same-origin") &&
+    literalHeader(3, "Cross-Origin-Resource-Policy", "cross-origin") &&
+    literalHeader(4, "Origin-Agent-Cluster", "?1") &&
+    literalHeader(5, "Permissions-Policy", "camera=(), microphone=(), geolocation=()") &&
+    literalHeader(6, "Referrer-Policy", "strict-origin-when-cross-origin") &&
+    literalHeader(7, "X-Content-Type-Options", "nosniff") &&
+    literalHeader(8, "X-Frame-Options", "DENY") &&
+    literalHeader(9, "X-Permitted-Cross-Domain-Policies", "none") &&
+    literalHeader(10, "X-XSS-Protection", "0");
+}
+
+function applyWorkerHstsHeaderFunctionValid(sourceFile, checker) {
+  const declaration = exportedFunction(sourceFile, "applyWorkerHstsHeader");
+  const defaultMaxAge = exportedConstVariable(sourceFile, "defaultWorkerHstsMaxAge");
+  if (!declaration?.body || declaration.asteriskToken ||
+      declaration.modifiers?.some((modifier) =>
+        modifier.kind === ts.SyntaxKind.AsyncKeyword) ||
+      !defaultMaxAge?.initializer || !ts.isStringLiteral(defaultMaxAge.initializer) ||
+      defaultMaxAge.initializer.text !== "63072000" ||
+      declaration.parameters.length !== 2 ||
+      !declaration.parameters.every((parameter) => ts.isIdentifier(parameter.name)) ||
+      !typeReferenceNamed(declaration.parameters[0].type, "Response") ||
+      !identifierExpressionMatches(
+        declaration.parameters[1].initializer,
+        defaultMaxAge.name,
+        checker
+      ) || declaration.type?.kind !== ts.SyntaxKind.VoidKeyword ||
+      topLevelDeclarationsNamed(sourceFile, "applyWorkerHstsHeader").length !== 1 ||
+      !functionReferencesAreCalls(sourceFile, declaration, checker) ||
+      declaration.body.statements.length !== 1) return false;
+
+  return enterpriseHeaderCallValid(
+    declaration.body.statements[0],
+    declaration.parameters[0].name,
+    "Strict-Transport-Security",
+    (node) => templateIdentifierValueValid(
+      node,
+      "max-age=",
+      "; includeSubDomains; preload",
+      declaration.parameters[1].name,
+      checker
+    ),
+    checker
+  );
+}
+
+function applyEnterpriseHeadersModuleFunctionValid(sourceFile, checker) {
+  const declaration = exportedFunction(sourceFile, "applyEnterpriseHeaders");
+  const securityOwner = exportedFunction(sourceFile, "applyWorkerSecurityHeaders");
+  const hstsOwner = exportedFunction(sourceFile, "applyWorkerHstsHeader");
+  if (!declaration?.body || declaration.asteriskToken ||
+      declaration.modifiers?.some((modifier) =>
+        modifier.kind === ts.SyntaxKind.AsyncKeyword) ||
+      declaration.parameters.length !== 3 ||
+      !declaration.parameters.every((parameter) => ts.isIdentifier(parameter.name)) ||
+      !typeReferenceNamed(declaration.parameters[0].type, "Response") ||
+      !typeReferenceNamed(declaration.parameters[1].type, "WorkerEnterpriseHeaderConfig") ||
+      declaration.parameters[2].type?.kind !== ts.SyntaxKind.StringKeyword ||
+      declaration.type?.kind !== ts.SyntaxKind.VoidKeyword ||
+      !securityOwner || !hstsOwner ||
+      topLevelDeclarationsNamed(sourceFile, "applyEnterpriseHeaders").length !== 1 ||
+      !functionReferencesAreCalls(sourceFile, declaration, checker) ||
+      declaration.body.statements.length !== 7) return false;
+
+  const [response, config, requestId] = declaration.parameters.map((parameter) => parameter.name);
+  const securityCall = directCallFromStatement(declaration.body.statements[0]);
+  if (!callTargetsDeclaration(securityCall, securityOwner, checker) ||
+      securityCall.arguments.length !== 2 ||
+      !identifierExpressionMatches(securityCall.arguments[0], response, checker) ||
+      !propertyAccessPathMatches(
+        securityCall.arguments[1],
+        config,
+        ["frameAncestors"],
+        checker
+      )) return false;
+
+  const literalHeader = (index, name, value) => enterpriseHeaderCallValid(
+    declaration.body.statements[index],
+    response,
+    name,
+    (node) => ts.isStringLiteral(node) && node.text === value,
+    checker
+  );
+  const configHeader = (index, name, property) => enterpriseHeaderCallValid(
+    declaration.body.statements[index],
+    response,
+    name,
+    (node) => propertyAccessPathMatches(node, config, [property], checker),
+    checker
+  );
+  if (!literalHeader(1, "X-Digentra-Edge", "cloudflare-workers") ||
+      !configHeader(2, "X-Digentra-Edge-Deployment", "deploymentId") ||
+      !configHeader(3, "X-Digentra-Edge-Release-Channel", "releaseChannel") ||
+      !configHeader(4, "X-Digentra-Edge-Security-Policy", "securityPolicyId") ||
+      !enterpriseHeaderCallValid(
+        declaration.body.statements[5],
+        response,
+        "X-Digentra-Request-Id",
+        (node) => identifierExpressionMatches(node, requestId, checker),
+        checker
+      )) return false;
+
+  const productionGuard = declaration.body.statements[6];
+  if (!ts.isIfStatement(productionGuard) || productionGuard.elseStatement ||
+      !propertyAccessPathMatches(productionGuard.expression, config, ["isProduction"], checker) ||
+      !ts.isBlock(productionGuard.thenStatement) ||
+      productionGuard.thenStatement.statements.length !== 1) return false;
+  const hstsCall = directCallFromStatement(productionGuard.thenStatement.statements[0]);
+  return Boolean(
+    callTargetsDeclaration(hstsCall, hstsOwner, checker) &&
+    hstsCall.arguments.length === 2 &&
+    identifierExpressionMatches(hstsCall.arguments[0], response, checker) &&
+    propertyAccessPathMatches(hstsCall.arguments[1], config, ["hstsMaxAge"], checker)
+  );
+}
+
 function responsePrimitivesModuleShapeValid(sourceFile) {
   const headerConfig = sourceFile.statements[0];
   const safeStatus = sourceFile.statements[1];
@@ -2600,6 +3002,38 @@ function responsePrimitivesModuleShapeValid(sourceFile) {
     topLevelDeclarationsNamed(sourceFile, "defaultCorsHeaders").length === 1 &&
     topLevelDeclarationsNamed(sourceFile, "applyEnterpriseHeaders").length === 1 &&
     topLevelDeclarationsNamed(sourceFile, "safeJson").length === 1;
+}
+
+function responsePrimitivesModuleShapeV2Valid(sourceFile) {
+  const headerConfig = sourceFile.statements[0];
+  const safeStatus = sourceFile.statements[1];
+  const defaultHsts = exportedConstVariable(sourceFile, "defaultWorkerHstsMaxAge");
+  const cors = exportedConstVariable(sourceFile, "defaultCorsHeaders");
+  const securityHeaders = exportedFunction(sourceFile, "applyWorkerSecurityHeaders");
+  const hsts = exportedFunction(sourceFile, "applyWorkerHstsHeader");
+  const applyHeaders = exportedFunction(sourceFile, "applyEnterpriseHeaders");
+  const safeJson = exportedFunction(sourceFile, "safeJson");
+  return sourceFile.statements.length === 8 &&
+    ts.isTypeAliasDeclaration(headerConfig) &&
+    headerConfig.name.text === "WorkerEnterpriseHeaderConfig" &&
+    ts.isTypeAliasDeclaration(safeStatus) &&
+    safeStatus.name.text === "WorkerSafeJsonStatus" &&
+    sourceFile.statements[2] === defaultHsts?.parent?.parent &&
+    sourceFile.statements[3] === cors?.parent?.parent &&
+    sourceFile.statements[4] === securityHeaders &&
+    sourceFile.statements[5] === hsts &&
+    sourceFile.statements[6] === applyHeaders &&
+    sourceFile.statements[7] === safeJson &&
+    [
+      "WorkerEnterpriseHeaderConfig",
+      "WorkerSafeJsonStatus",
+      "defaultWorkerHstsMaxAge",
+      "defaultCorsHeaders",
+      "applyWorkerSecurityHeaders",
+      "applyWorkerHstsHeader",
+      "applyEnterpriseHeaders",
+      "safeJson"
+    ].every((name) => topLevelDeclarationsNamed(sourceFile, name).length === 1);
 }
 
 function safeJsonFunctionValid(sourceFile, libSourceFile, checker) {
@@ -2659,8 +3093,10 @@ function safeJsonFunctionValid(sourceFile, libSourceFile, checker) {
 function finalizedEarlyResponseFunctionEvidence(
   sourceFile,
   responsePrimitivesSourceFile,
+  requestObservationSourceFile,
   libSourceFile,
   applyHeadersOwnerValid,
+  requestObservationOwnerValid,
   serviceOwnerValid,
   checker
 ) {
@@ -2674,13 +3110,38 @@ function finalizedEarlyResponseFunctionEvidence(
     responsePrimitivesSourceFile,
     "applyEnterpriseHeaders"
   );
-  const observationFunction = topLevelFunction(sourceFile, "scheduleRequestObservation");
-  const observationOwnerValid = scheduleRequestObservationFunctionValid(
-    sourceFile,
-    libSourceFile,
-    serviceOwnerValid,
-    checker
-  );
+  const modularObservation = Boolean(requestObservationSourceFile);
+  const observationFunction = modularObservation
+    ? exportedFunction(requestObservationSourceFile, "scheduleRequestObservation")
+    : topLevelFunction(sourceFile, "scheduleRequestObservation");
+  const observationImport = modularObservation
+    ? valueImportSpecifier(
+        sourceFile,
+        "./api-worker/requestObservation",
+        "scheduleRequestObservation"
+      )
+    : undefined;
+  const preRoutingImport = modularObservation
+    ? valueImportSpecifier(
+        sourceFile,
+        "./api-worker/requestObservation",
+        "workerPreRoutingObservationRouteId"
+      )
+    : undefined;
+  const preRoutingOwner = modularObservation
+    ? exportedConstVariable(
+        requestObservationSourceFile,
+        "workerPreRoutingObservationRouteId"
+      )
+    : undefined;
+  const observationOwnerValid = modularObservation
+    ? requestObservationOwnerValid
+    : scheduleRequestObservationFunctionValid(
+        sourceFile,
+        libSourceFile,
+        serviceOwnerValid,
+        checker
+      );
   const invalid = () => ({
     declaration,
     headerOwnerValid: applyHeadersOwnerValid,
@@ -2721,19 +3182,20 @@ function finalizedEarlyResponseFunctionEvidence(
         checker
       )) return invalid();
   const observationCall = directCallFromStatement(observationStatement);
-  if (!callTargetsDeclaration(observationCall, observationFunction, checker) ||
-      observationCall.arguments.length !== 1) return invalid();
+  const observationCallOwnerValid = modularObservation
+    ? observationCall && ts.isIdentifier(observationCall.expression) &&
+      referenceResolvesToExport(
+        checker,
+        observationCall.expression,
+        observationImport,
+        observationFunction
+      )
+    : callTargetsDeclaration(observationCall, observationFunction, checker);
+  if (!observationCallOwnerValid || observationCall.arguments.length !== 1) {
+    return invalid();
+  }
   const observation = unwrapExpression(observationCall.arguments[0]);
-  if (!objectHasExactPropertyNames(
-    observation,
-    ["config", "context", "path", "requestId", "startedAt", "status"]
-  )) return invalid();
-  const pathValue = objectPropertyValue(observation, "path");
-  const pathProperty = unwrapExpression(pathValue);
-  const pathUrl = ts.isPropertyAccessExpression(pathProperty) && pathProperty.name.text === "pathname"
-    ? unwrapExpression(pathProperty.expression)
-    : undefined;
-  const valuesValid = propertyAccessPathMatches(
+  const commonValuesValid = propertyAccessPathMatches(
     objectPropertyValue(observation, "config"),
     declaration.parameters[1].name,
     ["config"],
@@ -2758,16 +3220,66 @@ function finalizedEarlyResponseFunctionEvidence(
     declaration.parameters[0].name,
     ["status"],
     checker
-  ) && Boolean(pathUrl) && ts.isNewExpression(pathUrl) && ts.isIdentifier(pathUrl.expression) &&
-    pathUrl.expression.text === "URL" &&
-    identifierResolvesToSourceFile(checker, pathUrl.expression, libSourceFile) &&
-    pathUrl.arguments?.length === 1 &&
-    propertyAccessPathMatches(
-      pathUrl.arguments[0],
-      declaration.parameters[1].name,
-      ["request", "url"],
-      checker
+  );
+  let valuesValid = false;
+  if (modularObservation) {
+    if (!objectHasExactPropertyNames(observation, [
+      "config",
+      "context",
+      "method",
+      "requestId",
+      "routeTemplate",
+      "serviceName",
+      "startedAt",
+      "status"
+    ])) return invalid();
+    const routeTemplate = objectPropertyValue(observation, "routeTemplate");
+    const serviceDeclaration = topLevelVariable(sourceFile, "serviceName");
+    valuesValid = Boolean(
+      commonValuesValid &&
+      propertyAccessPathMatches(
+        objectPropertyValue(observation, "method"),
+        declaration.parameters[1].name,
+        ["request", "method"],
+        checker
+      ) &&
+      routeTemplate && ts.isIdentifier(routeTemplate) &&
+      referenceResolvesToExport(
+        checker,
+        routeTemplate,
+        preRoutingImport,
+        preRoutingOwner
+      ) &&
+      serviceDeclaration && identifierExpressionMatches(
+        objectPropertyValue(observation, "serviceName"),
+        serviceDeclaration.name,
+        checker
+      )
     );
+  } else {
+    if (!objectHasExactPropertyNames(
+      observation,
+      ["config", "context", "path", "requestId", "startedAt", "status"]
+    )) return invalid();
+    const pathValue = objectPropertyValue(observation, "path");
+    const pathProperty = unwrapExpression(pathValue);
+    const pathUrl = ts.isPropertyAccessExpression(pathProperty) &&
+        pathProperty.name.text === "pathname"
+      ? unwrapExpression(pathProperty.expression)
+      : undefined;
+    valuesValid = Boolean(
+      commonValuesValid && pathUrl && ts.isNewExpression(pathUrl) &&
+      ts.isIdentifier(pathUrl.expression) && pathUrl.expression.text === "URL" &&
+      identifierResolvesToSourceFile(checker, pathUrl.expression, libSourceFile) &&
+      pathUrl.arguments?.length === 1 &&
+      propertyAccessPathMatches(
+        pathUrl.arguments[0],
+        declaration.parameters[1].name,
+        ["request", "url"],
+        checker
+      )
+    );
+  }
   return {
     declaration,
     headerOwnerValid: applyHeadersOwnerValid,
@@ -2957,10 +3469,12 @@ function httpWiringEvidence(
   guardFunction,
   safeJsonFunction,
   responsePrimitivesSourceFile,
+  requestObservationSourceFile,
   libSourceFile,
   honoSourceFile,
   honoSecureHeadersSourceFile,
   applyHeadersOwnerValid,
+  requestObservationOwnerValid,
   serviceOwnerValid,
   responseOwnerValid
 ) {
@@ -2968,8 +3482,10 @@ function httpWiringEvidence(
   const finalizedEvidence = finalizedEarlyResponseFunctionEvidence(
     sourceFile,
     responsePrimitivesSourceFile,
+    requestObservationSourceFile,
     libSourceFile,
     applyHeadersOwnerValid,
+    requestObservationOwnerValid,
     serviceOwnerValid,
     checker
   );
@@ -3474,6 +3990,9 @@ function secretOwnershipEvidence(
   bundleRuntimeSources,
   expectedSecrets
 ) {
+  const requestObservationSource = bundleRuntimeSources.find(
+    (entry) => entry.path === "cloudflare/api-worker/requestObservation.ts"
+  )?.source;
   const {
     apiWorkerAst,
     checker,
@@ -3482,6 +4001,7 @@ function secretOwnershipEvidence(
     honoSecureHeadersAst,
     libAst,
     program,
+    requestObservationAst,
     responsePrimitivesAst,
     runtimeGuardsAst,
     workerConfigAst
@@ -3490,19 +4010,25 @@ function secretOwnershipEvidence(
     runtimeGuardsSource,
     workerConfigSource,
     responsePrimitivesSource,
-    configPrimitivesSource
+    configPrimitivesSource,
+    requestObservationSource
   );
   const apiWorkerSyntaxValid = syntaxValid(program, apiWorkerAst);
   const bundleImportGraph = bundleImportGraphCoverageEvidence(bundleRuntimeSources);
-  const bundleCanonicalOwnerIdentity = bundleCanonicalOwnerIdentityEvidence(
-    bundleRuntimeSources,
-    {
+  const canonicalOwnerSources = {
       "cloudflare/api-worker.ts": apiWorkerSource,
       "cloudflare/api-worker/configPrimitives.ts": configPrimitivesSource,
       "cloudflare/api-worker/responsePrimitives.ts": responsePrimitivesSource,
       "cloudflare/api-worker/runtimeGuards.ts": runtimeGuardsSource,
       "cloudflare/api-worker/workerConfig.ts": workerConfigSource
-    }
+  };
+  if (requestObservationSource !== undefined) {
+    canonicalOwnerSources["cloudflare/api-worker/requestObservation.ts"] =
+      requestObservationSource;
+  }
+  const bundleCanonicalOwnerIdentity = bundleCanonicalOwnerIdentityEvidence(
+    bundleRuntimeSources,
+    canonicalOwnerSources
   );
   const globalRuntimeIntegrity = bundleGlobalRuntimeIntegrityEvidence(
     bundleImportGraph.reachableSources
@@ -3516,6 +4042,8 @@ function secretOwnershipEvidence(
   );
   const configPrimitivesSyntaxValid = syntaxValid(program, configPrimitivesAst);
   const responsePrimitivesSyntaxValid = syntaxValid(program, responsePrimitivesAst);
+  const requestObservationSyntaxValid = requestObservationSource === undefined ||
+    syntaxValid(program, requestObservationAst);
   const runtimeGuardsSyntaxValid = syntaxValid(program, runtimeGuardsAst);
   const workerConfigSyntaxValid = syntaxValid(program, workerConfigAst);
   const forbiddenDeclaration = topLevelVariable(
@@ -3622,21 +4150,57 @@ function secretOwnershipEvidence(
     program,
     responsePrimitivesAst
   );
-  const applyHeadersOwnerValid = applyEnterpriseHeadersFunctionValid(
+  const legacyApplyHeadersOwnerValid = applyEnterpriseHeadersFunctionValid(
     responsePrimitivesAst,
     checker
   );
-  const responsePrimitivesModuleValid = responsePrimitivesModuleShapeValid(
+  const legacyResponsePrimitivesModuleValid = responsePrimitivesModuleShapeValid(
     responsePrimitivesAst
   );
+  const modularSecurityHeadersOwnerValid = applyWorkerSecurityHeadersFunctionValid(
+    responsePrimitivesAst,
+    checker
+  );
+  const modularHstsOwnerValid = applyWorkerHstsHeaderFunctionValid(
+    responsePrimitivesAst,
+    checker
+  );
+  const modularApplyHeadersOwnerValid = applyEnterpriseHeadersModuleFunctionValid(
+    responsePrimitivesAst,
+    checker
+  );
+  const modularResponsePrimitivesModuleValid = responsePrimitivesModuleShapeV2Valid(
+    responsePrimitivesAst
+  );
+  const legacyResponseProfileValid = legacyApplyHeadersOwnerValid &&
+    legacyResponsePrimitivesModuleValid;
+  const modularResponseProfileValid = modularSecurityHeadersOwnerValid &&
+    modularHstsOwnerValid && modularApplyHeadersOwnerValid &&
+    modularResponsePrimitivesModuleValid;
+  const applyHeadersOwnerValid = legacyResponseProfileValid ||
+    modularResponseProfileValid;
+  const responsePrimitivesModuleValid = legacyResponsePrimitivesModuleValid ||
+    modularResponsePrimitivesModuleValid;
   const safeJsonOwnerValid = safeJsonFunctionValid(
     responsePrimitivesAst,
     libAst,
     checker
   );
   const responsePrimitivesOwnershipValid = responsePrimitivesSyntaxValid &&
-    responsePrimitivesCollisionDiagnosticsValid && responsePrimitivesModuleValid &&
-    applyHeadersOwnerValid && safeJsonOwnerValid;
+    responsePrimitivesCollisionDiagnosticsValid && safeJsonOwnerValid &&
+    (legacyResponseProfileValid || modularResponseProfileValid);
+  const requestObservationCollisionDiagnosticsValid =
+    requestObservationSource === undefined || ownershipCollisionDiagnosticsValid(
+      program,
+      requestObservationAst
+    );
+  const requestObservationOwnerValid = requestObservationSource === undefined ||
+    (requestObservationSyntaxValid && requestObservationCollisionDiagnosticsValid &&
+      scheduleRequestObservationModuleFunctionValid(
+        requestObservationAst,
+        libAst,
+        checker
+      ));
   const guardImport = valueImportSpecifier(
     apiWorkerAst,
     "./api-worker/runtimeGuards",
@@ -3652,6 +4216,13 @@ function secretOwnershipEvidence(
     "./api-worker/responsePrimitives",
     "safeJson"
   );
+  const requestObservationImport = requestObservationSource === undefined
+    ? undefined
+    : valueImportSpecifier(
+        apiWorkerAst,
+        "./api-worker/requestObservation",
+        "scheduleRequestObservation"
+      );
   const guardOwnerCallCount = ownerCallCount(
     apiWorkerAst,
     checker,
@@ -3684,10 +4255,12 @@ function secretOwnershipEvidence(
     guardFunction,
     safeJsonFunction,
     responsePrimitivesAst,
+    requestObservationAst,
     libAst,
     honoAst,
     honoSecureHeadersAst,
     applyHeadersOwnerValid,
+    requestObservationOwnerValid,
     serviceOwnerValid,
     responsePrimitivesOwnershipValid
   );
@@ -3697,8 +4270,17 @@ function secretOwnershipEvidence(
     ["./api-worker/runtimeGuards", Boolean(guardImport)],
     ["./api-worker/workerConfig", Boolean(loadConfigImport)],
     ["./api-worker/responsePrimitives", Boolean(safeJsonImport)],
+    ...(requestObservationSource === undefined
+      ? []
+      : [["./api-worker/requestObservation", Boolean(requestObservationImport)]]),
     ["responsePrimitives.ts:syntax", responsePrimitivesSyntaxValid],
     ["responsePrimitives.ts:safeJson", responsePrimitivesOwnershipValid],
+    ...(requestObservationSource === undefined
+      ? []
+      : [
+          ["requestObservation.ts:syntax", requestObservationSyntaxValid],
+          ["requestObservation.ts:owner", requestObservationOwnerValid]
+        ]),
     ["configPrimitives.ts:syntax", configPrimitivesSyntaxValid],
     ["configPrimitives.ts:environmentReaders", helperOwnershipValid],
     ["api-worker.ts:ownershipCollisions", apiWorkerCollisionDiagnosticsValid],
@@ -3755,8 +4337,18 @@ function secretOwnershipEvidence(
     responsePrimitivesEvidence: {
       applyHeadersOwnerValid,
       collisionDiagnosticsValid: responsePrimitivesCollisionDiagnosticsValid,
+      legacyProfileValid: legacyResponseProfileValid,
+      modularApplyHeadersOwnerValid,
+      modularHstsOwnerValid,
+      modularProfileValid: modularResponseProfileValid,
+      modularSecurityHeadersOwnerValid,
       moduleShapeValid: responsePrimitivesModuleValid,
       safeJsonOwnerValid
+    },
+    requestObservationEvidence: {
+      collisionDiagnosticsValid: requestObservationCollisionDiagnosticsValid,
+      ownerValid: requestObservationOwnerValid,
+      syntaxValid: requestObservationSyntaxValid
     },
     workerConfigEvidence: {
       collisionDiagnosticsValid: workerConfigCollisionDiagnosticsValid,

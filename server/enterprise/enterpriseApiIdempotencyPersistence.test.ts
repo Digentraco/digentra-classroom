@@ -22,6 +22,10 @@ function createCapturingClient() {
         };
       }
 
+      if (text.includes("UPDATE enterprise_api_idempotency_keys")) {
+        return { rows: [{ id: "idempotency_secret_boundary" }] };
+      }
+
       return { rows: [] };
     }
   };
@@ -52,6 +56,7 @@ describe("enterprise API idempotency persistence", () => {
     const { completeEnterpriseIdempotencyKey } = await import("./enterpriseApiIdempotency");
 
     await completeEnterpriseIdempotencyKey({
+      leaseGeneration: "1",
       recordId: "idempotency_secret_boundary",
       responseBody: {
         apiKey: "sk-idempotency-response-secret",
@@ -73,6 +78,20 @@ describe("enterprise API idempotency persistence", () => {
 
     expect(withPostgresTransaction).toHaveBeenCalledTimes(1);
     expect(persisted).toContain("job_idempotency_secret_boundary");
+    const completion = queries.find(({ text }) =>
+      text.includes("UPDATE enterprise_api_idempotency_keys")
+    );
+    expect(completion?.text).toContain("AND tenant_id = $7");
+    expect(completion?.values).toEqual([
+      "idempotency_secret_boundary",
+      202,
+      expect.any(String),
+      null,
+      null,
+      null,
+      "tenant_uuid",
+      "1"
+    ]);
     for (const unsafe of [
       "sk-idempotency-response-secret",
       "raw-idempotency-authorization",
@@ -85,5 +104,35 @@ describe("enterprise API idempotency persistence", () => {
     ]) {
       expect(persisted).not.toContain(unsafe);
     }
+  });
+
+  it("never overwrites an atomically completed record when late failure handling runs", async () => {
+    const { client, queries } = createCapturingClient();
+    const withPostgresTransaction = vi.fn(async (callback) => callback(client));
+
+    vi.doMock("../db/pool", async (importOriginal) => {
+      const original = await importOriginal<typeof import("../db/pool")>();
+
+      return {
+        ...original,
+        getPostgresPool: vi.fn(),
+        withPostgresTransaction
+      };
+    });
+
+    const { failEnterpriseIdempotencyKey } = await import("./enterpriseApiIdempotency");
+
+    await failEnterpriseIdempotencyKey({
+      error: new Error("response delivery failed after commit"),
+      leaseGeneration: "1",
+      recordId: "idempotency_secret_boundary",
+      tenantExternalKey: "tenant_northview"
+    });
+
+    const failure = queries.find(({ text }) =>
+      text.includes("SET status = 'failed'")
+    );
+    expect(failure?.text).toContain("AND status = 'processing'");
+    expect(failure?.text).toContain("AND lease_generation = $4::bigint");
   });
 });

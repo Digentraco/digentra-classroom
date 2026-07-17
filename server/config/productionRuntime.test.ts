@@ -31,6 +31,7 @@ function productionEnv(overrides: Record<string, string> = {}) {
     ENTERPRISE_AI_WORKER_TENANTS: "tenant_northview",
     ENTERPRISE_AUTH_PROVIDER: "clerk",
     ENTERPRISE_INTEGRATION_ALLOWED_HOSTS: "webhooks.digentra.example",
+    ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY: "invitation_recovery_key_12345678901234567890",
     ENTERPRISE_METRICS_ACCESS_TOKEN: "metrics_token_12345678901234567890",
     ENTERPRISE_SESSION_TOKEN_AUDIENCE: "digentra-classroom-api",
     ENTERPRISE_SESSION_TOKEN_SECRET: "session_secret_12345678901234567890",
@@ -99,6 +100,7 @@ describe("production runtime detection", () => {
         "clerk_secret_key-configured",
         "clerk_webhook_secret-configured",
         "enterprise_session_token_secret-configured",
+        "enterprise_invitation_recovery_encryption_key-configured",
         "enterprise_sso_jwt_key_material-configured",
         "gemini_text_model-gemini-3.5-flash",
         "openai_image_model-gpt-image-2",
@@ -138,6 +140,22 @@ describe("production runtime detection", () => {
     expect(classification.isReady).toBe(false);
     expect(classification.failureMessages).toContain(
       "CLERK_WEBHOOK_SECRET and CLERK_WEBHOOK_SIGNING_SECRET must match when both are set."
+    );
+  });
+
+  it("fails closed when invitation credential recovery has no dedicated key", () => {
+    const missing = classifyProductionRuntime(productionEnv({
+      ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY: ""
+    }));
+    const weak = classifyProductionRuntime(productionEnv({
+      ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY: "short"
+    }));
+
+    expect(missing.failureMessages).toContain(
+      "ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY is required in production."
+    );
+    expect(weak.failureMessages).toContain(
+      "ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY must be at least 32 characters in production."
     );
   });
 

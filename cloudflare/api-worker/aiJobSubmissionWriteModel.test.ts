@@ -224,7 +224,11 @@ function createTestDependencies(
     },
     async claimIdempotencyKey() {
       callOrder.push("claimIdempotencyKey");
-      return { recordId: "idempotency_record_001", status: "started" };
+      return {
+        leaseGeneration: "1",
+        recordId: "idempotency_record_001",
+        status: "started"
+      };
     },
     async completeIdempotencyKey() {
       callOrder.push("completeIdempotencyKey");
@@ -334,7 +338,11 @@ describe("AI job submission write model", () => {
     const callOrder: string[] = [];
     const claimIdempotencyKey = vi.fn(async () => {
       callOrder.push("claimIdempotencyKey");
-      return { recordId: "idempotency_record_001", status: "started" } as const;
+      return {
+        leaseGeneration: "1",
+        recordId: "idempotency_record_001",
+        status: "started"
+      } as const;
     });
     const dependencies = createTestDependencies({ callOrder, claimIdempotencyKey });
     const { submitAiGenerationJobToPostgres } = createAiJobSubmissionPostgresWriteModel(

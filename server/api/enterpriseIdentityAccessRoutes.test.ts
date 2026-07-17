@@ -3,11 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   claimEnterpriseIdempotencyKey,
   completeEnterpriseIdempotencyKey,
+  completeEnterpriseIdempotencyKeyInTransaction,
   enterpriseIdempotencyRequestHash,
   failEnterpriseIdempotencyKey
 } from "../enterprise/enterpriseApiIdempotency";
 import {
   createEnterpriseInvitation,
+  getEnterpriseAuthoritativeSnapshot,
   getEnterpriseSnapshot,
   retryIdentityProviderDirectoryEvent,
   runIdentityProviderDirectorySync,
@@ -19,6 +21,11 @@ import {
 } from "../enterprise/enterpriseRepository";
 import { getEnterpriseActorWithPermission } from "../enterprise/authorization";
 import { shouldUsePostgresEnterpriseState } from "../enterprise/enterpriseRuntimeBackend";
+import { invitationAcceptanceCodeHash } from "../enterprise/enterpriseInvitationCode";
+import {
+  decryptEnterpriseInvitationAcceptanceCode,
+  encryptEnterpriseInvitationAcceptanceCode
+} from "../enterprise/enterpriseInvitationCredentialRecovery";
 import { enterpriseSessionTokenCookieName } from "../enterprise/enterpriseSessionCookies";
 import type {
   EnterpriseRouteHandler,
@@ -37,6 +44,7 @@ const repositoryMocks = vi.hoisted(() => ({
   createEnterpriseSsoSession: vi.fn(),
   deprovisionEnterpriseUser: vi.fn(),
   getEnterpriseIdpDirectoryReadinessSummary: vi.fn(),
+  getEnterpriseAuthoritativeSnapshot: vi.fn(),
   getEnterpriseSnapshot: vi.fn(),
   hardenEnterpriseAccessReviewReadiness: vi.fn(),
   hardenEnterpriseIdpDirectoryReadiness: vi.fn(),
@@ -67,10 +75,17 @@ const authMocks = vi.hoisted(() => ({
 const enterpriseIdempotencyMocks = vi.hoisted(() => ({
   claimEnterpriseIdempotencyKey: vi.fn(),
   completeEnterpriseIdempotencyKey: vi.fn(),
+  completeEnterpriseIdempotencyKeyInTransaction: vi.fn(),
   failEnterpriseIdempotencyKey: vi.fn()
+}));
+const invitationCreateAuthorizationMocks = vi.hoisted(() => ({
+  verifyEnterpriseInvitationCreateAuthorization: vi.fn(async () => undefined),
+  verifyEnterpriseInvitationCreateAuthorizationInTransaction: vi.fn(async () => undefined)
 }));
 
 const originalSsoJwtEnv = {
+  ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY:
+    process.env.ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY,
   ENTERPRISE_SSO_JWT_ALLOWED_ALGORITHMS: process.env.ENTERPRISE_SSO_JWT_ALLOWED_ALGORITHMS,
   ENTERPRISE_SSO_JWT_AUDIENCE: process.env.ENTERPRISE_SSO_JWT_AUDIENCE,
   ENTERPRISE_SSO_JWT_ISSUER: process.env.ENTERPRISE_SSO_JWT_ISSUER,
@@ -95,6 +110,8 @@ vi.mock("../enterprise/enterpriseApiIdempotency", async (importOriginal) => {
     ...actual,
     claimEnterpriseIdempotencyKey: enterpriseIdempotencyMocks.claimEnterpriseIdempotencyKey,
     completeEnterpriseIdempotencyKey: enterpriseIdempotencyMocks.completeEnterpriseIdempotencyKey,
+    completeEnterpriseIdempotencyKeyInTransaction:
+      enterpriseIdempotencyMocks.completeEnterpriseIdempotencyKeyInTransaction,
     failEnterpriseIdempotencyKey: enterpriseIdempotencyMocks.failEnterpriseIdempotencyKey
   };
 });
@@ -106,6 +123,10 @@ vi.mock("../enterprise/enterpriseRuntimeBackend", async (importOriginal) => {
     shouldUsePostgresEnterpriseState: vi.fn(() => false)
   };
 });
+vi.mock(
+  "../enterprise/enterpriseInvitationCreateAuthorization",
+  () => invitationCreateAuthorizationMocks
+);
 
 type RouteHandler = EnterpriseRouteHandler;
 
@@ -260,6 +281,24 @@ describe("enterprise identity access routes", () => {
     tenantId: "tenant_northview"
   };
 
+  function invitationRecord(tokenPreview: string | undefined) {
+    const invitation = {
+      createdAt: "2026-07-14T08:00:00.000Z",
+      email: "teacher@school.example",
+      expiresAt: "2026-07-21T08:00:00.000Z",
+      id: "invitation_route_unit",
+      invitedById: "user_001",
+      invitedByName: "Security Admin",
+      roles: ["teacher" as const],
+      status: "pending" as const,
+      tenantId: "tenant_northview"
+    };
+
+    return tokenPreview === undefined
+      ? invitation
+      : { ...invitation, tokenPreview };
+  }
+
   function idpJobWithSecretMaterial() {
     return {
       adapter: "okta_scim",
@@ -290,14 +329,25 @@ describe("enterprise identity access routes", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(claimEnterpriseIdempotencyKey).mockReset();
+    vi.mocked(completeEnterpriseIdempotencyKey).mockReset();
+    vi.mocked(completeEnterpriseIdempotencyKeyInTransaction).mockReset();
+    vi.mocked(failEnterpriseIdempotencyKey).mockReset();
+    invitationCreateAuthorizationMocks.verifyEnterpriseInvitationCreateAuthorization.mockClear();
+    invitationCreateAuthorizationMocks.verifyEnterpriseInvitationCreateAuthorizationInTransaction.mockClear();
     vi.mocked(getEnterpriseSnapshot).mockResolvedValue(snapshot as never);
+    vi.mocked(getEnterpriseAuthoritativeSnapshot).mockResolvedValue(snapshot as never);
     vi.mocked(getEnterpriseActorWithPermission).mockReturnValue(actor as never);
     vi.mocked(shouldUsePostgresEnterpriseState).mockReturnValue(false);
     vi.mocked(claimEnterpriseIdempotencyKey).mockResolvedValue({
+      leaseGeneration: "1",
       recordId: "idem_identity_route",
       status: "started"
     } as never);
     vi.mocked(completeEnterpriseIdempotencyKey).mockResolvedValue(undefined as never);
+    vi.mocked(completeEnterpriseIdempotencyKeyInTransaction).mockResolvedValue(
+      undefined as never
+    );
     vi.mocked(failEnterpriseIdempotencyKey).mockResolvedValue(undefined as never);
     vi.mocked(authMocks.getEnterpriseRequestContext).mockReturnValue({
       requestId: "req_identity",
@@ -392,7 +442,8 @@ describe("enterprise identity access routes", () => {
     repositoryMocks.createEnterpriseSsoSession.mockResolvedValue({
       session: {
         expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
-        id: "session_sso_route"
+        id: "session_sso_route",
+        status: "active"
       },
       sessionToken: "token_sso_route",
       snapshot
@@ -442,7 +493,8 @@ describe("enterprise identity access routes", () => {
     repositoryMocks.createEnterpriseSsoSession.mockResolvedValue({
       session: {
         expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
-        id: "session_cookie_route"
+        id: "session_cookie_route",
+        status: "active"
       },
       sessionToken: "dst1.cookie-session-token",
       snapshot
@@ -455,7 +507,7 @@ describe("enterprise identity access routes", () => {
       deviceName: "Managed teacher browser",
       email: "teacher@school.example"
     });
-    const { headers, response, status } = createMockResponse(request);
+    const { headers, json, response, status } = createMockResponse(request);
 
     await handlers.post("/api/enterprise/auth/sso-session")(request, response);
 
@@ -469,13 +521,299 @@ describe("enterprise identity access routes", () => {
     expect(cookieHeader).toContain("SameSite=Strict");
     expect(cookieHeader).toContain("Path=/");
     expect(cookieHeader).toMatch(/Max-Age=\d+/);
+    expect(json.mock.calls[0]?.[0]).not.toHaveProperty("auth.sessionToken");
+  });
+
+  it("returns a session proof only to an explicit non-browser native client", async () => {
+    repositoryMocks.createEnterpriseSsoSession.mockResolvedValue({
+      session: {
+        expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+        id: "session_native_route",
+        status: "active"
+      },
+      sessionToken: "dst1.native-session-token",
+      snapshot
+    });
+    const handlers = registeredHandlers();
+    const request = createMockRequest(
+      {
+        claims: { group: "teachers" },
+        deviceName: "Managed native device",
+        email: "teacher@school.example"
+      },
+      {},
+      { "x-digentra-client-platform": "native" }
+    );
+    const { headers, json, response } = createMockResponse(request);
+
+    await handlers.post("/api/enterprise/auth/sso-session")(request, response);
+
+    expect(json.mock.calls[0]?.[0]).toHaveProperty(
+      "auth.sessionToken",
+      "dst1.native-session-token"
+    );
+    expect(headers.has("Set-Cookie")).toBe(false);
+  });
+
+  it("fails closed when the repository cannot deliver a valid issued credential", async () => {
+    const handlers = registeredHandlers();
+
+    for (const auth of [
+      {
+        session: {
+          expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+          id: "session_missing_token",
+          status: "active"
+        },
+        snapshot
+      },
+      {
+        session: {
+          expiresAt: new Date(Date.now() - 1).toISOString(),
+          id: "session_expired_delivery",
+          status: "active"
+        },
+        sessionToken: "dst1.expired-session-token",
+        snapshot
+      }
+    ]) {
+      repositoryMocks.createEnterpriseSsoSession.mockResolvedValueOnce(auth as never);
+      const request = createMockRequest({
+        claims: { group: "teachers" },
+        deviceName: "Managed teacher browser",
+        email: "teacher@school.example"
+      });
+      const { headers, json, response, status } = createMockResponse(request);
+
+      await handlers.post("/api/enterprise/auth/sso-session")(request, response);
+
+      expect(status).toHaveBeenCalledWith(500);
+      expect(json.mock.calls[0]?.[0]).toMatchObject({
+        errorInfo: { code: "internal_error" },
+        success: false
+      });
+      expect(headers.has("Set-Cookie")).toBe(false);
+    }
+  });
+
+  it("keeps native bearer custody cookie-free across invitation and demo session issuance", async () => {
+    const auth = {
+      session: {
+        expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+        id: "session_native_route",
+        status: "active"
+      },
+      sessionToken: "dst1.native-route-session-token",
+      snapshot
+    };
+    repositoryMocks.acceptEnterpriseInvitation.mockResolvedValue(auth);
+    repositoryMocks.createEnterpriseDemoSession.mockResolvedValue(auth);
+    const handlers = registeredHandlers();
+    const scenarios = [
+      {
+        body: {
+          acceptanceCode: "00112233445566778899AABBCCDDEEFF",
+          deviceName: "Managed native device",
+          invitationId: "invitation_native_001"
+        },
+        path: "/api/enterprise/auth/accept-invitation"
+      },
+      {
+        body: {
+          deviceName: "Managed native device",
+          userId: "teacher_native_001"
+        },
+        path: "/api/enterprise/auth/demo-session"
+      }
+    ] as const;
+
+    for (const scenario of scenarios) {
+      const request = createMockRequest(
+        scenario.body,
+        {},
+        { "x-digentra-client-platform": "native" }
+      );
+      const { headers, json, response } = createMockResponse(request);
+
+      await handlers.post(scenario.path)(request, response);
+
+      expect(json.mock.calls[0]?.[0]).toHaveProperty(
+        "auth.sessionToken",
+        auth.sessionToken
+      );
+      expect(headers.has("Set-Cookie")).toBe(false);
+    }
+  });
+
+  it("uses the internal snapshot authority for invitation acceptance without exposing its digest", async () => {
+    const acceptanceCode = "00112233445566778899AABBCCDDEEFF";
+    const authoritativeSnapshot = {
+      ...snapshot,
+      invitations: [
+        {
+          ...invitationRecord(invitationAcceptanceCodeHash(acceptanceCode)),
+          id: "invitation_authority_route_001"
+        }
+      ]
+    };
+    const clientSnapshot = {
+      ...authoritativeSnapshot,
+      invitations: [
+        {
+          ...invitationRecord(undefined),
+          id: "invitation_authority_route_001"
+        }
+      ]
+    };
+    const auth = {
+      session: {
+        expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+        id: "session_invitation_authority_route_001",
+        status: "active"
+      },
+      sessionToken: "dst1.invitation-authority-route-token",
+      snapshot: clientSnapshot
+    };
+    vi.mocked(getEnterpriseSnapshot).mockResolvedValueOnce(clientSnapshot as never);
+    vi.mocked(getEnterpriseAuthoritativeSnapshot).mockResolvedValueOnce(
+      authoritativeSnapshot as never
+    );
+    repositoryMocks.acceptEnterpriseInvitation.mockResolvedValueOnce(auth as never);
+    const request = createMockRequest({
+      acceptanceCode,
+      deviceName: "Managed native device",
+      invitationId: "invitation_authority_route_001"
+    }, {}, {
+      "x-digentra-client-platform": "native"
+    });
+    const { json, response } = createMockResponse(request);
+
+    await registeredHandlers().post("/api/enterprise/auth/accept-invitation")(
+      request,
+      response
+    );
+
+    expect(getEnterpriseAuthoritativeSnapshot).toHaveBeenCalledOnce();
+    expect(getEnterpriseSnapshot).not.toHaveBeenCalled();
+    expect(authMocks.getEnterpriseRequestContext).toHaveBeenCalledWith(
+      authoritativeSnapshot,
+      request
+    );
+    expect(repositoryMocks.acceptEnterpriseInvitation).toHaveBeenCalledWith(
+      expect.objectContaining({ invitationId: "invitation_authority_route_001" }),
+      expect.anything(),
+      authoritativeSnapshot
+    );
+    expect(JSON.stringify(json.mock.calls[0]?.[0])).not.toContain(
+      invitationAcceptanceCodeHash(acceptanceCode)
+    );
+  });
+
+  it("atomically completes PostgreSQL invitation acceptance with an encrypted session recovery", async () => {
+    process.env.ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY = "r".repeat(48);
+    vi.mocked(shouldUsePostgresEnterpriseState).mockReturnValue(true);
+    vi.mocked(claimEnterpriseIdempotencyKey).mockResolvedValueOnce({
+      leaseGeneration: "1",
+      recordId: "00000000-0000-4000-8000-000000000029",
+      status: "started"
+    });
+    const sessionToken = `dst1.${"a".repeat(32)}.${"b".repeat(43)}`;
+    const auth = {
+      session: {
+        createdAt: "2026-07-14T10:00:00.000Z",
+        deviceName: "Managed native device",
+        expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+        id: "session_invitation_accept_route_001",
+        lastSeenAt: "2026-07-14T10:00:00.000Z",
+        roles: ["teacher"],
+        status: "active",
+        tenantId: "tenant_northview",
+        userId: "teacher_invitation_accept_route_001",
+        userName: "Invited teacher"
+      },
+      sessionToken,
+      snapshot
+    };
+    repositoryMocks.acceptEnterpriseInvitation.mockImplementationOnce(
+      async (_input, _context, _snapshot, options) => {
+        if (!options?.afterPersist) {
+          throw new Error("expected invitation acceptance idempotency persistence hook");
+        }
+
+        await options.afterPersist({
+          client: {} as never,
+          session: auth.session as never,
+          sessionToken,
+          snapshot: snapshot as never,
+          tenantId: "11111111-1111-1111-1111-111111111111"
+        });
+        return auth as never;
+      }
+    );
+    const handlers = registeredHandlers();
+    const request = createMockRequest({
+      acceptanceCode: "00112233445566778899AABBCCDDEEFF",
+      deviceName: "Managed native device",
+      invitationId: "invitation_native_001"
+    }, {}, {
+      "Idempotency-Key": "invitation-accept:route:001",
+      "x-digentra-client-platform": "native"
+    });
+    const { json, response } = createMockResponse(request);
+
+    await handlers.post("/api/enterprise/auth/accept-invitation")(request, response);
+
+    expect(claimEnterpriseIdempotencyKey).toHaveBeenCalledWith(expect.objectContaining({
+      actorExternalKey: undefined,
+      idempotencyKey: "invitation-accept:route:001",
+      operationKey: "enterprise.invitations.accept",
+      requestPath: "/api/enterprise/auth/accept-invitation"
+    }));
+    expect(completeEnterpriseIdempotencyKeyInTransaction).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        recovery: expect.objectContaining({
+          expiresInSeconds: 300,
+          purpose: "invitation_session_token"
+        }),
+        responseBody: {
+          result: {
+            invitationId: "invitation_native_001",
+            sessionId: auth.session.id
+          },
+          success: true
+        },
+        responseStatus: 200
+      })
+    );
+    expect(JSON.stringify(
+      vi.mocked(completeEnterpriseIdempotencyKeyInTransaction).mock.calls[0]?.[1]
+    )).not.toContain(sessionToken);
+    expect(json.mock.calls[0]?.[0]).toHaveProperty("auth.sessionToken", sessionToken);
+  });
+
+  it("rejects legacy low-entropy invitation codes before repository access", async () => {
+    const handlers = registeredHandlers();
+    const request = createMockRequest({
+      acceptanceCode: "0000AAAA",
+      deviceName: "Managed native device",
+      invitationId: "invitation_native_001"
+    });
+    const { json, response, status } = createMockResponse(request);
+
+    await handlers.post("/api/enterprise/auth/accept-invitation")(request, response);
+
+    expect(status).toHaveBeenCalledWith(400);
+    expect(json.mock.calls[0]?.[0]).toMatchObject({ success: false });
+    expect(repositoryMocks.acceptEnterpriseInvitation).not.toHaveBeenCalled();
   });
 
   it("redacts raw SSO claims and snapshot secrets from auth session responses", async () => {
     repositoryMocks.createEnterpriseSsoSession.mockResolvedValue({
       session: {
         expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
-        id: "session_sso_route"
+        id: "session_sso_route",
+        status: "active"
       },
       sessionToken: "token_sso_route",
       snapshot: snapshotWithIdpSecretMaterial(),
@@ -824,6 +1162,198 @@ describe("enterprise identity access routes", () => {
     expect(createEnterpriseInvitation).not.toHaveBeenCalled();
   });
 
+  it("returns only the new invitation and its one-time acceptance code", async () => {
+    vi.mocked(createEnterpriseInvitation).mockImplementationOnce(
+      async (_input, _actor, _snapshot, options) => {
+        const acceptanceCode = options?.codeFactory?.();
+
+        if (!acceptanceCode) {
+          throw new Error("expected invitation acceptance code factory");
+        }
+
+        return {
+          ...snapshot,
+          invitations: [invitationRecord(acceptanceCode)]
+        } as never;
+      }
+    );
+    const handlers = registeredHandlers();
+    const request = createMockRequest({
+      email: "teacher@school.example",
+      expiresInDays: 7,
+      roles: ["teacher"]
+    }, {}, { "Idempotency-Key": "invitation-create:unit:local" });
+    const { json, response, status } = createMockResponse(request);
+
+    await handlers.post("/api/enterprise/invitations")(request, response);
+
+    expect(status).toHaveBeenCalledWith(201);
+    const payload = json.mock.calls[0]?.[0] as Record<string, unknown> & {
+      result: { acceptanceCode: string; invitation: Record<string, unknown> };
+    };
+    expect(Object.keys(payload).sort()).toEqual(["result", "success"]);
+    expect(Object.keys(payload.result).sort()).toEqual(["acceptanceCode", "invitation"]);
+    expect(payload.result.acceptanceCode).toMatch(/^[A-F0-9]{32}$/u);
+    expect(payload.result.invitation).not.toHaveProperty("tokenPreview");
+    expect(payload).not.toHaveProperty("snapshot");
+  });
+
+  it("atomically completes invitation creation with encrypted recovery and a secret-free replay body", async () => {
+    process.env.ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY = "r".repeat(48);
+    vi.mocked(shouldUsePostgresEnterpriseState).mockReturnValue(true);
+    vi.mocked(claimEnterpriseIdempotencyKey).mockResolvedValueOnce({
+      leaseGeneration: "1",
+      recordId: "00000000-0000-4000-8000-000000000019",
+      status: "started"
+    });
+    vi.mocked(createEnterpriseInvitation).mockImplementationOnce(
+      async (_input, _actor, _snapshot, options) => {
+        const acceptanceCode = options?.codeFactory?.();
+
+        if (!acceptanceCode || !options?.afterPersist) {
+          throw new Error("expected atomic invitation persistence hooks");
+        }
+
+        const createdSnapshot = {
+          ...snapshot,
+          invitations: [invitationRecord(acceptanceCode)]
+        };
+        await options.beforePersist?.({
+          client: {} as never,
+          tenantId: "11111111-1111-1111-1111-111111111111"
+        });
+        await options.afterPersist({
+          client: {} as never,
+          snapshot: createdSnapshot as never,
+          tenantId: "11111111-1111-1111-1111-111111111111"
+        });
+        return createdSnapshot as never;
+      }
+    );
+    const requestBody = {
+      email: "teacher@school.example",
+      expiresInDays: 7,
+      roles: ["teacher"]
+    };
+    const request = createMockRequest(requestBody, {}, {
+      "Idempotency-Key": "invitation-create:unit:atomic"
+    });
+    const { json, response } = createMockResponse(request);
+
+    await registeredHandlers().post("/api/enterprise/invitations")(request, response);
+
+    const publicBody = json.mock.calls[0]?.[0] as {
+      result: { acceptanceCode: string };
+    };
+    const completion = vi.mocked(completeEnterpriseIdempotencyKeyInTransaction)
+      .mock.calls[0]?.[1];
+    expect(completion?.responseBody).not.toHaveProperty("result.acceptanceCode");
+    expect(JSON.stringify(completion?.responseBody)).not.toContain(
+      publicBody.result.acceptanceCode
+    );
+    expect(completion?.recovery?.ciphertext).not.toContain(
+      publicBody.result.acceptanceCode
+    );
+    expect(decryptEnterpriseInvitationAcceptanceCode({
+      context: {
+        actorExternalKey: "user_001",
+        idempotencyKey: "invitation-create:unit:atomic",
+        operationKey: "enterprise.invitations.create",
+        recordId: "00000000-0000-4000-8000-000000000019",
+        requestHash: enterpriseIdempotencyRequestHash({
+          body: requestBody,
+          operationKey: "enterprise.invitations.create",
+          requestMethod: "POST",
+          requestPath: "/api/enterprise/invitations"
+        }),
+        requestMethod: "POST",
+        requestPath: "/api/enterprise/invitations",
+        tenantExternalKey: "tenant_northview"
+      },
+      encryptedAcceptanceCode: completion!.recovery!.ciphertext,
+      encryptionKey: process.env.ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY!
+    })).toBe(publicBody.result.acceptanceCode);
+    expect(completeEnterpriseIdempotencyKey).not.toHaveBeenCalled();
+    expect(
+      invitationCreateAuthorizationMocks
+        .verifyEnterpriseInvitationCreateAuthorizationInTransaction
+    ).toHaveBeenCalledTimes(1);
+  });
+
+  it("replays the same invitation credential only after snapshot authority matches", async () => {
+    const encryptionKey = "s".repeat(48);
+    const acceptanceCode = "00112233445566778899AABBCCDDEEFF";
+    const requestBody = {
+      email: "teacher@school.example",
+      expiresInDays: 7,
+      roles: ["teacher"]
+    };
+    const idempotencyKey = "invitation-create:unit:replay";
+    const recordId = "00000000-0000-4000-8000-000000000029";
+    const requestHash = enterpriseIdempotencyRequestHash({
+      body: requestBody,
+      operationKey: "enterprise.invitations.create",
+      requestMethod: "POST",
+      requestPath: "/api/enterprise/invitations"
+    });
+    const invitation = invitationRecord(invitationAcceptanceCodeHash(acceptanceCode));
+    const safeBody = {
+      result: {
+        invitation: invitationRecord(undefined)
+      },
+      success: true as const
+    };
+    process.env.ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY = encryptionKey;
+    vi.mocked(shouldUsePostgresEnterpriseState).mockReturnValue(true);
+    vi.mocked(getEnterpriseAuthoritativeSnapshot)
+      .mockResolvedValueOnce(snapshot as never)
+      .mockResolvedValueOnce({
+        ...snapshot,
+        invitations: [invitation]
+      } as never);
+    vi.mocked(claimEnterpriseIdempotencyKey).mockResolvedValueOnce({
+      recordId,
+      recovery: {
+        ciphertext: encryptEnterpriseInvitationAcceptanceCode({
+          acceptanceCode,
+          context: {
+            actorExternalKey: "user_001",
+            idempotencyKey,
+            operationKey: "enterprise.invitations.create",
+            recordId,
+            requestHash,
+            requestMethod: "POST",
+            requestPath: "/api/enterprise/invitations",
+            tenantExternalKey: "tenant_northview"
+          },
+          encryptionKey
+        }),
+        expiresAt: "2099-07-14T08:05:00.000Z",
+        purpose: "invitation_acceptance_code"
+      },
+      responseBody: safeBody,
+      responseStatus: 201,
+      status: "replayed"
+    });
+    const request = createMockRequest(requestBody, {}, { "Idempotency-Key": idempotencyKey });
+    const { json, response, setHeader, status } = createMockResponse(request);
+
+    await registeredHandlers().post("/api/enterprise/invitations")(request, response);
+
+    expect(status).toHaveBeenCalledWith(201);
+    expect(setHeader).toHaveBeenCalledWith("x-digentra-idempotency-replayed", "true");
+    expect(json).toHaveBeenCalledWith({
+      result: {
+        acceptanceCode,
+        invitation: invitationRecord(undefined)
+      },
+      success: true
+    });
+    expect(createEnterpriseInvitation).not.toHaveBeenCalled();
+    expect(completeEnterpriseIdempotencyKeyInTransaction).not.toHaveBeenCalled();
+    expect(getEnterpriseAuthoritativeSnapshot).toHaveBeenCalledTimes(2);
+  });
+
   it("claims and completes PostgreSQL idempotency for direct IdP directory sync", async () => {
     vi.mocked(shouldUsePostgresEnterpriseState).mockReturnValue(true);
     vi.mocked(runIdentityProviderDirectorySync).mockResolvedValue({
@@ -939,6 +1469,7 @@ describe("enterprise identity access routes", () => {
     expect(status).toHaveBeenCalledWith(500);
     expect(failEnterpriseIdempotencyKey).toHaveBeenCalledWith({
       error: persistenceError,
+      leaseGeneration: "1",
       recordId: "idem_identity_route",
       tenantExternalKey: "tenant_northview"
     });

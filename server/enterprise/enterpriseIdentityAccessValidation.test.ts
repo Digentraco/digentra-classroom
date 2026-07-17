@@ -48,12 +48,12 @@ describe("enterprise identity-access validation", () => {
 
     expect(
       validateAcceptEnterpriseInvitationInput({
-        acceptanceCode: " invite-Code_123 ",
+        acceptanceCode: " 00112233445566778899AABBCCDDEEFF ",
         deviceName: " District Laptop ",
         invitationId: " invite_unit "
       })
     ).toEqual({
-      acceptanceCode: "invite-Code_123",
+      acceptanceCode: "00112233445566778899AABBCCDDEEFF",
       deviceName: "District Laptop",
       invitationId: "invite_unit"
     });

@@ -14,6 +14,7 @@ import {
 
 export type AiJobSubmissionIdempotencyClaim =
   | {
+      leaseGeneration: string;
       recordId: string;
       status: "started";
     }
@@ -66,6 +67,7 @@ export type AiJobSubmissionWriteModelDependencies<Config> = {
   }): Promise<AiJobSubmissionIdempotencyClaim>;
   completeIdempotencyKey(input: {
     client: PostgresClientLike;
+    leaseGeneration: string;
     recordId: string;
     responseBody: Record<string, unknown>;
     responseStatus: number;
@@ -303,6 +305,7 @@ export function createAiJobSubmissionPostgresWriteModel<Config>(
 
         await dependencies.completeIdempotencyKey({
           client,
+          leaseGeneration: idempotencyClaim.leaseGeneration,
           recordId: idempotencyClaim.recordId,
           responseBody,
           responseStatus: 202,

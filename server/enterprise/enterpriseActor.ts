@@ -9,6 +9,7 @@ export interface EnterpriseActor {
   organizationUnitId?: string;
   roleOverride?: EnterpriseRole;
   sessionId?: string;
+  sessionTokenHash?: string;
   requestId?: string;
   ipAddress?: string;
   userAgent?: string;

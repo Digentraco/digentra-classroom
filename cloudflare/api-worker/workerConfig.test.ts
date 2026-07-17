@@ -43,6 +43,7 @@ describe("Worker config", () => {
       ENABLE_WORKER_SSO_SESSION_WRITE_MODEL: "1",
       ENABLE_WORKER_USAGE_REPORT_READ_MODEL: "yes",
       ENTERPRISE_METRICS_ACCESS_TOKEN: " metrics-token ",
+      ENTERPRISE_SSO_SESSION_RECOVERY_ENCRYPTION_KEY: "s".repeat(48),
       ENTERPRISE_SESSION_TOKEN_AUDIENCE: "digentra-classroom-api:v2",
       WORKER_AI_OUTBOX_DISPATCH_QUEUE_RETRY_DELAY_SECONDS: "45",
       WORKER_APP_RATE_LIMIT_MAX: "250",
@@ -106,6 +107,65 @@ describe("Worker config", () => {
     expect(config.isProduction).toBe(true);
     expect(config.requireHyperdrive).toBe(true);
     expect(config.workerAppRateLimitStore).toBe("postgres");
+  });
+
+  it("requires a dedicated recovery key whenever invitation credential recovery is enabled", () => {
+    expect(() =>
+      loadConfig({ ENABLE_WORKER_INVITATION_CREATE_WRITE_MODEL: "true" })
+    ).toThrow(
+      "ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY is required when Worker invitation credential recovery is enabled."
+    );
+    expect(() =>
+      loadConfig({
+        ENABLE_WORKER_INVITATION_CREATE_WRITE_MODEL: "true",
+        ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY: "too-short"
+      })
+    ).toThrow(
+      "ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY is required when Worker invitation credential recovery is enabled."
+    );
+
+    expect(loadConfig({
+      ENABLE_WORKER_INVITATION_CREATE_WRITE_MODEL: "true",
+      ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY: "k".repeat(48)
+    }).invitationCreateWriteModelEnabled).toBe(true);
+
+    expect(() =>
+      loadConfig({ ENABLE_WORKER_INVITATION_ACCEPT_WRITE_MODEL: "true" })
+    ).toThrow(
+      "ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY is required when Worker invitation credential recovery is enabled."
+    );
+    expect(() =>
+      loadConfig({
+        ENABLE_WORKER_INVITATION_ACCEPT_WRITE_MODEL: "true",
+        ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY: "too-short"
+      })
+    ).toThrow(
+      "ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY is required when Worker invitation credential recovery is enabled."
+    );
+    expect(loadConfig({
+      ENABLE_WORKER_INVITATION_ACCEPT_WRITE_MODEL: "true",
+      ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY: "k".repeat(48)
+    }).invitationAcceptWriteModelEnabled).toBe(true);
+  });
+
+  it("requires a separate recovery key whenever SSO session credential recovery is enabled", () => {
+    expect(() =>
+      loadConfig({ ENABLE_WORKER_SSO_SESSION_WRITE_MODEL: "true" })
+    ).toThrow(
+      "ENTERPRISE_SSO_SESSION_RECOVERY_ENCRYPTION_KEY is required when Worker SSO session credential recovery is enabled."
+    );
+    expect(() =>
+      loadConfig({
+        ENABLE_WORKER_SSO_SESSION_WRITE_MODEL: "true",
+        ENTERPRISE_SSO_SESSION_RECOVERY_ENCRYPTION_KEY: "too-short"
+      })
+    ).toThrow(
+      "ENTERPRISE_SSO_SESSION_RECOVERY_ENCRYPTION_KEY is required when Worker SSO session credential recovery is enabled."
+    );
+    expect(loadConfig({
+      ENABLE_WORKER_SSO_SESSION_WRITE_MODEL: "true",
+      ENTERPRISE_SSO_SESSION_RECOVERY_ENCRYPTION_KEY: "s".repeat(48)
+    }).ssoSessionWriteModelEnabled).toBe(true);
   });
 
   it("rejects malformed bounded numeric configuration", () => {

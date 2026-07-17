@@ -61,6 +61,10 @@ export interface WorkerDomainOwnershipManifest {
     title: string;
     owner: string;
   }>;
+  crossRuntimeBehaviorTestOwners: Array<{
+    sourcePath: string;
+    owner: string;
+  }>;
   aggregateVerifierChecks: string[];
   verifierChecksWithoutRuntimeDetails: string[];
   verifierCheckOwners: Array<{ name: string; owner: string }>;
@@ -83,6 +87,7 @@ export interface WorkerDomainOwnershipManifest {
 }
 
 export interface CloudflareApiWorkerDomainOwnershipInput {
+  crossRuntimeBehaviorTestSources: Array<{ path: string; source: string }>;
   discoveredRuntimeSourceRecords: Array<{
     kind: "file" | "symlink";
     path: string;

@@ -10,12 +10,18 @@ import {
   startEnterpriseApi,
   stopEnterpriseApi
 } from "../smoke/enterprise-smoke-utils.mjs";
+import {
+  stopChildProcessTree,
+  supportsProcessGroupSignals,
+  waitForChildProcessUrl
+} from "./enterprise-child-process-lifecycle.mjs";
 
 const require = createRequire(import.meta.url);
 const rootDir = process.cwd();
 const artifactDir = path.join(rootDir, "work", "e2e");
 const reportPath = path.join(artifactDir, "enterprise-ui-cross-workflow-report.json");
 const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
+const canSignalProcessGroup = supportsProcessGroupSignals();
 const disabledClerkProviderEnv = {
   EXPO_PUBLIC_CLERK_ANDROID_CLIENT_ID: "",
   EXPO_PUBLIC_CLERK_GOOGLE_ANDROID_CLIENT_ID: "",
@@ -54,42 +60,18 @@ async function getFreePort() {
   });
 }
 
-async function waitForUrl(url, child, timeoutMs = 90_000) {
-  const startedAt = Date.now();
-  let lastError;
-
-  while (Date.now() - startedAt < timeoutMs) {
-    if (child.exitCode !== null) {
-      throw new Error(`Web server exited early with code ${child.exitCode}.`);
-    }
-
-    try {
-      const response = await fetch(url);
-      if (response.ok) {
-        return;
-      }
-
-      lastError = new Error(`HTTP ${response.status}`);
-    } catch (error) {
-      lastError = error;
-    }
-
-    await new Promise((resolve) => setTimeout(resolve, 500));
-  }
-
-  throw new Error(`Web server did not become ready at ${url}: ${lastError?.message ?? "timeout"}`);
-}
-
 async function startExpoWeb({ apiBaseUrl, webPort }) {
   const logPath = path.join(artifactDir, `enterprise-ui-cross-workflow-web-${webPort}.log`);
   const logFile = await fs.open(logPath, "a");
   const origin = `http://127.0.0.1:${webPort}`;
-  const child = spawn(npmCommand, ["run", "web", "--", "--port", String(webPort)], {
+  const child = spawn(npmCommand, ["run", "web", "--", "--clear", "--port", String(webPort)], {
     cwd: rootDir,
+    detached: canSignalProcessGroup,
     env: {
       ...process.env,
       ...disabledClerkProviderEnv,
       CI: "1",
+      EXPO_NO_DOTENV: "1",
       EXPO_PUBLIC_API_BASE_URL: apiBaseUrl,
       EXPO_PUBLIC_ENTERPRISE_ACTOR_ID: "user_001",
       EXPO_PUBLIC_ENTERPRISE_TENANT_ID: "tenant_northview",
@@ -99,9 +81,12 @@ async function startExpoWeb({ apiBaseUrl, webPort }) {
   });
 
   try {
-    await waitForUrl(`${origin}/school?qa=enterprise-ui-cross-workflow-sweep`, child);
+    await waitForChildProcessUrl(
+      `${origin}/school?qa=enterprise-ui-cross-workflow-sweep`,
+      child
+    );
   } catch (error) {
-    child.kill("SIGINT");
+    await stopChildProcessTree(child);
     throw new Error(`${error.message}\nWeb log: ${logPath}`);
   } finally {
     await logFile.close();
@@ -112,19 +97,6 @@ async function startExpoWeb({ apiBaseUrl, webPort }) {
     origin,
     process: child
   };
-}
-
-function stopProcess(child) {
-  if (!child || child.exitCode !== null || child.killed) {
-    return;
-  }
-
-  child.kill("SIGINT");
-  setTimeout(() => {
-    if (child.exitCode === null && !child.killed) {
-      child.kill("SIGKILL");
-    }
-  }, 1500).unref();
 }
 
 function enterprisePathFromUrl(responseUrl) {
@@ -222,7 +194,16 @@ function partitionInjectedFailureConsole(messages) {
   };
 }
 
-async function runResponsiveAssignments(browser, origin) {
+async function navigateToHealthyWebRoute(page, web, route) {
+  const url = `${web.origin}${route}?qa=enterprise-ui-cross-workflow-sweep`;
+  await waitForChildProcessUrl(url, web.process, { timeoutMs: 45_000 });
+  await page.goto(url, {
+    waitUntil: "networkidle",
+    timeout: 45_000
+  });
+}
+
+async function runResponsiveAssignments(browser, web) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1100 } });
   const telemetry = attachTelemetry(page);
   const screenshotPath = path.join(
@@ -231,10 +212,7 @@ async function runResponsiveAssignments(browser, origin) {
   );
 
   try {
-    await page.goto(`${origin}/assignments?qa=enterprise-ui-cross-workflow-sweep`, {
-      waitUntil: "networkidle",
-      timeout: 45_000
-    });
+    await navigateToHealthyWebRoute(page, web, "/assignments");
     const bodyText = await waitForBodyText(page, [
       "Assignments",
       "Submission Review Queue",
@@ -262,7 +240,7 @@ async function runResponsiveAssignments(browser, origin) {
   }
 }
 
-async function runResponsiveDataGovernance(browser, origin) {
+async function runResponsiveDataGovernance(browser, web) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   const telemetry = attachTelemetry(page);
   const screenshotPath = path.join(
@@ -271,10 +249,7 @@ async function runResponsiveDataGovernance(browser, origin) {
   );
 
   try {
-    await page.goto(`${origin}/data-governance?qa=enterprise-ui-cross-workflow-sweep`, {
-      waitUntil: "networkidle",
-      timeout: 45_000
-    });
+    await navigateToHealthyWebRoute(page, web, "/data-governance");
     const bodyText = await waitForBodyText(page, [
       "Data Governance",
       "Data Export",
@@ -302,7 +277,7 @@ async function runResponsiveDataGovernance(browser, origin) {
   }
 }
 
-async function runReportsNetworkRecovery(browser, origin) {
+async function runReportsNetworkRecovery(browser, web) {
   const page = await browser.newPage({ viewport: { width: 1366, height: 1000 } });
   const telemetry = attachTelemetry(page);
   const screenshotPath = path.join(
@@ -326,10 +301,7 @@ async function runReportsNetworkRecovery(browser, origin) {
   });
 
   try {
-    await page.goto(`${origin}/reports?qa=enterprise-ui-cross-workflow-sweep`, {
-      waitUntil: "networkidle",
-      timeout: 45_000
-    });
+    await navigateToHealthyWebRoute(page, web, "/reports");
     await waitForBodyText(page, ["Enterprise Reports", "Export Report", "Recent Report Exports"]);
 
     const auditTypeButton = page.getByRole("button", { name: /Select report type Audit/i }).first();
@@ -369,7 +341,7 @@ async function runReportsNetworkRecovery(browser, origin) {
   }
 }
 
-async function runBillingNetworkRecovery(browser, origin) {
+async function runBillingNetworkRecovery(browser, web) {
   const page = await browser.newPage({ viewport: { width: 1366, height: 1000 } });
   const telemetry = attachTelemetry(page);
   const screenshotPath = path.join(
@@ -393,10 +365,7 @@ async function runBillingNetworkRecovery(browser, origin) {
   });
 
   try {
-    await page.goto(`${origin}/billing?qa=enterprise-ui-cross-workflow-sweep`, {
-      waitUntil: "networkidle",
-      timeout: 45_000
-    });
+    await navigateToHealthyWebRoute(page, web, "/billing");
     await waitForBodyText(page, ["Billing & Plan", "Tenant Contract", "Limit Events"]);
 
     const enterprisePlanButton = page
@@ -460,10 +429,10 @@ async function main() {
     const results = [];
 
     try {
-      results.push(await runResponsiveAssignments(browser, web.origin));
-      results.push(await runResponsiveDataGovernance(browser, web.origin));
-      results.push(await runReportsNetworkRecovery(browser, web.origin));
-      results.push(await runBillingNetworkRecovery(browser, web.origin));
+      results.push(await runResponsiveAssignments(browser, web));
+      results.push(await runResponsiveDataGovernance(browser, web));
+      results.push(await runReportsNetworkRecovery(browser, web));
+      results.push(await runBillingNetworkRecovery(browser, web));
     } finally {
       await browser.close();
     }
@@ -488,7 +457,7 @@ async function main() {
       process.exitCode = 1;
     }
   } finally {
-    stopProcess(web?.process);
+    await stopChildProcessTree(web?.process);
     stopEnterpriseApi(apiWithCors.serverProcess);
   }
 }

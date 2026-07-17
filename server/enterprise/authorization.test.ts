@@ -1,5 +1,5 @@
 import type { Request } from "express";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   EnterpriseSession,
   EnterpriseSnapshot
@@ -21,6 +21,7 @@ const originalRequireEnterpriseSession = process.env.REQUIRE_ENTERPRISE_SESSION;
 const originalRequireSignedEnterpriseSession = process.env.REQUIRE_SIGNED_ENTERPRISE_SESSION;
 const originalRequirePostgresEnterpriseSessionAuth =
   process.env.REQUIRE_POSTGRES_ENTERPRISE_SESSION_AUTH;
+const originalEnterpriseStateBackend = process.env.ENTERPRISE_STATE_BACKEND;
 const originalSessionTokenSecret = process.env.ENTERPRISE_SESSION_TOKEN_SECRET;
 const originalSessionTokenAudience = process.env.ENTERPRISE_SESSION_TOKEN_AUDIENCE;
 const originalAllowRoleOverride = process.env.ALLOW_ROLE_OVERRIDE;
@@ -135,6 +136,10 @@ function createSnapshot(options: { sessions?: EnterpriseSession[] } = {}): Enter
 }
 
 describe("enterprise authorization", () => {
+  beforeEach(() => {
+    process.env.ENTERPRISE_STATE_BACKEND = "file";
+  });
+
   afterEach(() => {
     restoreEnvValue("NODE_ENV", originalNodeEnv);
     restoreEnvValue("REQUIRE_ENTERPRISE_SESSION", originalRequireEnterpriseSession);
@@ -146,6 +151,7 @@ describe("enterprise authorization", () => {
       "REQUIRE_POSTGRES_ENTERPRISE_SESSION_AUTH",
       originalRequirePostgresEnterpriseSessionAuth
     );
+    restoreEnvValue("ENTERPRISE_STATE_BACKEND", originalEnterpriseStateBackend);
     restoreEnvValue("ENTERPRISE_SESSION_TOKEN_SECRET", originalSessionTokenSecret);
     restoreEnvValue("ENTERPRISE_SESSION_TOKEN_AUDIENCE", originalSessionTokenAudience);
     restoreEnvValue("ALLOW_ROLE_OVERRIDE", originalAllowRoleOverride);
@@ -568,8 +574,10 @@ describe("enterprise authorization", () => {
     expect(actor).toMatchObject({
       id: "teacher_unit",
       sessionId: session.id,
+      sessionTokenHash: enterpriseSessionTokenHash(token),
       tenantId: "tenant_unit"
     });
+    expect(JSON.stringify(actor)).not.toContain(token);
   });
 
   it("accepts HttpOnly cookie session proofs when header tokens are absent", () => {
@@ -595,6 +603,26 @@ describe("enterprise authorization", () => {
       sessionId: session.id,
       tenantId: "tenant_unit"
     });
+  });
+
+  it("does not let explicit native clients authenticate through cookie fallback", () => {
+    process.env.REQUIRE_SIGNED_ENTERPRISE_SESSION = "true";
+    const session = createSession();
+    const token = signEnterpriseSessionToken(session);
+
+    expect(() =>
+      getEnterpriseActorWithAnyPermission(
+        createSnapshot({ sessions: [session] }),
+        createRequest({
+          cookie: `${enterpriseSessionTokenCookieName}=${encodeURIComponent(token)}`,
+          "x-digentra-client-platform": "native",
+          "x-digentra-session-id": session.id,
+          "x-digentra-tenant-id": "tenant_unit",
+          "x-digentra-user-id": "teacher_unit"
+        }),
+        ["assignment.review"]
+      )
+    ).toThrow("Signed enterprise session proof is required.");
   });
 
   it("rejects malformed session id headers before session lookup or proof verification", () => {

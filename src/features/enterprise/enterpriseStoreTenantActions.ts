@@ -15,6 +15,7 @@ import {
   deprovisionEnterpriseUser,
   evaluateEnterpriseSsoClaims,
   fetchEnterpriseLaunchEvidencePacket,
+  fetchEnterpriseSnapshot,
   fetchEnterpriseRenewalEvidencePacket,
   fetchEnterpriseTrustEvidencePacket,
   fetchEnterpriseUsageReport,
@@ -830,14 +831,10 @@ export function createEnterpriseStoreTenantActions(
 
       set({ isSaving: true, error: undefined });
 
+      let credential;
+
       try {
-        const snapshot = await createEnterpriseInvitation(input);
-        set({
-          snapshot,
-          mode: snapshot.user.mode,
-          isSaving: false
-        });
-        await get().loadAuditLog();
+        credential = await createEnterpriseInvitation(input);
       } catch (error) {
         set({
           snapshot: previousSnapshot,
@@ -846,6 +843,31 @@ export function createEnterpriseStoreTenantActions(
         });
         throw error;
       }
+
+      let nextSnapshot = previousSnapshot;
+      let refreshError: string | undefined;
+
+      try {
+        nextSnapshot = await fetchEnterpriseSnapshot();
+      } catch (error) {
+        refreshError = `Invitation was created, but the latest invitation list could not be refreshed: ${errorMessage(error)}`;
+      }
+
+      try {
+        await get().loadAuditLog();
+      } catch (error) {
+        const auditError = `Invitation was created, but its audit view could not be refreshed: ${errorMessage(error)}`;
+        refreshError = refreshError ? `${refreshError} ${auditError}` : auditError;
+      }
+
+      set({
+        snapshot: nextSnapshot,
+        mode: nextSnapshot.user.mode,
+        error: refreshError,
+        isSaving: false
+      });
+
+      return credential;
     },
     revokeInvitation: async (invitationId) => {
       const previousSnapshot = get().snapshot;

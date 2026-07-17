@@ -207,53 +207,54 @@ describe(
 
     expect(canonicalInput.workerTestSource).not.toContain("tracedWorkerFetch");
     expect(canonicalInput.requestExecutionContract).toMatchObject({
-      rawCallCount: 1003,
+      rawCallCount: 1005,
       traceChannel: "hmac-sha256-v1"
     });
     expect(canonicalInput.requestExecutionContract).not.toHaveProperty(
       "minimumRawCalls"
     );
-    expect(result.valid).toBe(true);
     expect(result.violations).toEqual([]);
+    expect(result.valid).toBe(true);
     expect(result.evidence).toMatchObject({
       aggregateClosureEdges: 18,
-      behaviorTestFiles: 253,
-      closedSlices: 0,
+      behaviorTestFiles: 276,
+      closedSlices: 1,
       currentDependencyDebtEdges: 21,
       currentDependencyDebtImports: 51,
-      currentDependencyEdges: 102,
-      currentDependencyImports: 641,
-      directModuleTests: 252,
-      directRuntimeModules: 252,
+      currentDependencyEdges: 108,
+      currentDependencyImports: 667,
+      crossRuntimeBehaviorTestFiles: 14,
+      directModuleTests: 261,
+      directRuntimeModules: 261,
       domains: 26,
       effectiveRoutes: 148,
       enterpriseGateWiringOccurrences: 4,
       executedDenialTests: 11,
-      executedRequestTargets: 991,
+      executedRequestTargets: 992,
       executedRouteCoverage: 148,
-      fallbackIntegrationTests: 4,
+      fallbackIntegrationTests: 5,
       forwardDependencyImports: 2,
       forwardDependencyPortEdges: 8,
       forwardPortContracts: 8,
-      integrationRequestTargets: 991,
+      integrationRequestTargets: 992,
       integrationTestFiles: 1,
-      integrationTests: 991,
+      integrationTests: 992,
       openApiOperations: 138,
       registrarCalls: 113,
       routeDeclarations: 146,
       routeControlProofs: 1003,
       routeDerivedIntegrationTests: 987,
       routeTargetOverrides: 11,
-      runtimeEdges: 689,
-      runtimeSources: 257,
+      runtimeEdges: 727,
+      runtimeSources: 270,
       sideEffectOperations: 97,
       sqlDeclarations: 85,
       topLevelTargetSplits: 9,
-      topLevelStatements: 1256,
-      verifierChecks: 148,
+      topLevelStatements: 1249,
+      verifierChecks: 151,
       workerOnlyRoutes: 10,
       workerControlProofs: 11,
-      workerLines: 24678
+      workerLines: 24514
     });
     expect(result.evidence.projectedEntrypointLines).toBeLessThanOrEqual(2_000);
     expect(result.evidence.unowned).toBe(0);
@@ -1065,7 +1066,7 @@ export function registerUnexpectedWorkerRoute(app: { get: (...args: unknown[]) =
       const source = input.runtimeSources.find(
         (entry) => entry.path === "cloudflare/api-worker/ssoSessionWriteRoutes.ts"
       );
-      const resolverCall = `      const requestBody = await input.resolveInput({
+      const resolverCall = `      const resolvedInput = await input.resolveInput({
         config,
         env: c.env,
         parsedInput,
@@ -1077,7 +1078,10 @@ export function registerUnexpectedWorkerRoute(app: { get: (...args: unknown[]) =
       expect(source!.source).toContain(resolverCall);
       source!.source = source!.source.replace(
         resolverCall,
-        "      const requestBody = parsedInput as unknown as RequestBody;"
+        `      const resolvedInput = {
+        requestBody: parsedInput as unknown as RequestBody,
+        verifiedIdentityProofDigest: "unsafe"
+      };`
       );
       refreshSelfAuthoredManifestEvidence(input);
 
@@ -1127,6 +1131,11 @@ export function registerUnexpectedWorkerRoute(app: { get: (...args: unknown[]) =
   );
 
   it.each([
+    {
+      expected: 'operation: "invitation-accept",',
+      path: "cloudflare/api-worker/invitationWriteModel.ts",
+      replacement: 'operation: "sso-bootstrap",'
+    },
     {
       expected: 'operation: "sso-bootstrap",',
       path: "cloudflare/api-worker/ssoSessionWriteModel.ts",
@@ -1239,6 +1248,75 @@ export function registerUnexpectedWorkerRoute(app: { get: (...args: unknown[]) =
       source!.source = source!.source.replace(
         tenantScopeFragment,
         ":operation:${input.operation}`;"
+      );
+      refreshSelfAuthoredManifestEvidence(input);
+
+      expect(violations(input)).toContain("worker_route_control_path_missing");
+    },
+    15_000
+  );
+
+  it(
+    "rejects removing the invitation digest from invitation failure budgets",
+    () => {
+      const invitationDigestInput = copyInput();
+      const digestSource = invitationDigestInput.runtimeSources.find(
+        (entry) => entry.path === "cloudflare/api-worker/appRateLimit.ts"
+      );
+      const invitationScopeFragment =
+        "tenant:sha256:${tenantHash}:invitation:sha256:${invitationHash}`;";
+
+      expect(digestSource).toBeDefined();
+      expect(digestSource!.source).toContain(invitationScopeFragment);
+      digestSource!.source = digestSource!.source.replace(
+        invitationScopeFragment,
+        "tenant:sha256:${tenantHash}`;"
+      );
+      refreshSelfAuthoredManifestEvidence(invitationDigestInput);
+      expect(violations(invitationDigestInput)).toContain(
+        "worker_route_control_path_missing"
+      );
+    },
+    15_000
+  );
+
+  it(
+    "rejects removing the five-attempt cap from invitation failure budgets",
+    () => {
+      const capInput = copyInput();
+      const capSource = capInput.runtimeSources.find(
+        (entry) => entry.path === "cloudflare/api-worker/appRateLimit.ts"
+      );
+
+      expect(capSource).toBeDefined();
+      expect(capSource!.source).toContain(
+        "Math.max(1, Math.min(5, input.config.workerAppRateLimitMax))"
+      );
+      capSource!.source = capSource!.source.replace(
+        "Math.max(1, Math.min(5, input.config.workerAppRateLimitMax))",
+        "input.config.workerAppRateLimitMax"
+      );
+      refreshSelfAuthoredManifestEvidence(capInput);
+      expect(violations(capInput)).toContain("worker_route_control_path_missing");
+    },
+    15_000
+  );
+
+  it(
+    "rejects an unawaited invitation failure limiter before the denial response",
+    () => {
+      const input = copyInput();
+      const source = input.runtimeSources.find(
+        (entry) => entry.path === "cloudflare/api-worker/invitationWriteModel.ts"
+      );
+
+      expect(source).toBeDefined();
+      expect(source!.source).toContain(
+        "    await dependencies.enforceInvitationFailureRateLimit({"
+      );
+      source!.source = source!.source.replace(
+        "    await dependencies.enforceInvitationFailureRateLimit({",
+        "    void dependencies.enforceInvitationFailureRateLimit({"
       );
       refreshSelfAuthoredManifestEvidence(input);
 
@@ -1713,6 +1791,99 @@ export function registerUnexpectedWorkerRoute(app: { get: (...args: unknown[]) =
     expect(violations(input)).toContain("integration_test_execution_drift");
   });
 
+  it("rejects duplicate, unowned, or unexecuted cross-runtime behavior custody", () => {
+    const duplicateInput = copyInput();
+    const firstOwner = duplicateInput.manifest.crossRuntimeBehaviorTestOwners[0];
+
+    expect(firstOwner).toBeDefined();
+    duplicateInput.manifest.crossRuntimeBehaviorTestOwners.push({ ...firstOwner });
+    refreshSelfAuthoredManifestEvidence(duplicateInput);
+    expect(violations(duplicateInput)).toContain(
+      "cross_runtime_behavior_test_ownership_drift"
+    );
+
+    const unownedInput = copyInput();
+    unownedInput.manifest.crossRuntimeBehaviorTestOwners[0].owner =
+      "D99-unknown-owner";
+    refreshSelfAuthoredManifestEvidence(unownedInput);
+    expect(violations(unownedInput)).toContain(
+      "cross_runtime_behavior_test_ownership_drift"
+    );
+
+    const unexecutedInput = copyInput();
+    const evidence = assertionEvidence(unexecutedInput);
+    evidence.files = evidence.files.filter(
+      (entry) => entry.path !== firstOwner.sourcePath
+    );
+    refreshAssertionEvidence(evidence);
+    expect(violations(unexecutedInput)).toContain(
+      "integration_test_execution_drift"
+    );
+  });
+
+  it("binds each focused cross-runtime behavior file to one domain owner", () => {
+    const result = analyzeCloudflareApiWorkerDomainOwnership(canonicalInput);
+
+    expect(result.inventories.crossRuntimeBehaviorTests).toHaveLength(14);
+    expect(
+      result.inventories.crossRuntimeBehaviorTests.map((entry) => [
+        entry.path,
+        entry.owner
+      ])
+    ).toEqual([
+      ["server/api/enterpriseIdentityAccessRoutes.test.ts", "D10-identity-access"],
+      ["server/enterprise/authorization.test.ts", "P03-identity-authority"],
+      [
+        "server/enterprise/cloudflareApiWorkerInvitationAcceptCredentialCustodyContract.test.ts",
+        "D10-identity-access"
+      ],
+      [
+        "server/enterprise/cloudflareApiWorkerInvitationCredentialCustodyContract.test.ts",
+        "D10-identity-access"
+      ],
+      [
+        "server/enterprise/cloudflareApiWorkerRuntimeResponseBoundariesContract.test.ts",
+        "P01-http-runtime"
+      ],
+      [
+        "server/enterprise/cloudflareApiWorkerSharedContractsOwnershipContract.test.ts",
+        "P06-shared-contracts"
+      ],
+      [
+        "server/enterprise/cloudflareApiWorkerSsoClaimEvaluationOwnershipContract.test.ts",
+        "D11-sso-directory"
+      ],
+      [
+        "server/enterprise/enterpriseApiSessionCustodyContract.test.ts",
+        "P06-shared-contracts"
+      ],
+      [
+        "server/enterprise/enterpriseRepositoryIdentityAccess.test.ts",
+        "D10-identity-access"
+      ],
+      [
+        "server/enterprise/enterpriseSessionCookies.test.ts",
+        "P03-identity-authority"
+      ],
+      [
+        "src/features/enterprise/enterpriseApiAuthNativeBootstrap.test.ts",
+        "P03-identity-authority"
+      ],
+      [
+        "src/features/enterprise/enterpriseApiContract.test.ts",
+        "P06-shared-contracts"
+      ],
+      [
+        "src/features/enterprise/enterpriseApiRuntime.test.ts",
+        "P03-identity-authority"
+      ],
+      [
+        "src/features/enterprise/enterpriseSessionResponsePolicy.test.ts",
+        "P03-identity-authority"
+      ]
+    ]);
+  });
+
   it("owns concurrent and statically parameterized package integration cases", () => {
     const input = copyInput();
     const sourcePath =
@@ -1725,16 +1896,32 @@ export function registerUnexpectedWorkerRoute(app: { get: (...args: unknown[]) =
     expect(details.testCommandPaths).toBeDefined();
     input.packageIntegrationTestSources.push({
       path: sourcePath,
-      source: `import { it } from "vitest";
+      source: `import { expect, it } from "vitest";
 it.concurrent("covers concurrent health", async () => {
-  await fetch("https://api.digentra.example/health");
-  }
-);
-it.each([1, 2])("covers parameterized health %s", async () => {
-  await fetch("https://api.digentra.example/health");
+  expect(true).toBe(true);
+});
+it.each([1, 2])("covers parameterized health %s", async (caseId) => {
+  expect(caseId).toBeGreaterThan(0);
 });
 `
     });
+    input.manifest.integrationTestFallbackOwners.push(
+      {
+        owner: "D27-service-readiness",
+        sourcePath,
+        title: "covers concurrent health"
+      },
+      {
+        owner: "D27-service-readiness",
+        sourcePath,
+        title: "covers parameterized health 1"
+      },
+      {
+        owner: "D27-service-readiness",
+        sourcePath,
+        title: "covers parameterized health 2"
+      }
+    );
     details.testCommandPaths!.push(sourcePath);
     details.testCommandPaths!.sort();
     addExecutedAssertion(input, sourcePath, "covers concurrent health");
@@ -2025,12 +2212,12 @@ it.each(dynamicCases)("covers dynamic health %s", async () => {
 
   it("rejects marking a slice closed without frozen target and composition evidence", () => {
     const input = copyInput();
-    const sharedContracts = input.manifest.slicePlan.find(
-      (slice) => slice.owner === "P06-shared-contracts"
+    const pendingSlice = input.manifest.slicePlan.find(
+      (slice) => slice.state === "pending"
     );
 
-    expect(sharedContracts).toBeDefined();
-    sharedContracts!.state = "closed";
+    expect(pendingSlice).toBeDefined();
+    pendingSlice!.state = "closed";
 
     expect(violations(input)).toContain("slice_plan_closed_evidence_missing");
   });

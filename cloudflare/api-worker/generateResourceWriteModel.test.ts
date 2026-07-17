@@ -221,7 +221,11 @@ function createHarness(overrides: Partial<GenerateResourceWriteModelDependencies
   const dependencies: GenerateResourceWriteModelDependencies<TestConfig> = {
     appendAuditLogEntry,
     authorizeWorkerSessionForRoute: vi.fn(async () => authority()),
-    claimIdempotencyKey: vi.fn(async () => ({ recordId: "idem_record_001", status: "started" as const })),
+    claimIdempotencyKey: vi.fn(async () => ({
+      leaseGeneration: "1",
+      recordId: "idem_record_001",
+      status: "started" as const
+    })),
     completeIdempotencyKey: vi.fn(async () => undefined),
     createAuthorizationError(status, code) {
       return new TestAuthorizationError(status, code);
@@ -377,7 +381,11 @@ describe("initializeGenerateResourceInPostgres", () => {
 
   it("passes the generate-resource operation key and route path to claimIdempotencyKey", async () => {
     const client = createFakeClient();
-    const claimIdempotencyKey = vi.fn(async () => ({ recordId: "idem_record_001", status: "started" as const }));
+    const claimIdempotencyKey = vi.fn(async () => ({
+      leaseGeneration: "1",
+      recordId: "idem_record_001",
+      status: "started" as const
+    }));
     const { initializeGenerateResourceInPostgres } = createHarness({ claimIdempotencyKey });
 
     await initializeGenerateResourceInPostgres({ client, ...baseInitInput() });

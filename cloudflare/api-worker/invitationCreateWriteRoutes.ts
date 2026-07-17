@@ -10,6 +10,7 @@ export type WorkerInvitationCreateWriteRoutesContext<
   Config extends WorkerInvitationCreateWriteRoutesConfig
 > = {
   env: {
+    ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY?: string;
     HYPERDRIVE?: {
       connectionString?: string;
     };
@@ -20,6 +21,7 @@ export type WorkerInvitationCreateWriteRoutesContext<
   };
   get(key: "config"): Config;
   get(key: "requestId"): string;
+  header(name: string, value: string): void;
   json(body: unknown, status?: number): Response | Promise<Response>;
 };
 
@@ -55,6 +57,7 @@ type InvitationCreateInput<
   now: Date;
   request: Request;
   requestBody: RequestBody;
+  recoveryEncryptionKey?: string;
   requestId: string;
   tenantExternalKey: string;
 };
@@ -63,9 +66,15 @@ export type WorkerInvitationCreateWriteRoutesOptions<
   Config extends WorkerInvitationCreateWriteRoutesConfig,
   Dependencies extends WorkerInvitationCreateWriteRoutesDependencies,
   RequestBody,
-  Invitation
+  CreationResult extends {
+    replayed: boolean;
+    responseBody: unknown;
+    responseStatus: number;
+  }
 > = {
-  createInvitation(input: InvitationCreateInput<Config, Dependencies, RequestBody>): Promise<Invitation>;
+  createInvitation(
+    input: InvitationCreateInput<Config, Dependencies, RequestBody>
+  ): Promise<CreationResult>;
   dependencies: Dependencies;
   inputFromRequest(request: Request): Promise<RequestBody>;
   isAuthorizationError(error: unknown): WorkerInvitationCreateAuthorizationError | undefined;
@@ -168,10 +177,19 @@ export function registerWorkerInvitationCreateWriteRoutes<
   Config extends WorkerInvitationCreateWriteRoutesConfig,
   Dependencies extends WorkerInvitationCreateWriteRoutesDependencies,
   RequestBody,
-  Invitation
+  CreationResult extends {
+    replayed: boolean;
+    responseBody: unknown;
+    responseStatus: number;
+  }
 >(
   app: WorkerInvitationCreateWriteRoutesApp<Config>,
-  input: WorkerInvitationCreateWriteRoutesOptions<Config, Dependencies, RequestBody, Invitation>
+  input: WorkerInvitationCreateWriteRoutesOptions<
+    Config,
+    Dependencies,
+    RequestBody,
+    CreationResult
+  >
 ): void {
   app.post("/api/enterprise/invitations", async (c) => {
     const config = c.get("config");
@@ -184,7 +202,7 @@ export function registerWorkerInvitationCreateWriteRoutes<
 
     try {
       const requestBody = await input.inputFromRequest(c.req.raw);
-      const invitation = await input.createInvitation({
+      const result = await input.createInvitation({
         audience: config.sessionTokenAudience,
         config,
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
@@ -192,19 +210,17 @@ export function registerWorkerInvitationCreateWriteRoutes<
         now: input.now(),
         request: c.req.raw,
         requestBody,
+        recoveryEncryptionKey:
+          c.env.ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY,
         requestId,
         tenantExternalKey: guardResult.tenantExternalKey
       });
 
-      return c.json(
-        {
-          result: {
-            invitation
-          },
-          success: true
-        },
-        201
-      );
+      if (result.replayed) {
+        c.header("x-digentra-idempotency-replayed", "true");
+      }
+
+      return c.json(result.responseBody, result.responseStatus);
     } catch (error) {
       const authorizationError = input.isAuthorizationError(error);
 

@@ -32,7 +32,11 @@ describe("Worker response primitives", () => {
     applyEnterpriseHeaders(response, baseConfig, "api_request_001");
 
     expect(response.headers.get("Cache-Control")).toBe("no-store");
-    expect(response.headers.get("Content-Security-Policy")).toBe("frame-ancestors 'none'");
+    expect(response.headers.get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
+    expect(response.headers.get("Content-Security-Policy")).toContain("object-src 'none'");
+    expect(response.headers.get("Cross-Origin-Opener-Policy")).toBe("same-origin");
+    expect(response.headers.get("Cross-Origin-Resource-Policy")).toBe("cross-origin");
+    expect(response.headers.get("Origin-Agent-Cluster")).toBe("?1");
     expect(response.headers.get("Permissions-Policy")).toBe(
       "camera=(), microphone=(), geolocation=()"
     );
@@ -47,6 +51,7 @@ describe("Worker response primitives", () => {
     expect(response.headers.get("X-Digentra-Request-Id")).toBe("api_request_001");
     expect(response.headers.get("X-Frame-Options")).toBe("DENY");
     expect(response.headers.get("X-Permitted-Cross-Domain-Policies")).toBe("none");
+    expect(response.headers.get("X-XSS-Protection")).toBe("0");
     expect(response.headers.has("Strict-Transport-Security")).toBe(false);
   });
 

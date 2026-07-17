@@ -27,15 +27,17 @@ const directTestSuffixes = runtimeExtensions.map(
 );
 const runtimeEdgeEvidenceCache = new Map();
 const testCaseCache = new Map();
-const approvedClosedSliceOwners = [];
+const approvedClosedSliceOwners = ["P06-shared-contracts"];
 const approvedTargetDependencyDigest =
   "9a04933dd2ddcb09af738d4421aa4c55e654d37f3fc24d6866c3787c3ae71127";
 const approvedDomainPolicyDigest =
   "3aca2d902f177a0c1e3e5707a3136ff833d52fb61eb03a61c31658fbde688b07";
 const approvedCompositionControlFlowDigest =
-  "e7fb35dbed145d50358ce803345677f89a61dba286999f2f5ba2b6d27191fcde";
+  "9270c46b1812fbfe761a9f04812fe2767248185428538af6bc43295c4261d097";
 const approvedForwardPortPlanDigest =
   "0d434e2ab6309bea44c02f6720d7c236943d63d96b5b9b06cb9649296dd4c7fa";
+const approvedCrossRuntimeBehaviorTestOwnershipDigest =
+  "8f0da3a25f311a6cc59541e97c36c56daff121f340975c5373d07ae0aa55cc00";
 const approvedWorkerControlProofDigests = {
   aiGovernance: "28d4cb69b5d963cf037c913d8443a843f321ab1aba8df3ec91c355273c4b014f",
   auth: "d3061fffb22737e6477b9f97db41ae5af9d0f2f540f3aa619258d2b784f0a86d",
@@ -68,15 +70,15 @@ const approvedRequestExecutionPolicy = {
   globalSetupPath: requestTraceGlobalSetupPath,
   globalSetupSha256:
     "1f2325c79ade86eca65b6f050db1762e88a9816a487fe64b225bf4b5f5ff95b6",
-  rawCallCount: 1003,
+  rawCallCount: 1005,
   routeCoverageCount: 148,
   routeCoverageDigest:
     "522dbb205c8b80d2a5966357d3ceff1911ce78b924129c14fb66cb40a376e4bb",
   sourceSha256:
-    "18e80da771fa837f4288a87809f4c391264b3d4ad449ea17aa5e042c8fcfe062",
-  targetCount: 991,
+    "fabfe4eebbfb4e6be30d9dba8eb0c83969e3b3ff1c504625d9b7a07596e1c8f3",
+  targetCount: 992,
   targetDigest:
-    "50aaef81ecb9934560245246584c6fa009fa495b264bdb35206526c22351d02c",
+    "4bdd238ad6a267477a56b2c959c9c08edc910f55e8e044565d86df9b1ce7de13",
   traceChannel: "hmac-sha256-v1",
   vitestConfigPath,
   vitestConfigSha256:
@@ -89,7 +91,7 @@ const forwardDependencyMaxPortEdges = 8;
 const approvedOwnershipPackageScript =
   "npm run verify:cloudflare-api-worker && npm run verify:cloudflare-api-worker-domain-ownership:analyze";
 const approvedOwnershipAnalyzePackageScript =
-  "vitest run server/enterprise/cloudflareApiWorkerDomainOwnershipContract.test.ts server/enterprise/cloudflareApiWorkerRequestTraceContract.test.ts server/enterprise/cloudflareApiWorkerRequestTraceGlobalSetup.test.ts server/enterprise/cloudflareApiWorkerRequestTraceSetup.test.ts && node scripts/verify/cloudflare-api-worker-domain-ownership-contract.mjs";
+  "vitest run server/enterprise/cloudflareApiWorkerDomainOwnershipContract.test.ts server/enterprise/cloudflareApiWorkerRuntimeResponseBoundariesContract.test.ts server/enterprise/cloudflareApiWorkerInvitationCredentialCustodyContract.test.ts server/enterprise/enterpriseApiSessionCustodyContract.test.ts server/enterprise/cloudflareApiWorkerRequestTraceContract.test.ts server/enterprise/cloudflareApiWorkerRequestTraceGlobalSetup.test.ts server/enterprise/cloudflareApiWorkerRequestTraceSetup.test.ts && node scripts/verify/cloudflare-api-worker-domain-ownership-contract.mjs";
 const approvedWorkflowOwnershipJobs = [
   "cloudflare-protected-deployment",
   "readiness",
@@ -134,6 +136,25 @@ const requiredControlGateNames = [
 
 function normalizedPath(value) {
   return String(value).replaceAll("\\", "/").replace(/^\.\//u, "");
+}
+
+function canonicalCrossRuntimeBehaviorTestPath(value) {
+  if (
+    typeof value !== "string" ||
+    value !== value.trim() ||
+    value.includes("\\") ||
+    path.posix.isAbsolute(value)
+  ) {
+    return undefined;
+  }
+  const normalized = path.posix.normalize(value);
+  return normalized === value &&
+    !normalized.startsWith("../") &&
+    !normalized.startsWith("cloudflare/api-worker/") &&
+    (normalized.startsWith("server/") || normalized.startsWith("src/")) &&
+    directTestSuffixes.some((suffix) => normalized.endsWith(suffix))
+    ? normalized
+    : undefined;
 }
 
 function canonicalDomainTargetRoot(domain) {
@@ -3373,6 +3394,7 @@ function ownerCounter(domains) {
       domain.id,
       {
         controls: domain.controls,
+        crossRuntimeBehaviorTests: 0,
         currentDependencyDebtEdges: 0,
         currentDependencyDebtImports: 0,
         currentDependencyEdges: 0,
@@ -3410,6 +3432,58 @@ export function analyzeCloudflareApiWorkerDomainOwnership(input) {
   const perDomain = ownerCounter(domains);
   let unowned = 0;
   let overlapping = 0;
+
+  const crossRuntimeBehaviorTestOwnerEntries = Array.isArray(
+    manifest.crossRuntimeBehaviorTestOwners
+  )
+    ? manifest.crossRuntimeBehaviorTestOwners
+    : [];
+  const crossRuntimeBehaviorTestSources = Array.isArray(
+    input.crossRuntimeBehaviorTestSources
+  )
+    ? input.crossRuntimeBehaviorTestSources
+    : [];
+  const crossRuntimeBehaviorTestOwners = new Map(
+    crossRuntimeBehaviorTestOwnerEntries.map((entry) => [
+      normalizedPath(entry?.sourcePath),
+      entry?.owner
+    ])
+  );
+  const crossRuntimeBehaviorSourceByPath = new Map(
+    crossRuntimeBehaviorTestSources.map((entry) => [
+      normalizedPath(entry?.path),
+      entry?.source
+    ])
+  );
+  const declaredCrossRuntimeBehaviorPaths = crossRuntimeBehaviorTestOwnerEntries
+    .map((entry) => normalizedPath(entry?.sourcePath))
+    .sort();
+  const loadedCrossRuntimeBehaviorPaths = crossRuntimeBehaviorTestSources
+    .map((entry) => normalizedPath(entry?.path))
+    .sort();
+  if (
+    !Array.isArray(manifest.crossRuntimeBehaviorTestOwners) ||
+    !Array.isArray(input.crossRuntimeBehaviorTestSources) ||
+    crossRuntimeBehaviorTestOwners.size !==
+      crossRuntimeBehaviorTestOwnerEntries.length ||
+    crossRuntimeBehaviorSourceByPath.size !==
+      crossRuntimeBehaviorTestSources.length ||
+    crossRuntimeBehaviorTestOwnerEntries.some(
+      (entry) =>
+        canonicalCrossRuntimeBehaviorTestPath(entry?.sourcePath) !==
+          entry?.sourcePath ||
+        !domainIds.has(entry?.owner)
+    ) ||
+    crossRuntimeBehaviorTestSources.some(
+      (entry) =>
+        canonicalCrossRuntimeBehaviorTestPath(entry?.path) !== entry?.path ||
+        typeof entry?.source !== "string"
+    ) ||
+    JSON.stringify(declaredCrossRuntimeBehaviorPaths) !==
+      JSON.stringify(loadedCrossRuntimeBehaviorPaths)
+  ) {
+    addViolation(violations, "cross_runtime_behavior_test_ownership_drift");
+  }
 
   const canonicalTargetRoots = domains.map((domain) =>
     canonicalDomainTargetRoot(domain)
@@ -3717,6 +3791,55 @@ export function analyzeCloudflareApiWorkerDomainOwnership(input) {
     input.runtimeTestSources.map((entry) => [normalizedPath(entry.path), entry])
   );
   const assertionExecution = executedAssertionEvidence(input);
+  const crossRuntimeBehaviorTestInventory = [];
+  const crossRuntimeBehaviorTestRecords = [];
+  for (const sourcePath of loadedCrossRuntimeBehaviorPaths) {
+    const source = crossRuntimeBehaviorSourceByPath.get(sourcePath);
+    const owner = crossRuntimeBehaviorTestOwners.get(sourcePath);
+    const caseEvidence =
+      typeof source === "string"
+        ? testCases(source, sourcePath)
+        : { cases: [], unsupportedDeclarations: 1 };
+    const staticTitleDigests = caseEvidence.cases
+      .map((testCase) => sha256(testCase.title))
+      .sort();
+    const executedTitleCounts = assertionExecution.countsByFile.get(sourcePath);
+    const executedTitleDigests = executedTitleCounts
+      ? [...executedTitleCounts.entries()]
+          .flatMap(([titleDigest, count]) => Array(count).fill(titleDigest))
+          .sort()
+      : [];
+    if (
+      caseEvidence.unsupportedDeclarations > 0 ||
+      staticTitleDigests.length === 0 ||
+      JSON.stringify(staticTitleDigests) !== JSON.stringify(executedTitleDigests)
+    ) {
+      addViolation(violations, "integration_test_execution_drift");
+      addViolation(
+        violations,
+        "cross_runtime_behavior_test_assertion_drift"
+      );
+    }
+    if (!owner || !domainIds.has(owner) || typeof source !== "string") {
+      addViolation(violations, "cross_runtime_behavior_test_ownership_drift");
+      continue;
+    }
+    perDomain[owner].crossRuntimeBehaviorTests += 1;
+    const sourceSha256 = sha256(source);
+    const titleDigest = digest(staticTitleDigests);
+    crossRuntimeBehaviorTestRecords.push(
+      `${sourcePath}|${owner}|${sourceSha256}|${titleDigest}`
+    );
+    crossRuntimeBehaviorTestInventory.push({
+      executedTestCases: executedTitleDigests.length,
+      owner,
+      path: sourcePath,
+      sourceSha256,
+      testCases: staticTitleDigests.length,
+      titleDigest,
+      unsupportedDeclarations: caseEvidence.unsupportedDeclarations
+    });
+  }
   const directTestProgram = createOwnershipProgram(
     input.runtimeSources,
     input.workerSource,
@@ -4196,6 +4319,7 @@ export function analyzeCloudflareApiWorkerDomainOwnership(input) {
     })
   ) {
     addViolation(violations, "integration_test_execution_drift");
+    addViolation(violations, "integration_test_source_inventory_drift");
   }
   const integrationCaseEvidence = integrationTestSources.map((entry) => ({
     evidence: testCases(entry.source, normalizedPath(entry.path)),
@@ -4207,6 +4331,7 @@ export function analyzeCloudflareApiWorkerDomainOwnership(input) {
     )
   ) {
     addViolation(violations, "integration_test_execution_drift");
+    addViolation(violations, "integration_test_declaration_drift");
   }
   const integrationCases = integrationCaseEvidence.flatMap(
     (entry) => entry.evidence.cases
@@ -4247,7 +4372,8 @@ export function analyzeCloudflareApiWorkerDomainOwnership(input) {
   const expectedBehaviorTestPaths = [
     workerTestPath,
     ...input.runtimeTestSources.map((entry) => normalizedPath(entry.path)),
-    ...packageIntegrationSources.map((entry) => normalizedPath(entry.path))
+    ...packageIntegrationSources.map((entry) => normalizedPath(entry.path)),
+    ...loadedCrossRuntimeBehaviorPaths
   ].sort();
   if (
     new Set(behaviorTestPaths).size !== behaviorTestPaths.length ||
@@ -4257,6 +4383,7 @@ export function analyzeCloudflareApiWorkerDomainOwnership(input) {
       JSON.stringify(expectedBehaviorTestPaths)
   ) {
     addViolation(violations, "integration_test_execution_drift");
+    addViolation(violations, "behavior_test_execution_manifest_drift");
   }
 
   const verifierRecords = [];
@@ -4499,6 +4626,7 @@ export function analyzeCloudflareApiWorkerDomainOwnership(input) {
     ) {
       unowned += 1;
       addViolation(violations, "integration_test_execution_drift");
+      addViolation(violations, "integration_test_assertion_identity_drift");
       continue;
     }
     const routeOwners = new Set();
@@ -4747,6 +4875,7 @@ export function analyzeCloudflareApiWorkerDomainOwnership(input) {
   );
   if (!requestExecutionTraceValid) {
     addViolation(violations, "integration_test_execution_drift");
+    addViolation(violations, "worker_request_trace_execution_drift");
   }
   const requestExecutionRecords = [
     `passed-assertions|${assertionExecution.records.length}|${assertionExecution.digest ?? "missing"}`,
@@ -4869,6 +4998,10 @@ export function analyzeCloudflareApiWorkerDomainOwnership(input) {
     appRateLimitSourceFile,
     "enforceWorkerEnterpriseNetworkRateLimit"
   );
+  const invitationFailureRateLimitCalls = functionCallRecords(
+    appRateLimitSourceFile,
+    "enforceWorkerInvitationFailureRateLimit"
+  );
   const appRateLimitCalls = functionCallRecords(
     appRateLimitSourceFile,
     "enforceWorkerAppRateLimit"
@@ -4876,6 +5009,10 @@ export function analyzeCloudflareApiWorkerDomainOwnership(input) {
   const networkRateLimitBody = namedFunctionBody(
     appRateLimitSourceFile,
     "enforceWorkerEnterpriseNetworkRateLimit"
+  );
+  const invitationFailureRateLimitBody = namedFunctionBody(
+    appRateLimitSourceFile,
+    "enforceWorkerInvitationFailureRateLimit"
   );
   const rateLimitCountAssertionValid = strictRateLimitCountAssertionValid(
     appRateLimitSourceFile,
@@ -4937,11 +5074,103 @@ export function analyzeCloudflareApiWorkerDomainOwnership(input) {
           record.text.includes("result.rows[0]?.requestCount")
       ])
   );
+  const invitationFailureRateLimitControlPathValid = Boolean(
+    invitationFailureRateLimitBody &&
+      invitationFailureRateLimitBody
+        .getText(appRateLimitSourceFile)
+        .includes(
+          "tenant:sha256:${tenantHash}:invitation:sha256:${invitationHash}`;"
+        ) &&
+      invitationFailureRateLimitBody
+        .getText(appRateLimitSourceFile)
+        .includes(
+          "Math.max(1, Math.min(5, input.config.workerAppRateLimitMax))"
+        ) &&
+      orderedCallRecordEvidence(invitationFailureRateLimitCalls, [
+        (record) =>
+          record.callee === "workerTrustedNetworkPeer" &&
+          record.text === "workerTrustedNetworkPeer(input.request)",
+        (record) =>
+          record.callee === "input.tenantExternalKey.trim" &&
+          record.text === "input.tenantExternalKey.trim()",
+        (record) =>
+          record.callee === "input.invitationId.trim" &&
+          record.text === "input.invitationId.trim()",
+        (record) =>
+          record.callee ===
+            "workerEnterpriseNetworkRateLimitRequestMatchesOperation" &&
+          record.text.includes('"invitation-accept"'),
+        (record) =>
+          record.awaited &&
+          record.callee === "Promise.all" &&
+          record.text.includes("sha256Hex(trustedPeer)") &&
+          record.text.includes("sha256Hex(tenantExternalKey)") &&
+          record.text.includes("sha256Hex(invitationId)"),
+        (record) =>
+          record.awaited &&
+          record.callee === "input.client.query" &&
+          record.text.includes("workerEnterpriseNetworkRateLimitCounterSql"),
+        (record) =>
+          record.callee === "assertWorkerRateLimitCount" &&
+          record.text.includes("result.rows[0]?.requestCount") &&
+          record.text.includes("failureLimit")
+      ])
+  );
+  const invitationWriteModelSourceFile = program.getSourceFile(
+    "cloudflare/api-worker/invitationWriteModel.ts"
+  );
+  const invitationAcceptRateLimitCalls = functionCallRecords(
+    invitationWriteModelSourceFile,
+    "acceptEnterpriseInvitationInPostgres"
+  );
+  const invitationAcceptRateLimitOrderValid = orderedCallRecordEvidence(
+    invitationAcceptRateLimitCalls,
+    [
+      (record) => record.callee === "withWorkerPostgresTransaction",
+      (record) => record.awaited && record.text.includes("set_config('app.tenant_id'"),
+      (record) =>
+        record.awaited &&
+        record.callee === "dependencies.enforceRateLimit" &&
+        record.text.includes('operation: "invitation-accept"') &&
+        record.text.includes("tenantExternalKey: input.tenantExternalKey") &&
+        record.text.includes("request: input.request"),
+      (record) =>
+        record.awaited &&
+        record.text.includes("client.query(enterpriseInvitationForAcceptForUpdateSql")
+    ]
+  );
+  const invitationFailureDenialCalls = functionCallRecords(
+    invitationWriteModelSourceFile,
+    "assertInvitationAcceptanceCode"
+  );
+  const invitationFailureDenialBody = namedFunctionBody(
+    invitationWriteModelSourceFile,
+    "assertInvitationAcceptanceCode"
+  );
+  const invitationFailureDenialOrderValid = Boolean(
+    invitationFailureDenialBody &&
+      invitationFailureDenialBody
+        .getText(invitationWriteModelSourceFile)
+        .includes("throw new WorkerPostgresCommittedTransactionError(") &&
+      orderedCallRecordEvidence(invitationFailureDenialCalls, [
+        (record) =>
+          record.awaited &&
+          record.callee === "invitationAcceptanceCodeDigest",
+        (record) =>
+          record.awaited && record.callee === "timingSafeTokenMatch",
+        (record) =>
+          record.awaited &&
+          record.callee === "dependencies.enforceInvitationFailureRateLimit"
+      ])
+  );
   const networkRateLimitBoundaryValid =
     trustedNetworkPeerControlPathValid &&
     rateLimitCountAssertionValid &&
     appRateLimitCountControlPathValid &&
-    networkRateLimitScopeControlPathValid;
+    networkRateLimitScopeControlPathValid &&
+    invitationFailureRateLimitControlPathValid &&
+    invitationAcceptRateLimitOrderValid &&
+    invitationFailureDenialOrderValid;
   const snapshotControlCalls = functionCallRecords(
     program.getSourceFile("cloudflare/api-worker/snapshotReadModel.ts"),
     "readEnterpriseSnapshotCoreAuthorityFromPostgres"
@@ -5531,7 +5760,8 @@ export function analyzeCloudflareApiWorkerDomainOwnership(input) {
     [
       { path: workerTestPath, source: input.workerTestSource },
       ...input.runtimeTestSources,
-      ...packageIntegrationSources
+      ...packageIntegrationSources,
+      ...crossRuntimeBehaviorTestSources
     ].map((entry) => [normalizedPath(entry.path), entry.source])
   );
   const forwardPortContractRecords = [];
@@ -5765,6 +5995,9 @@ export function analyzeCloudflareApiWorkerDomainOwnership(input) {
     ),
     compositionControlFlow: compositionControlFlowDigest,
     controlFlowOwnership: digest(controlFlowRecords),
+    crossRuntimeBehaviorTestOwnership: digest(
+      crossRuntimeBehaviorTestRecords
+    ),
     currentDependencyOwnership: digest(
       currentDependencyEdges.map(
         (edge) => `${edge.from}|${edge.to}|${edge.count}|${edge.allowed}`
@@ -5803,6 +6036,12 @@ export function analyzeCloudflareApiWorkerDomainOwnership(input) {
     verifierOwnership: digest(verifierRecords),
     workerControlProofs: digest(workerControlProofRecords)
   };
+  if (
+    computedDigests.crossRuntimeBehaviorTestOwnership !==
+    approvedCrossRuntimeBehaviorTestOwnershipDigest
+  ) {
+    addViolation(violations, "cross_runtime_behavior_test_ownership_drift");
+  }
   for (const [name, actual] of Object.entries(computedDigests)) {
     if (manifest.expectedDigests?.[name] !== actual) {
       addViolation(violations, "ownership_digest_mismatch");
@@ -5820,6 +6059,7 @@ export function analyzeCloudflareApiWorkerDomainOwnership(input) {
       (total, edge) => total + edge.count,
       0
     ),
+    crossRuntimeBehaviorTestFiles: crossRuntimeBehaviorTestSources.length,
     directModuleTests: input.runtimeTestSources.filter((testSource) =>
       runtimeSourcePaths.has(runtimePathForDirectTest(testSource.path))
     ).length,
@@ -5917,6 +6157,7 @@ export function analyzeCloudflareApiWorkerDomainOwnership(input) {
     evidence,
     inventories: {
       aggregateClosureEdges,
+      crossRuntimeBehaviorTests: crossRuntimeBehaviorTestInventory,
       currentDependencyDebtEdges,
       currentDependencyEdges,
       effectiveRoutes: effectiveRouteInventory,
@@ -5942,8 +6183,26 @@ export function analyzeCloudflareApiWorkerDomainOwnership(input) {
 }
 
 export async function loadCloudflareApiWorkerDomainOwnershipFixtureInput(rootDir) {
+  const manifest = await fs
+    .readFile(path.join(rootDir, manifestPath), "utf8")
+    .then(JSON.parse);
+  const crossRuntimeBehaviorOwnerEntries = Array.isArray(
+    manifest.crossRuntimeBehaviorTestOwners
+  )
+    ? manifest.crossRuntimeBehaviorTestOwners
+    : [];
+  const crossRuntimeBehaviorPaths = crossRuntimeBehaviorOwnerEntries.map(
+    (entry) => canonicalCrossRuntimeBehaviorTestPath(entry?.sourcePath)
+  );
+  if (
+    crossRuntimeBehaviorPaths.some((sourcePath) => sourcePath === undefined) ||
+    new Set(crossRuntimeBehaviorPaths).size !== crossRuntimeBehaviorPaths.length
+  ) {
+    throw new Error(
+      "Cross-runtime Worker behavior test ownership paths must be canonical and unique"
+    );
+  }
   const [
-    manifest,
     workerSource,
     workerTestSource,
     runtimeSources,
@@ -5961,9 +6220,9 @@ export async function loadCloudflareApiWorkerDomainOwnershipFixtureInput(rootDir
     vitestConfigSource,
     workerVerifierSource,
     discoveredRuntimeSourceRecords,
-    workerVerifierInputRecords
+    workerVerifierInputRecords,
+    crossRuntimeBehaviorTestSources
   ] = await Promise.all([
-    fs.readFile(path.join(rootDir, manifestPath), "utf8").then(JSON.parse),
     fs.readFile(path.join(rootDir, workerPath), "utf8"),
     fs.readFile(path.join(rootDir, workerTestPath), "utf8"),
     loadRuntimeSources(rootDir),
@@ -5989,7 +6248,13 @@ export async function loadCloudflareApiWorkerDomainOwnershipFixtureInput(rootDir
       "utf8"
     ),
     discoveredWorkerRuntimeSources(rootDir),
-    cloudflareApiWorkerOwnershipPrerequisiteRecords(rootDir)
+    cloudflareApiWorkerOwnershipPrerequisiteRecords(rootDir),
+    Promise.all(
+      crossRuntimeBehaviorPaths.map(async (sourcePath) => ({
+        path: sourcePath,
+        source: await fs.readFile(path.join(rootDir, sourcePath), "utf8")
+      }))
+    )
   ]);
   const currentWorkerVerifierPrerequisiteDigest = digest(
     workerVerifierInputRecords.map((record) => `${record.path}|${record.sha256}`)
@@ -6020,14 +6285,17 @@ export async function loadCloudflareApiWorkerDomainOwnershipFixtureInput(rootDir
   const behaviorTestPaths = [
     workerTestPath,
     ...testSources.map((testSource) => testSource.path),
-    ...packageTestSources.map((testSource) => testSource.path)
+    ...packageTestSources.map((testSource) => testSource.path),
+    ...crossRuntimeBehaviorTestSources.map((testSource) => testSource.path)
   ].sort();
   const fixtureExecutedAssertionEvidence = fixtureAssertionEvidence([
     { path: workerTestPath, source: workerTestSource },
     ...testSources,
-    ...packageTestSources
+    ...packageTestSources,
+    ...crossRuntimeBehaviorTestSources
   ]);
   return {
+    crossRuntimeBehaviorTestSources,
     discoveredRuntimeSourceRecords,
     executedAssertionEvidence: fixtureExecutedAssertionEvidence,
     manifest,

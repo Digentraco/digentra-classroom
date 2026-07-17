@@ -33,6 +33,35 @@ describe("Worker secret primitives", () => {
     ).resolves.toBe("webhook-secret-value");
   });
 
+  it("cryptographically binds an envelope to caller-owned additional data", async () => {
+    const encryptedSecret = await encryptWorkerSecret({
+      additionalData: "tenant=tenant_northview&actor=user_001&record=idem_001",
+      encryptionKey: "k".repeat(48),
+      secret: "invitation-acceptance-code"
+    });
+
+    await expect(
+      decryptWorkerSecret({
+        additionalData: "tenant=tenant_northview&actor=user_001&record=idem_001",
+        encryptedSecret,
+        encryptionKey: "k".repeat(48)
+      })
+    ).resolves.toBe("invitation-acceptance-code");
+    await expect(
+      decryptWorkerSecret({
+        additionalData: "tenant=tenant_southridge&actor=user_001&record=idem_001",
+        encryptedSecret,
+        encryptionKey: "k".repeat(48)
+      })
+    ).rejects.toThrow("worker_secret_invalid");
+    await expect(
+      decryptWorkerSecret({
+        encryptedSecret,
+        encryptionKey: "k".repeat(48)
+      })
+    ).rejects.toThrow("worker_secret_invalid");
+  });
+
   it("rejects malformed or tampered Worker secret envelopes through caller errors", async () => {
     const encryptedSecret = await encryptWorkerSecret({
       encryptionKey: "k".repeat(48),

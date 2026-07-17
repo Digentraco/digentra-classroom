@@ -149,6 +149,29 @@ describe("enterprise repository read models", () => {
     expect(postgresReadModelMocks.getPostgresEnterpriseSnapshot).toHaveBeenCalledWith();
   });
 
+  it("keeps invitation credential authority internal while client snapshots stay secret-free", async () => {
+    const acceptanceCodeDigest = `sha256:${"a".repeat(64)}`;
+    const rawSnapshot = postgresSnapshot();
+    rawSnapshot.invitations = rawSnapshot.invitations.map((invitation, index) =>
+      index === 0 ? { ...invitation, tokenPreview: acceptanceCodeDigest } : invitation
+    );
+    postgresReadModelMocks.getPostgresEnterpriseSnapshot.mockResolvedValue(rawSnapshot);
+    const {
+      getEnterpriseAuthoritativeSnapshot,
+      getEnterpriseSnapshot
+    } = await import("./enterpriseRepositoryReadModels");
+
+    const authoritativeSnapshot = await getEnterpriseAuthoritativeSnapshot();
+    const clientSnapshot = await getEnterpriseSnapshot();
+
+    expect(authoritativeSnapshot.invitations[0]).toHaveProperty(
+      "tokenPreview",
+      acceptanceCodeDigest
+    );
+    expect(clientSnapshot.invitations[0]).not.toHaveProperty("tokenPreview");
+    expect(postgresReadModelMocks.getPostgresEnterpriseSnapshot).toHaveBeenCalledTimes(2);
+  });
+
   it("builds usage reports from the authoritative Postgres snapshot and audit log", async () => {
     postgresReadModelMocks.getPostgresEnterpriseSnapshot.mockResolvedValue(postgresSnapshot());
     postgresReadModelMocks.getPostgresEnterpriseAuditLog.mockResolvedValue([

@@ -74,7 +74,7 @@ function invitationAcceptWriteConfig(
 
 function requestBody(): TestInvitationAcceptRequestBody {
   return {
-    acceptanceCode: "INVITEC7F2",
+    acceptanceCode: "00112233445566778899AABBCCDDEEFF",
     deviceName: "Managed MacBook Pro",
     invitationId: "invitation_teacher_001"
   };
@@ -125,6 +125,7 @@ function createRouteHarness(input: {
   const responseHeaders = new Map<string, string>();
   const config = input.config ?? invitationAcceptWriteConfig();
   const env = input.env ?? {
+    ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY: "r".repeat(48),
     HYPERDRIVE: {
       connectionString: "postgres://hyperdrive.internal/digentra_classroom"
     }
@@ -135,6 +136,7 @@ function createRouteHarness(input: {
       body: JSON.stringify(requestBody()),
       headers: {
         "Content-Type": "application/json",
+        "Idempotency-Key": "invitation-accept:route:001",
         "X-Digentra-Tenant-Id": "tenant_northview"
       },
       method: "POST"
@@ -350,7 +352,7 @@ describe("Worker invitation accept write route", () => {
     expect(acceptInvitation).not.toHaveBeenCalled();
   });
 
-  it("accepts the invitation, sets the host-only cookie, and reads the snapshot with session proof", async () => {
+  it("accepts the invitation, sets the host-only cookie, and omits the browser bearer token", async () => {
     const harness = createRouteHarness();
     const options = registerHarnessRoutes(harness);
 
@@ -363,20 +365,18 @@ describe("Worker invitation accept write route", () => {
     expect(body).toEqual({
       auth: {
         session: acceptedResult().session,
-        sessionToken: acceptedResult().sessionToken,
         snapshot: snapshot()
-      },
-      result: {
-        invitation: acceptedResult().invitation
       },
       success: true
     });
     expect(options.inputFromRequest).toHaveBeenCalledWith(harness.context.req.raw);
     expect(options.acceptInvitation).toHaveBeenCalledWith({
       audience: "digentra-classroom-api",
+      config: invitationAcceptWriteConfig(),
       connectionString: "postgres://hyperdrive.internal/digentra_classroom",
       createPostgresClient: options.dependencies.createPostgresClient,
       now: fixedNow,
+      recoveryEncryptionKey: "r".repeat(48),
       request: harness.context.req.raw,
       requestBody: requestBody(),
       requestId: "req_invitation_accept_routes",
@@ -402,19 +402,59 @@ describe("Worker invitation accept write route", () => {
       request: expect.any(Request),
       tenantExternalKey: "tenant_northview"
     });
+    expect(JSON.stringify(body)).not.toContain(acceptedResult().sessionToken);
   });
 
-  it("does not emit a Set-Cookie header when cookie generation is intentionally empty", async () => {
+  it("returns the bearer session proof only to an explicit native client", async () => {
+    const harness = createRouteHarness({
+      request: new Request(
+        "https://api.digentra.example/api/enterprise/auth/accept-invitation",
+        {
+          body: JSON.stringify(requestBody()),
+          headers: {
+            "Content-Type": "application/json",
+            "X-Digentra-Client-Platform": "native",
+            "X-Digentra-Tenant-Id": "tenant_northview"
+          },
+          method: "POST"
+        }
+      )
+    });
+    const options = registerHarnessRoutes(harness);
+
+    const response = await harness.routes
+      .get("/api/enterprise/auth/accept-invitation")
+      ?.(harness.context);
+
+    const body = await response?.json();
+
+    expect(body).toMatchObject({
+      auth: {
+        sessionToken: acceptedResult().sessionToken
+      },
+      success: true
+    });
+    expect(body).not.toHaveProperty("result");
+    expect(options.sessionCookieHeader).not.toHaveBeenCalled();
+    expect(harness.responseHeaders.has("Set-Cookie")).toBe(false);
+  });
+
+  it("fails closed when browser credential delivery cannot build a cookie", async () => {
     const harness = createRouteHarness();
     registerHarnessRoutes(harness, {
-      sessionCookieHeader: vi.fn(() => undefined)
+      sessionCookieHeader: vi.fn(() => undefined) as never
     });
 
     const response = await harness.routes
       .get("/api/enterprise/auth/accept-invitation")
       ?.(harness.context);
 
-    expect(response?.status).toBe(200);
+    expect(response?.status).toBe(503);
+    await expect(response?.json()).resolves.toEqual({
+      error: "invitation_accept_unavailable",
+      requestId: "req_invitation_accept_routes",
+      success: false
+    });
     expect(harness.responseHeaders.has("Set-Cookie")).toBe(false);
   });
 

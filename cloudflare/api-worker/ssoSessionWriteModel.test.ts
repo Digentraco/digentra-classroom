@@ -110,6 +110,7 @@ type FakeClientOptions = {
   existingStaffRow?: Record<string, unknown> | null;
   onQuery?(call: QueryCall): void;
   planUsageRow?: Record<string, unknown> | null;
+  recoverySessionRow?: Record<string, unknown> | null;
   rolesInsertThrows?: Error;
   sessionInsertRow?: Record<string, unknown> | null;
   staffUpsertRow?: Record<string, unknown> | null;
@@ -193,6 +194,18 @@ function createFakeClient(
         return { rows: (values?.[4] as string[] | undefined)?.map((role) => ({ role })) ?? [] };
       }
 
+      if (text.includes("enterprise_sso_credential_recovery_session_for_update")) {
+        return {
+          rows: options.recoverySessionRow ? [options.recoverySessionRow] : []
+        };
+      }
+
+      if (text.includes("enterprise_sso_credential_recovery_token_update")) {
+        return {
+          rows: options.recoverySessionRow ? [options.recoverySessionRow] : []
+        };
+      }
+
       if (text.includes("enterprise_sso_session_insert")) {
         if (options.sessionInsertRow !== undefined) {
           return { rows: options.sessionInsertRow ? [options.sessionInsertRow] : [] };
@@ -230,6 +243,12 @@ function createHarness(overrides: Partial<SsoSessionWriteModelDependencies> = {}
   const assertInvitationSeatCapacity = vi.fn();
   const buildSsoClaimsEvaluation = vi.fn(() => allowedEvaluation());
   const claimsEvaluatedAuditMetadata = vi.fn(() => ({ allowed: true }));
+  const claimWorkerIdempotencyKey = vi.fn(async () => ({
+    leaseGeneration: "1",
+    recordId: "33333333-3333-4333-8333-333333333333",
+    status: "started" as const
+  }));
+  const completeWorkerIdempotencyKey = vi.fn(async () => undefined);
   const enterpriseSessionFromRow = vi.fn((row: unknown) => {
     if (!row) {
       return persistedSession();
@@ -275,7 +294,9 @@ function createHarness(overrides: Partial<SsoSessionWriteModelDependencies> = {}
     assertInvitationEmailDomain,
     assertInvitationSeatCapacity,
     buildSsoClaimsEvaluation,
+    claimWorkerIdempotencyKey,
     claimsEvaluatedAuditMetadata,
+    completeWorkerIdempotencyKey,
     createAuthorizationError(status, code) {
       return new TestAuthorizationError(status, code);
     },
@@ -299,6 +320,7 @@ function createHarness(overrides: Partial<SsoSessionWriteModelDependencies> = {}
     userRoleFromRow,
     userRolesDeleteSql,
     userRolesInsertSql,
+    workerEnterpriseRequestHash: vi.fn(async () => `sha256:${"0".repeat(64)}`),
     ...overrides
   };
 
@@ -319,6 +341,7 @@ function baseInput(overrides: Record<string, unknown> = {}) {
   return {
     audience: "digentra-classroom-api",
     connectionString: "postgres://user:secret-password@host/db",
+    credentialCustody: "browser-cookie" as const,
     createPostgresClient: vi.fn(),
     now,
     rateLimitConfig: {
@@ -333,7 +356,9 @@ function baseInput(overrides: Record<string, unknown> = {}) {
       email: "teacher@northview.edu"
     },
     requestId: "req_001",
+    recoveryEncryptionKey: "sso-session-recovery-key-that-is-at-least-32-characters",
     tenantExternalKey,
+    verifiedIdentityProofDigest: `sha256:${"a".repeat(64)}`,
     ...overrides
   };
 }
@@ -366,18 +391,19 @@ describe("createEnterpriseSsoSessionInPostgres", () => {
     const harness = createHarness(
       { enforceRateLimit } as unknown as Partial<SsoSessionWriteModelDependencies>
     );
+    const input = baseInput();
 
     await harness.createEnterpriseSsoSessionInPostgres({
-      ...baseInput(),
+      ...input,
       createPostgresClient: () => client
     });
 
     expect(enforceRateLimit).toHaveBeenCalledWith({
       client,
-      config: baseInput().rateLimitConfig,
+      config: input.rateLimitConfig,
       now,
       operation: "sso-bootstrap",
-      request: baseInput().request,
+      request: input.request,
       tenantExternalKey
     });
     expect(events.slice(0, 4)).toEqual([
@@ -671,6 +697,249 @@ describe("createEnterpriseSsoSessionInPostgres", () => {
     expect(result.ssoEvaluation.allowed).toBe(true);
   });
 
+  it("returns one immutable credential across a serialized retry without rotating token_hash", async () => {
+    let completedRecovery: {
+      recovery?: {
+        ciphertext: string;
+        expiresInSeconds: number;
+        purpose: "sso_session_token";
+      };
+      responseBody: Record<string, unknown>;
+      responseStatus: number;
+    } | undefined;
+    const claimWorkerIdempotencyKey = vi.fn(async () => completedRecovery
+      ? {
+          recordId: "33333333-3333-4333-8333-333333333333",
+          recovery: {
+            ciphertext: completedRecovery.recovery?.ciphertext ?? "",
+            expiresAt: new Date(now.getTime() + 5 * 60_000).toISOString(),
+            purpose: "sso_session_token" as const
+          },
+          responseBody: completedRecovery.responseBody,
+          responseStatus: completedRecovery.responseStatus,
+          status: "replayed" as const
+        }
+      : {
+          leaseGeneration: "1",
+          recordId: "33333333-3333-4333-8333-333333333333",
+          status: "started" as const
+        });
+    const completeWorkerIdempotencyKey = vi.fn(async (input: {
+      recovery?: {
+        ciphertext: string;
+        expiresInSeconds: number;
+        purpose: "sso_session_token";
+      };
+      responseBody: Record<string, unknown>;
+      responseStatus: number;
+    }) => {
+      completedRecovery = input;
+    });
+    const harness = createHarness({
+      claimWorkerIdempotencyKey,
+      completeWorkerIdempotencyKey,
+      workerEnterpriseRequestHash: vi.fn(async (input: unknown) =>
+        `sha256:${JSON.stringify(input).length.toString(16).padStart(64, "0")}`
+      )
+    } as unknown as Partial<SsoSessionWriteModelDependencies>);
+    const firstClient = createFakeClient({ existingStaffRow: staffDbRow() });
+    const first = await harness.createEnterpriseSsoSessionInPostgres({
+      ...baseInput(),
+      createPostgresClient: () => firstClient
+    });
+    const insertedTokenHash = firstClient.queries
+      .find((query) => query.text.includes("enterprise_sso_session_insert"))
+      ?.values?.[9];
+    const recoverySessionRow = {
+      created_at: now.toISOString(),
+      device_name: "Chrome on macOS",
+      expires_at: new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString(),
+      external_key: first.session.id,
+      ip_address: "203.0.113.10",
+      last_seen_at: now.toISOString(),
+      session_uuid: "66666666-6666-5666-8666-666666666666",
+      status: "active",
+      tenant_external_key: tenantExternalKey,
+      token_hash: insertedTokenHash,
+      user_email: "teacher@northview.edu",
+      user_external_key: "teacher_001",
+      user_name: "Ada Lovelace",
+      user_agent: "Chrome"
+    };
+    const retryClient = createFakeClient({
+      existingStaffRow: staffDbRow(),
+      recoverySessionRow
+    });
+    const retry = await harness.createEnterpriseSsoSessionInPostgres({
+      ...baseInput({ requestId: "req_retry_001" }),
+      createPostgresClient: () => retryClient
+    });
+
+    expect(retry.session.id).toBe(first.session.id);
+    expect(retry.sessionToken).toBe(first.sessionToken);
+    expect(
+      retryClient.queries.some((query) => query.text.includes("enterprise_sso_session_insert"))
+    ).toBe(false);
+    expect(
+      retryClient.queries.some((query) => query.text.includes("credential_recovery_token_update"))
+    ).toBe(false);
+    expect(retryClient.queries.at(-1)?.text).toBe("COMMIT");
+    expect(retryClient.queries.flatMap((query) => query.values ?? [])).not.toContain(
+      retry.sessionToken
+    );
+    expect(
+      harness.appendAuditLogEntry.mock.calls.map(
+        (call) => (call[0] as { action: string }).action
+      )
+    ).toEqual([
+      "session.created",
+      "sso.claims.evaluated",
+      "session.credential_recovered",
+      "sso.claims.evaluated"
+    ]);
+  });
+
+  it("returns the immutable credential when a parallel retry waits for the first transaction to commit", async () => {
+    let completedRecovery: {
+      recovery?: {
+        ciphertext: string;
+        expiresInSeconds: number;
+        purpose: "sso_session_token";
+      };
+      responseBody: Record<string, unknown>;
+      responseStatus: number;
+    } | undefined;
+    let releaseFirstCompletion: (() => void) | undefined;
+    let resolveFirstCompletionReached: (() => void) | undefined;
+    let resolveFirstCommit: (() => void) | undefined;
+    let resolveSecondReachedEmailLock: (() => void) | undefined;
+    const firstCompletionRelease = new Promise<void>((resolve) => {
+      releaseFirstCompletion = resolve;
+    });
+    const firstCompletionReached = new Promise<void>((resolve) => {
+      resolveFirstCompletionReached = resolve;
+    });
+    const firstCommit = new Promise<void>((resolve) => {
+      resolveFirstCommit = resolve;
+    });
+    const secondReachedEmailLock = new Promise<void>((resolve) => {
+      resolveSecondReachedEmailLock = resolve;
+    });
+    const claimWorkerIdempotencyKey = vi.fn(async () => {
+      if (!completedRecovery) {
+        return {
+          leaseGeneration: "1",
+          recordId: "33333333-3333-4333-8333-333333333333",
+          status: "started" as const
+        };
+      }
+
+      return {
+        recordId: "33333333-3333-4333-8333-333333333333",
+        recovery: {
+          ciphertext: completedRecovery.recovery?.ciphertext ?? "",
+          expiresAt: new Date(now.getTime() + 5 * 60_000).toISOString(),
+          purpose: "sso_session_token" as const
+        },
+        responseBody: completedRecovery.responseBody,
+        responseStatus: completedRecovery.responseStatus,
+        status: "replayed" as const
+      };
+    });
+    const completeWorkerIdempotencyKey = vi.fn(async (input: {
+      recovery?: {
+        ciphertext: string;
+        expiresInSeconds: number;
+        purpose: "sso_session_token";
+      };
+      responseBody: Record<string, unknown>;
+      responseStatus: number;
+    }) => {
+      completedRecovery = input;
+      resolveFirstCompletionReached?.();
+      await firstCompletionRelease;
+    });
+    const harness = createHarness({
+      claimWorkerIdempotencyKey,
+      completeWorkerIdempotencyKey,
+      workerEnterpriseRequestHash: vi.fn(async (input: unknown) =>
+        `sha256:${JSON.stringify(input).length.toString(16).padStart(64, "0")}`
+      )
+    } as unknown as Partial<SsoSessionWriteModelDependencies>);
+    const firstClient = createFakeClient({ existingStaffRow: staffDbRow() });
+    const firstQuery = firstClient.query.bind(firstClient);
+    firstClient.query = async (text: string, values?: readonly unknown[]) => {
+      const result = await firstQuery(text, values);
+
+      if (text === "COMMIT") {
+        resolveFirstCommit?.();
+      }
+
+      return result;
+    };
+    const firstPending = harness.createEnterpriseSsoSessionInPostgres({
+      ...baseInput(),
+      createPostgresClient: () => firstClient
+    });
+
+    await firstCompletionReached;
+    const insertedTokenHash = firstClient.queries
+      .find((query) => query.text.includes("enterprise_sso_session_insert"))
+      ?.values?.[9];
+    const firstSessionId = firstClient.queries
+      .find((query) => query.text.includes("enterprise_sso_session_insert"))
+      ?.values?.[3];
+    const secondClient = createFakeClient({
+      existingStaffRow: staffDbRow(),
+      recoverySessionRow: {
+        created_at: now.toISOString(),
+        device_name: "Chrome on macOS",
+        expires_at: new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString(),
+        external_key: firstSessionId,
+        ip_address: "203.0.113.10",
+        last_seen_at: now.toISOString(),
+        session_uuid: "66666666-6666-5666-8666-666666666666",
+        status: "active",
+        tenant_external_key: tenantExternalKey,
+        token_hash: insertedTokenHash,
+        user_email: "teacher@northview.edu",
+        user_external_key: "teacher_001",
+        user_name: "Ada Lovelace",
+        user_agent: "Chrome"
+      }
+    });
+    const secondQuery = secondClient.query.bind(secondClient);
+    secondClient.query = async (text: string, values?: readonly unknown[]) => {
+      if (text === emailLockSql) {
+        resolveSecondReachedEmailLock?.();
+        await firstCommit;
+      }
+
+      return secondQuery(text, values);
+    };
+    const secondPending = harness.createEnterpriseSsoSessionInPostgres({
+      ...baseInput({ requestId: "req_parallel_retry_001" }),
+      createPostgresClient: () => secondClient
+    });
+
+    await secondReachedEmailLock;
+    releaseFirstCompletion?.();
+
+    const [first, second] = await Promise.all([firstPending, secondPending]);
+
+    expect(first.sessionToken).toBe(second.sessionToken);
+    expect(first.session.id).toBe(second.session.id);
+    expect(claimWorkerIdempotencyKey).toHaveBeenCalledTimes(2);
+    expect(
+      secondClient.queries.some((query) => query.text.includes("enterprise_sso_session_insert"))
+    ).toBe(false);
+    expect(
+      secondClient.queries.some((query) => query.text.includes("credential_recovery_token_update"))
+    ).toBe(false);
+    expect(firstClient.queries.at(-1)?.text).toBe("COMMIT");
+    expect(secondClient.queries.at(-1)?.text).toBe("COMMIT");
+  });
+
   it("records session.created and sso.claims.evaluated audit entries on success", async () => {
     const client = createFakeClient();
     const { appendAuditLogEntry, createEnterpriseSsoSessionInPostgres } = createHarness();
@@ -781,6 +1050,29 @@ describe("createEnterpriseSsoSessionInPostgres", () => {
     expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
   });
 
+  it("rolls back before commit when the issued SSO session credential is expired", async () => {
+    const client = createFakeClient();
+    const { createEnterpriseSsoSessionInPostgres } = createHarness({
+      enterpriseSessionFromRow: vi.fn((row: unknown) => {
+        const persisted = row as Record<string, unknown>;
+
+        return persistedSession({
+          expiresAt: now.toISOString(),
+          id: persisted.external_key as string,
+          userId: persisted.user_external_key as string
+        });
+      })
+    });
+
+    await expect(
+      createEnterpriseSsoSessionInPostgres({
+        ...baseInput(),
+        createPostgresClient: () => client
+      })
+    ).rejects.toThrow("Enterprise session credential delivery invariant failed.");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
   it("commits (does not roll back) and unwraps the original error for each blocked/audited SSO path", async () => {
     const scenarios: {
       code: string;
@@ -849,7 +1141,9 @@ describe("createEnterpriseSsoSessionInPostgres", () => {
       assertInvitationEmailDomain: vi.fn(),
       assertInvitationSeatCapacity: vi.fn(),
       buildSsoClaimsEvaluation: vi.fn(),
+      claimWorkerIdempotencyKey: vi.fn(),
       claimsEvaluatedAuditMetadata: vi.fn(),
+      completeWorkerIdempotencyKey: vi.fn(),
       createAuthorizationError: (status, code) => new TestAuthorizationError(status, code),
       emailLockSql,
       enterpriseSessionFromRow: vi.fn(),
@@ -870,7 +1164,8 @@ describe("createEnterpriseSsoSessionInPostgres", () => {
       tenantProfileFromRow: vi.fn(),
       userRoleFromRow: vi.fn(),
       userRolesDeleteSql,
-      userRolesInsertSql
+      userRolesInsertSql,
+      workerEnterpriseRequestHash: vi.fn()
     };
 
     expect(() => createSsoSessionWriteModel(dependencies)).not.toThrow();

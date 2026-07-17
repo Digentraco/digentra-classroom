@@ -30,6 +30,18 @@ type TestEnterpriseInvitation = {
   tokenPreview: string;
 };
 
+type TestInvitationCreationResult = {
+  replayed: boolean;
+  responseBody: {
+    result: {
+      acceptanceCode: string;
+      invitation: Omit<TestEnterpriseInvitation, "tokenPreview">;
+    };
+    success: true;
+  };
+  responseStatus: 201;
+};
+
 class TestRouteError extends Error {
   readonly code: string;
   readonly status: WorkerInvitationCreateAuthorizationError["status"];
@@ -79,6 +91,24 @@ function invitation(): TestEnterpriseInvitation {
   };
 }
 
+function invitationCreationResult(
+  replayed = false
+): TestInvitationCreationResult {
+  const { tokenPreview, ...publicInvitation } = invitation();
+
+  return {
+    replayed,
+    responseBody: {
+      result: {
+        acceptanceCode: tokenPreview,
+        invitation: publicInvitation
+      },
+      success: true
+    },
+    responseStatus: 201
+  };
+}
+
 function createRouteHarness(input: {
   config?: WorkerInvitationCreateWriteRoutesConfig;
   env?: WorkerInvitationCreateWriteRoutesContext<WorkerInvitationCreateWriteRoutesConfig>["env"];
@@ -92,6 +122,7 @@ function createRouteHarness(input: {
   >();
   const config = input.config ?? invitationCreateWriteConfig();
   const env = input.env ?? {
+    ENTERPRISE_INVITATION_RECOVERY_ENCRYPTION_KEY: "k".repeat(48),
     HYPERDRIVE: {
       connectionString: "postgres://hyperdrive.internal/digentra_classroom"
     }
@@ -102,6 +133,7 @@ function createRouteHarness(input: {
       body: JSON.stringify(requestBody()),
       headers: {
         "Content-Type": "application/json",
+        "Idempotency-Key": "invitation-create:unit:001",
         "X-Digentra-Tenant-Id": "tenant_northview"
       },
       method: "POST"
@@ -121,6 +153,7 @@ function createRouteHarness(input: {
       raw: request
     },
     get: getContextValue,
+    header: vi.fn(),
     json(body, status = 200) {
       return new Response(JSON.stringify(body), { status });
     }
@@ -148,7 +181,7 @@ function registerHarnessRoutes(
     WorkerInvitationCreateWriteRoutesConfig,
     TestDependencies,
     TestInvitationCreateRequestBody,
-    TestEnterpriseInvitation
+    TestInvitationCreationResult
   >>[1]> = {}
 ) {
   const dependencies = {
@@ -158,9 +191,9 @@ function registerHarnessRoutes(
     WorkerInvitationCreateWriteRoutesConfig,
     TestDependencies,
     TestInvitationCreateRequestBody,
-    TestEnterpriseInvitation
+    TestInvitationCreationResult
   >>[1] = {
-    createInvitation: vi.fn(async () => invitation()),
+    createInvitation: vi.fn(async () => invitationCreationResult()),
     dependencies,
     inputFromRequest: vi.fn(async () => requestBody()),
     isAuthorizationError: (error) =>
@@ -183,7 +216,7 @@ function registerHarnessRoutes(
     WorkerInvitationCreateWriteRoutesConfig,
     TestDependencies,
     TestInvitationCreateRequestBody,
-    TestEnterpriseInvitation
+    TestInvitationCreationResult
   >(harness.app, options);
 
   return options;
@@ -300,12 +333,7 @@ describe("Worker invitation create write route", () => {
     const body = await response?.json();
 
     expect(response?.status).toBe(201);
-    expect(body).toEqual({
-      result: {
-        invitation: invitation()
-      },
-      success: true
-    });
+    expect(body).toEqual(invitationCreationResult().responseBody);
     expect(options.inputFromRequest).toHaveBeenCalledWith(harness.context.req.raw);
     expect(options.createInvitation).toHaveBeenCalledWith({
       audience: "digentra-classroom-api",
@@ -315,9 +343,28 @@ describe("Worker invitation create write route", () => {
       now: fixedNow,
       request: harness.context.req.raw,
       requestBody: requestBody(),
+      recoveryEncryptionKey: "k".repeat(48),
       requestId: "req_invitation_create_routes",
       tenantExternalKey: "tenant_northview"
     });
+  });
+
+  it("marks exact PostgreSQL idempotency replays without rebuilding the response", async () => {
+    const harness = createRouteHarness();
+    registerHarnessRoutes(harness, {
+      createInvitation: vi.fn(async () => invitationCreationResult(true))
+    });
+
+    const response = await harness.routes.get("/api/enterprise/invitations")?.(harness.context);
+
+    expect(response?.status).toBe(201);
+    expect(harness.context.header).toHaveBeenCalledWith(
+      "x-digentra-idempotency-replayed",
+      "true"
+    );
+    await expect(response?.json()).resolves.toEqual(
+      invitationCreationResult(true).responseBody
+    );
   });
 
   it("preserves authorization errors from parsing and invitation creation", async () => {

@@ -10,6 +10,7 @@ import {
   type EnterpriseTenantAccountSelection
 } from "./enterpriseTenantAccountPersistence";
 import type { EnterpriseSnapshotAuthority } from "./enterpriseRouteGuard";
+import type { EnterpriseInvitationCreationResponse } from "./enterpriseInvitationCredentialRecoveryContract";
 import {
   AiSafetyEvaluationSummary,
   ApprovalStatus,
@@ -286,7 +287,9 @@ export interface EnterpriseState {
     input: UpdatePolicyViolationStatusInput
   ) => Promise<void>;
   acknowledgePolicyViolation: (violationId: string) => Promise<void>;
-  createInvitation: (input: CreateEnterpriseInvitationInput) => Promise<void>;
+  createInvitation: (
+    input: CreateEnterpriseInvitationInput
+  ) => Promise<EnterpriseInvitationCreationResponse["result"]>;
   revokeInvitation: (invitationId: string) => Promise<void>;
   acceptInvitation: (input: AcceptEnterpriseInvitationInput) => Promise<void>;
   createDemoSession: (input: CreateEnterpriseDemoSessionInput) => Promise<void>;

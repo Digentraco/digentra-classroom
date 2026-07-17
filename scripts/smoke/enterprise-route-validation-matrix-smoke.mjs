@@ -270,7 +270,8 @@ async function createSignedSession(routes) {
       body: {
         deviceName: "Enterprise Route Validation Matrix",
         userId: "user_001"
-      }
+      },
+      headers: { "x-digentra-client-platform": "native" }
     })
   );
 

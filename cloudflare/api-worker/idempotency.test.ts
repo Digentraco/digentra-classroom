@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { PostgresClientLike, PostgresQueryResult } from "./postgresTransaction";
 import {
   apiIdempotencyCompleteSql,
+  apiIdempotencyFailSql,
   apiIdempotencyInsertSql,
   apiIdempotencyRestartSql,
   apiIdempotencySelectForUpdateSql,
@@ -13,7 +14,7 @@ type QueryCall = {
   values?: readonly unknown[];
 };
 
-type QueryRows = Partial<Record<"complete" | "insert" | "restart" | "select", Record<string, unknown>[]>>;
+type QueryRows = Partial<Record<"complete" | "fail" | "insert" | "restart" | "select", Record<string, unknown>[]>>;
 
 function queryKind(text: string): keyof QueryRows | "unknown" {
   if (text === apiIdempotencyInsertSql) {
@@ -30,6 +31,10 @@ function queryKind(text: string): keyof QueryRows | "unknown" {
 
   if (text === apiIdempotencyCompleteSql) {
     return "complete";
+  }
+
+  if (text === apiIdempotencyFailSql) {
+    return "fail";
   }
 
   return "unknown";
@@ -64,7 +69,6 @@ function createHarness(rows: QueryRows = {}) {
   const createAuthorizationError = vi.fn(authorizationError);
   const idempotency = createIdempotency({
     createAuthorizationError,
-    nowMs: () => Date.parse("2026-07-09T21:00:00.000Z"),
     timestampMs(value: unknown) {
       const parsed = Date.parse(String(value));
 
@@ -86,6 +90,12 @@ const baseClaim = {
   requestHash: "a".repeat(64),
   requestPath: "/api/enterprise/ai/jobs",
   tenantUuid: "11111111-1111-1111-1111-111111111111"
+};
+
+const persistedClaimAuthority = {
+  actor_user_id: baseClaim.actorUserUuid,
+  request_method: "POST",
+  request_path: baseClaim.requestPath
 };
 
 describe("idempotency", () => {
@@ -154,11 +164,17 @@ describe("idempotency", () => {
   });
 
   it("starts a new tenant-scoped claim with the bounded processing lease", async () => {
-    const { client, idempotency } = createHarness({ insert: [{ id: "idem_record_001" }] });
+    const { client, idempotency } = createHarness({
+      insert: [{ id: "idem_record_001", lease_generation: "1" }]
+    });
 
     await expect(
       idempotency.claimWorkerIdempotencyKey({ ...baseClaim, client })
-    ).resolves.toEqual({ recordId: "idem_record_001", status: "started" });
+    ).resolves.toEqual({
+      leaseGeneration: "1",
+      recordId: "idem_record_001",
+      status: "started"
+    });
     expect(client.calls).toHaveLength(1);
     expect(client.calls[0]).toEqual({
       text: apiIdempotencyInsertSql,
@@ -174,10 +190,31 @@ describe("idempotency", () => {
     });
   });
 
+  it("starts unauthenticated invitation acceptance claims without inventing an actor", async () => {
+    const { client, idempotency } = createHarness({
+      insert: [{ id: "idem_accept_001", lease_generation: "1" }]
+    });
+
+    await expect(idempotency.claimWorkerIdempotencyKey({
+      ...baseClaim,
+      actorUserUuid: undefined,
+      client,
+      operationKey: "enterprise.invitations.accept",
+      requestPath: "/api/enterprise/auth/accept-invitation"
+    })).resolves.toEqual({
+      leaseGeneration: "1",
+      recordId: "idem_accept_001",
+      status: "started"
+    });
+    expect(client.calls[0]?.values?.[1]).toBeNull();
+  });
+
   it("uses the AI job operation and route defaults when the consumer omits them", async () => {
     const { operationKey: _operationKey, requestPath: _requestPath, ...claimWithoutDefaults } =
       baseClaim;
-    const { client, idempotency } = createHarness({ insert: [{ id: "idem_record_001" }] });
+    const { client, idempotency } = createHarness({
+      insert: [{ id: "idem_record_001", lease_generation: "1" }]
+    });
 
     await idempotency.claimWorkerIdempotencyKey({ ...claimWithoutDefaults, client });
 
@@ -195,7 +232,10 @@ describe("idempotency", () => {
       insert: [],
       select: [
         {
+          actor_user_id: baseClaim.actorUserUuid,
           id: "idem_record_001",
+          request_method: "POST",
+          request_path: baseClaim.requestPath,
           request_hash: baseClaim.requestHash,
           response_body: responseBody,
           response_status: 202,
@@ -206,8 +246,169 @@ describe("idempotency", () => {
 
     await expect(
       idempotency.claimWorkerIdempotencyKey({ ...baseClaim, client })
-    ).resolves.toEqual({ responseBody, responseStatus: 202, status: "replayed" });
+    ).resolves.toEqual({
+      recordId: "idem_record_001",
+      responseBody,
+      responseStatus: 202,
+      status: "replayed"
+    });
     expect(client.calls.map((call) => queryKind(call.text))).toEqual(["insert", "select"]);
+  });
+
+  it.each([
+    ["actor", { actor_user_id: "33333333-3333-3333-3333-333333333333" }],
+    ["method", { request_method: "PUT" }],
+    ["path", { request_path: "/api/enterprise/other" }]
+  ])("rejects a matching request hash when the persisted %s authority differs", async (_label, override) => {
+    const { client, idempotency } = createHarness({
+      insert: [],
+      select: [
+        {
+          actor_user_id: baseClaim.actorUserUuid,
+          id: "idem_record_001",
+          request_hash: baseClaim.requestHash,
+          request_method: "POST",
+          request_path: baseClaim.requestPath,
+          response_body: { success: true },
+          response_status: 201,
+          status: "completed",
+          ...override
+        }
+      ]
+    });
+
+    await expect(
+      idempotency.claimWorkerIdempotencyKey({ ...baseClaim, client })
+    ).rejects.toMatchObject({ code: "idempotency_key_conflict", status: 409 });
+  });
+
+  it("returns only a complete, unexpired invitation credential recovery envelope", async () => {
+    const responseBody = {
+      result: { invitation: { id: "invitation_001" } },
+      success: true
+    };
+    const recovery = {
+      ciphertext: `v1:${"a".repeat(16)}:${"b".repeat(48)}`,
+      expiresAt: "2026-07-09T21:05:00.000Z",
+      purpose: "invitation_acceptance_code"
+    };
+    const { client, idempotency } = createHarness({
+      insert: [],
+      select: [
+        {
+          actor_user_id: baseClaim.actorUserUuid,
+          id: "idem_record_001",
+          recovery_ciphertext: recovery.ciphertext,
+          recovery_expires_at: recovery.expiresAt,
+          recovery_is_valid: true,
+          recovery_purpose: recovery.purpose,
+          request_hash: baseClaim.requestHash,
+          request_method: "POST",
+          request_path: baseClaim.requestPath,
+          response_body: responseBody,
+          response_status: 201,
+          status: "completed"
+        }
+      ]
+    });
+
+    await expect(
+      idempotency.claimWorkerIdempotencyKey({ ...baseClaim, client })
+    ).resolves.toEqual({
+      recordId: "idem_record_001",
+      recovery,
+      responseBody,
+      responseStatus: 201,
+      status: "replayed"
+    });
+  });
+
+  it("returns a DB-clock-valid invitation session credential recovery envelope", async () => {
+    const responseBody = {
+      result: { invitationId: "invitation_001", sessionId: "session_001" },
+      success: true
+    };
+    const recovery = {
+      ciphertext: `v1:${"a".repeat(16)}:${"b".repeat(48)}`,
+      expiresAt: "2026-07-09T21:05:00.000Z",
+      purpose: "invitation_session_token" as const
+    };
+    const claim = {
+      ...baseClaim,
+      actorUserUuid: undefined,
+      operationKey: "enterprise.invitations.accept",
+      requestPath: "/api/enterprise/auth/accept-invitation"
+    };
+    const { client, idempotency } = createHarness({
+      insert: [],
+      select: [{
+        actor_user_id: null,
+        id: "idem_accept_001",
+        recovery_ciphertext: recovery.ciphertext,
+        recovery_expires_at: recovery.expiresAt,
+        recovery_is_valid: true,
+        recovery_purpose: recovery.purpose,
+        request_hash: claim.requestHash,
+        request_method: "POST",
+        request_path: claim.requestPath,
+        response_body: responseBody,
+        response_status: 200,
+        status: "completed"
+      }]
+    });
+
+    await expect(idempotency.claimWorkerIdempotencyKey({ ...claim, client })).resolves.toEqual({
+      recordId: "idem_accept_001",
+      recovery,
+      responseBody,
+      responseStatus: 200,
+      status: "replayed"
+    });
+  });
+
+  it.each([
+    [
+      "partial",
+      { recovery_ciphertext: "v1:aaaaaaaaaaaaaaaa:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }
+    ],
+    [
+      "wrong purpose",
+      {
+        recovery_ciphertext: "v1:aaaaaaaaaaaaaaaa:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        recovery_expires_at: "2026-07-09T21:05:00.000Z",
+        recovery_purpose: "other"
+      }
+    ],
+    [
+      "expired on the PostgreSQL clock",
+      {
+        recovery_ciphertext: "v1:aaaaaaaaaaaaaaaa:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        recovery_expires_at: "2099-07-09T20:59:59.000Z",
+        recovery_is_valid: false,
+        recovery_purpose: "invitation_acceptance_code"
+      }
+    ]
+  ])("fails closed for a %s invitation credential recovery envelope", async (_label, recoveryFields) => {
+    const { client, idempotency } = createHarness({
+      insert: [],
+      select: [
+        {
+          actor_user_id: baseClaim.actorUserUuid,
+          id: "idem_record_001",
+          request_hash: baseClaim.requestHash,
+          request_method: "POST",
+          request_path: baseClaim.requestPath,
+          response_body: { result: { invitation: { id: "invitation_001" } }, success: true },
+          response_status: 201,
+          status: "completed",
+          ...recoveryFields
+        }
+      ]
+    });
+
+    await expect(
+      idempotency.claimWorkerIdempotencyKey({ ...baseClaim, client })
+    ).rejects.toMatchObject({ code: "idempotency_recovery_invalid", status: 409 });
   });
 
   it("rejects a reused key when the canonical request hash differs", async () => {
@@ -215,6 +416,7 @@ describe("idempotency", () => {
       insert: [],
       select: [
         {
+          ...persistedClaimAuthority,
           id: "idem_record_001",
           request_hash: "b".repeat(64),
           status: "completed"
@@ -233,8 +435,10 @@ describe("idempotency", () => {
       insert: [],
       select: [
         {
+          ...persistedClaimAuthority,
           id: "idem_record_001",
-          locked_until: "2026-07-09T21:01:00.000Z",
+          lock_is_valid: true,
+          locked_until: "2001-01-01T00:00:00.000Z",
           request_hash: baseClaim.requestHash,
           status: "processing"
         }
@@ -250,11 +454,14 @@ describe("idempotency", () => {
   it("restarts an expired matching claim for the same tenant and actor", async () => {
     const { client, idempotency } = createHarness({
       insert: [],
-      restart: [{ id: "idem_record_001" }],
+      restart: [{ id: "idem_record_001", lease_generation: "2" }],
       select: [
         {
+          ...persistedClaimAuthority,
           id: "idem_record_001",
-          locked_until: "2026-07-09T20:59:00.000Z",
+          lease_generation: "1",
+          lock_is_valid: false,
+          locked_until: "2099-01-01T00:00:00.000Z",
           request_hash: baseClaim.requestHash,
           status: "processing"
         }
@@ -263,7 +470,11 @@ describe("idempotency", () => {
 
     await expect(
       idempotency.claimWorkerIdempotencyKey({ ...baseClaim, client })
-    ).resolves.toEqual({ recordId: "idem_record_001", status: "started" });
+    ).resolves.toEqual({
+      leaseGeneration: "2",
+      recordId: "idem_record_001",
+      status: "started"
+    });
     expect(client.calls.map((call) => queryKind(call.text))).toEqual([
       "insert",
       "select",
@@ -277,6 +488,12 @@ describe("idempotency", () => {
       900,
       baseClaim.tenantUuid
     ]);
+    expect(apiIdempotencyRestartSql).toContain(
+      "locked_until <= statement_timestamp()"
+    );
+    expect(apiIdempotencyRestartSql).toContain(
+      "lease_generation = lease_generation + 1"
+    );
   });
 
   it("fails closed when an existing claim disappears or cannot be restarted", async () => {
@@ -295,8 +512,11 @@ describe("idempotency", () => {
       restart: [],
       select: [
         {
+          ...persistedClaimAuthority,
           id: "idem_record_001",
-          locked_until: "2026-07-09T20:59:00.000Z",
+          lease_generation: "1",
+          lock_is_valid: false,
+          locked_until: "2099-01-01T00:00:00.000Z",
           request_hash: baseClaim.requestHash,
           status: "processing"
         }
@@ -324,6 +544,7 @@ describe("idempotency", () => {
         insert: [],
         select: [
           {
+            ...persistedClaimAuthority,
             id: "idem_record_001",
             request_hash: baseClaim.requestHash,
             response_body: responseBody,
@@ -342,6 +563,7 @@ describe("idempotency", () => {
       insert: [],
       select: [
         {
+          ...persistedClaimAuthority,
           id: "idem_record_001",
           request_hash: baseClaim.requestHash,
           response_body: { success: true },
@@ -363,6 +585,7 @@ describe("idempotency", () => {
     await expect(
       idempotency.completeWorkerIdempotencyKey({
         client,
+        leaseGeneration: "1",
         recordId: "idem_record_001",
         responseBody,
         responseStatus: 202,
@@ -371,12 +594,22 @@ describe("idempotency", () => {
     ).resolves.toBeUndefined();
     expect(client.calls[0]).toEqual({
       text: apiIdempotencyCompleteSql,
-      values: ["idem_record_001", responseBody, 202, baseClaim.tenantUuid]
+      values: [
+        "idem_record_001",
+        responseBody,
+        202,
+        null,
+        null,
+        null,
+        baseClaim.tenantUuid,
+        "1"
+      ]
     });
 
     await expect(
       idempotency.completeWorkerIdempotencyKey({
         client,
+        leaseGeneration: "1",
         recordId: "idem_record_002",
         responseBody: { apiKey: "secret" },
         responseStatus: 202,
@@ -389,11 +622,78 @@ describe("idempotency", () => {
     await expect(
       missing.idempotency.completeWorkerIdempotencyKey({
         client: missing.client,
+        leaseGeneration: "1",
         recordId: "idem_record_missing",
         responseBody,
         responseStatus: 202,
         tenantUuid: baseClaim.tenantUuid
       })
     ).rejects.toMatchObject({ code: "idempotency_key_unavailable", status: 409 });
+  });
+
+  it("stores invitation recovery only in the dedicated encrypted columns", async () => {
+    const { client, idempotency } = createHarness({ complete: [{ id: "idem_record_001" }] });
+    const responseBody = {
+      result: { invitation: { id: "invitation_001" } },
+      success: true
+    };
+    const recovery = {
+      ciphertext: `v1:${"a".repeat(16)}:${"b".repeat(48)}`,
+      expiresInSeconds: 300 as const,
+      purpose: "invitation_acceptance_code" as const
+    };
+
+    await idempotency.completeWorkerIdempotencyKey({
+      client,
+      leaseGeneration: "1",
+      recordId: "idem_record_001",
+      recovery,
+      responseBody,
+      responseStatus: 201,
+      tenantUuid: baseClaim.tenantUuid
+    });
+
+    expect(JSON.stringify(responseBody)).not.toContain("acceptanceCode");
+    expect(client.calls[0]?.values).toEqual([
+      "idem_record_001",
+      responseBody,
+      201,
+      recovery.ciphertext,
+      recovery.purpose,
+      recovery.expiresInSeconds,
+      baseClaim.tenantUuid,
+      "1"
+    ]);
+    expect(client.calls[0]?.text).toContain(
+      "recovery_expires_at = statement_timestamp() + make_interval(secs => $6::int)"
+    );
+    expect(client.calls[0]?.text).toContain("completed_at = statement_timestamp()");
+    expect(client.calls[0]?.text).not.toContain("recovery_expires_at = $6::timestamptz");
+  });
+
+  it("uses PostgreSQL lease authority and fences stale completion and failure owners", async () => {
+    expect(apiIdempotencySelectForUpdateSql).toContain(
+      "locked_until > statement_timestamp() AS lock_is_valid"
+    );
+    expect(apiIdempotencyCompleteSql).toContain("lease_generation = $8::bigint");
+    expect(apiIdempotencyCompleteSql).toContain("locked_until > statement_timestamp()");
+    expect(apiIdempotencyFailSql).toContain("lease_generation = $4::bigint");
+
+    const stale = createHarness({ complete: [], fail: [] });
+    await expect(stale.idempotency.completeWorkerIdempotencyKey({
+      client: stale.client,
+      leaseGeneration: "1",
+      recordId: "idem_record_001",
+      responseBody: { success: true },
+      responseStatus: 200,
+      tenantUuid: baseClaim.tenantUuid
+    })).rejects.toMatchObject({ code: "idempotency_key_unavailable", status: 409 });
+    await expect(stale.idempotency.failWorkerIdempotencyKey({
+      client: stale.client,
+      error: new Error("late owner"),
+      leaseGeneration: "1",
+      recordId: "idem_record_001",
+      tenantUuid: baseClaim.tenantUuid
+    })).rejects.toMatchObject({ code: "idempotency_key_unavailable", status: 409 });
   });
 });

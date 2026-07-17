@@ -9,6 +9,7 @@ import {
   getRuntimeEnterpriseTenantId,
   restoreRuntimeEnterpriseTenantAccountSelection
 } from "./enterpriseTenantAccountPersistence";
+import { enterpriseNativeClientPlatformHeader } from "./enterpriseSessionResponsePolicy";
 export {
   clearRuntimeEnterpriseTenantAccountSelection,
   getRuntimeEnterpriseTenantAccountSelection,
@@ -414,6 +415,10 @@ export function enterpriseHeaders(
     headers["Content-Type"] = "application/json";
   }
 
+  if (!isBrowserRuntime()) {
+    headers[enterpriseNativeClientPlatformHeader] = "native";
+  }
+
   const sessionIdHeader = safeEnterpriseHeaderValue(runtimeEnterpriseSessionId);
   const sessionTokenHeader = safeEnterpriseHeaderValue(runtimeEnterpriseSessionToken);
 
@@ -510,6 +515,10 @@ function headersWithRuntimeSession(headers?: HeadersInit) {
   const sessionTokenHeader = safeEnterpriseHeaderValue(runtimeEnterpriseSessionToken);
   const nextHeaders = new Headers(headers);
   nextHeaders.set("x-digentra-session-id", sessionIdHeader);
+
+  if (!isBrowserRuntime()) {
+    nextHeaders.set(enterpriseNativeClientPlatformHeader, "native");
+  }
 
   if (sessionTokenHeader && shouldSendSessionTokenHeader()) {
     nextHeaders.set("x-digentra-session-token", sessionTokenHeader);

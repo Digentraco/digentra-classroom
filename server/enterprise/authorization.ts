@@ -14,10 +14,12 @@ import {
 } from "./enterpriseSessionAuthority";
 import {
   shouldRequireSignedEnterpriseSessionProof,
+  enterpriseSessionTokenHash,
   verifyEnterpriseSessionToken,
   verifyEnterpriseSessionTokenHash
 } from "./enterpriseSessionTokens";
 import { enterpriseSessionTokenFromCookie } from "./enterpriseSessionCookies";
+import { enterpriseSessionCredentialCustodyForClient } from "../../src/features/enterprise/enterpriseSessionResponsePolicy";
 
 const enterpriseRoles: EnterpriseRole[] = [
   "owner",
@@ -167,6 +169,10 @@ function requestSessionProof(request: Request): string | undefined {
     return explicitProof;
   }
 
+  if (enterpriseSessionCredentialCustodyForClient(request) === "native-bearer") {
+    return undefined;
+  }
+
   const cookieProof = sanitizedEnterpriseSessionProof(enterpriseSessionTokenFromCookie(request));
 
   if (cookieProof) {
@@ -280,8 +286,13 @@ function enrichActorFromRequest(
   actor: EnterpriseActor,
   request: Request
 ): EnterpriseActor {
+  const sessionProof = actor.sessionId ? requestSessionProof(request) : undefined;
+
   return {
     ...actor,
+    ...(sessionProof
+      ? { sessionTokenHash: enterpriseSessionTokenHash(sessionProof) }
+      : {}),
     requestId: requestId(request),
     ipAddress: requestIpAddress(request),
     userAgent: sanitizedEnterpriseUserAgent(request.header("user-agent"))

@@ -185,6 +185,7 @@ describe("enterprise roster routes", () => {
     vi.mocked(getEnterpriseActorWithPermission).mockReturnValue(actor as never);
     vi.mocked(shouldUsePostgresEnterpriseState).mockReturnValue(false);
     vi.mocked(claimEnterpriseIdempotencyKey).mockResolvedValue({
+      leaseGeneration: "1",
       recordId: "idem_roster_sync_1",
       status: "started"
     } as never);
@@ -398,6 +399,7 @@ describe("enterprise roster routes", () => {
     expect(status).toHaveBeenCalledWith(503);
     expect(failEnterpriseIdempotencyKey).toHaveBeenCalledWith({
       error: expect.any(EnterpriseRepositoryError),
+      leaseGeneration: "1",
       recordId: "idem_roster_sync_1",
       tenantExternalKey: "tenant_northview"
     });

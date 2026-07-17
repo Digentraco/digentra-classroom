@@ -159,6 +159,7 @@ describe("resource generation routes", () => {
     vi.mocked(callModel).mockResolvedValue("{}");
     vi.mocked(shouldUsePostgresEnterpriseState).mockReturnValue(false);
     vi.mocked(claimEnterpriseIdempotencyKey).mockResolvedValue({
+      leaseGeneration: "1",
       recordId: "idem_resource_1",
       status: "started"
     } as never);
@@ -459,6 +460,7 @@ describe("resource generation routes", () => {
     });
     expect(failEnterpriseIdempotencyKey).toHaveBeenCalledWith({
       error: expect.any(EnterpriseRepositoryError),
+      leaseGeneration: "1",
       recordId: "idem_resource_1",
       tenantExternalKey: "tenant_northview"
     });

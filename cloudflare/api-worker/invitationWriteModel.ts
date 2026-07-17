@@ -1,13 +1,17 @@
 import type { QueryResultRow } from "pg";
 import { nonEmptyString } from "./requestPrimitives";
-import { timingSafeTokenMatch } from "./cryptoPrimitives";
+import { sha256Hex, timingSafeTokenMatch } from "./cryptoPrimitives";
 import { enterpriseDeviceTrustLevelFromDeviceName } from "../../src/features/enterprise/enterpriseSessionSecurityPolicy";
+import { assertEnterpriseSessionCredentialDelivery } from "../../src/features/enterprise/enterpriseSessionResponsePolicy";
 import type { PostgresClientLike } from "./postgresTransaction";
 import {
   WorkerPostgresCommittedTransactionError,
   withWorkerPostgresTransaction
 } from "./postgresTransaction";
-import { issueWorkerDatabaseSessionProof } from "./sessionPrimitives";
+import {
+  issueWorkerDatabaseSessionProof,
+  workerSessionTokenHash
+} from "./sessionPrimitives";
 import {
   assertWorkerInvitationAcceptedPersisted,
   assertWorkerInvitationAcceptedStaffPersisted,
@@ -15,6 +19,13 @@ import {
   invitationAcceptedAuditMetadata,
   invitationSessionCreatedAuditMetadata
 } from "./invitationAcceptPrimitives";
+import type {
+  WorkerIdempotencyClaim,
+  WorkerIdempotencyClaimInput,
+  WorkerIdempotencyRecoveryWrite
+} from "./idempotency";
+import { runWorkerInvitationCreateIdempotency } from "./invitationCreateIdempotency";
+import { runWorkerInvitationAcceptIdempotency } from "./invitationAcceptIdempotency";
 
 /**
  * These types are shared with dozens of other still-inline monolith read
@@ -61,10 +72,28 @@ export type WorkerCreateEnterpriseInvitationInput = {
   roles: EnterpriseRole[];
 };
 
+export type WorkerInvitationCreationResponse = {
+  replayed: boolean;
+  responseBody: {
+    result: {
+      acceptanceCode: string;
+      invitation: Omit<WorkerEnterpriseInvitation, "tokenPreview">;
+    };
+    success: true;
+  };
+  responseStatus: 201;
+};
+
 export type WorkerAcceptEnterpriseInvitationInput = {
   acceptanceCode: string;
   deviceName: string;
   invitationId: string;
+};
+
+export type InvitationRateLimitConfig = {
+  workerAppRateLimitMax: number;
+  workerAppRateLimitStore: "disabled" | "postgres";
+  workerAppRateLimitWindowMs: number;
 };
 
 export type WorkerInvitationOrganizationUnit = {
@@ -372,6 +401,41 @@ JOIN enterprise_users users
   AND users.tenant_id = inserted.tenant_id
   AND users.deleted_at IS NULL
 `;
+const enterpriseInvitationAcceptReplaySessionAuthoritySql = `
+/* enterprise_invitation_accept_replay_session_authority */
+SELECT sessions.external_key,
+  $5::text AS tenant_external_key, users.external_key AS user_external_key,
+  users.name AS user_name, users.email AS user_email,
+  COALESCE(sessions.metadata->'roles', '[]'::jsonb) AS roles,
+  sessions.device_name,
+  sessions.metadata->>'deviceTrustLevel' AS device_trust_level,
+  sessions.metadata->>'deviceTrustAttestedAt' AS device_trust_attested_at,
+  sessions.ip_address::text AS ip_address, sessions.user_agent,
+  sessions.status, sessions.created_at, sessions.last_seen_at,
+  sessions.expires_at, sessions.revoked_at, sessions.metadata
+FROM enterprise_sessions sessions
+JOIN enterprise_users users
+  ON users.id = sessions.user_id
+  AND users.tenant_id = sessions.tenant_id
+  AND users.status = 'active'
+  AND users.deprovisioned_at IS NULL
+  AND users.deleted_at IS NULL
+JOIN enterprise_invitations invitations
+  ON invitations.tenant_id = sessions.tenant_id
+  AND invitations.accepted_by_user_id = sessions.user_id
+  AND invitations.external_key = $3
+  AND invitations.status = 'accepted'
+  AND invitations.deleted_at IS NULL
+WHERE sessions.tenant_id = $1::uuid
+  AND sessions.external_key = $2
+  AND sessions.token_hash = $4
+  AND sessions.status = 'active'
+  AND sessions.revoked_at IS NULL
+  AND sessions.expires_at > statement_timestamp()
+  AND sessions.metadata->>'invitationId' = invitations.external_key
+LIMIT 2
+FOR UPDATE OF sessions, users, invitations
+`;
 
 function invitationStatus(value: unknown): WorkerEnterpriseInvitationStatus {
   const status = nonEmptyString(value);
@@ -388,7 +452,22 @@ function generatedWorkerInvitationExternalKey(now: Date): string {
 }
 
 function generatedWorkerInvitationCode(): string {
-  return crypto.randomUUID().replace(/-/g, "").slice(0, 8).toUpperCase();
+  const bytes = new Uint8Array(16);
+
+  crypto.getRandomValues(bytes);
+
+  return [...bytes]
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("")
+    .toUpperCase();
+}
+
+async function invitationAcceptanceCodeDigest(code: string): Promise<string> {
+  return `sha256:${await sha256Hex(code.trim().toUpperCase())}`;
+}
+
+function invitationCodeDigestIsCanonical(value: string): boolean {
+  return /^sha256:[a-f0-9]{64}$/.test(value);
 }
 
 function invitationAdditionalSeatCount(
@@ -431,7 +510,7 @@ function invitationRevokedAuditMetadata(
  * record row are typed as `unknown` because this module never reads
  * their fields directly.
  */
-export type InvitationWriteModelDependencies<Config> = {
+export type InvitationWriteModelDependencies<Config extends InvitationRateLimitConfig> = {
   appendAuditLogEntry(input: {
     action: string;
     authority: WorkerAuditAuthority;
@@ -469,9 +548,43 @@ export type InvitationWriteModelDependencies<Config> = {
     tenantExternalKey: string;
     tenantUuid: string;
   }): Promise<WorkerSessionAuthority>;
-  createAuthorizationError(status: 403 | 404 | 409 | 503, code: string): Error;
+  claimWorkerIdempotencyKey(input: WorkerIdempotencyClaimInput): Promise<WorkerIdempotencyClaim>;
+  completeWorkerIdempotencyKey(input: {
+    client: PostgresClientLike;
+    leaseGeneration: string;
+    recordId: string;
+    recovery?: WorkerIdempotencyRecoveryWrite;
+    responseBody: Record<string, unknown>;
+    responseStatus: number;
+    tenantUuid: string;
+  }): Promise<void>;
+  failWorkerIdempotencyKey(input: {
+    client: PostgresClientLike;
+    error: unknown;
+    leaseGeneration: string;
+    recordId: string;
+    tenantUuid: string;
+  }): Promise<void>;
+  createAuthorizationError(status: 403 | 404 | 409 | 429 | 503, code: string): Error;
   emailLockSql: string;
   enterpriseSessionFromRow(row: QueryResultRow, tenantExternalKey: string): EnterpriseSession;
+  enforceInvitationFailureRateLimit(input: {
+    client: PostgresClientLike;
+    config: Config;
+    invitationId: string;
+    now: Date;
+    recoveryEncryptionKey?: string;
+    request: Request;
+    tenantExternalKey: string;
+  }): Promise<void>;
+  enforceRateLimit(input: {
+    client: PostgresClientLike;
+    config: Config;
+    now: Date;
+    operation: "invitation-accept";
+    request: Request;
+    tenantExternalKey: string;
+  }): Promise<void>;
   existingStaffForUpdateSql: string;
   existingStaffFromRow(row: QueryResultRow | undefined): WorkerInvitationExistingStaff | undefined;
   generatedInvitedTeacherExternalKey(now: Date): string;
@@ -506,16 +619,25 @@ export type InvitationWriteModelDependencies<Config> = {
   userRoleFromRow(row: QueryResultRow): EnterpriseRole;
   userRolesDeleteSql: string;
   userRolesInsertSql: string;
+  workerEnterpriseRequestHash(input: {
+    body: unknown;
+    operationKey: string;
+    requestMethod: string;
+    requestPath: string;
+  }): Promise<string>;
+  workerIdempotencyKeyFromRequest(request: Request): string;
 };
 
-export function createInvitationWriteModel<Config>(
+export function createInvitationWriteModel<Config extends InvitationRateLimitConfig>(
   dependencies: InvitationWriteModelDependencies<Config>
 ): {
   acceptEnterpriseInvitationInPostgres(input: {
     audience: string;
+    config: Config;
     connectionString: string;
     createPostgresClient(connectionString: string): PostgresClientLike;
     now: Date;
+    recoveryEncryptionKey?: string;
     request: Request;
     requestBody: WorkerAcceptEnterpriseInvitationInput;
     requestId: string;
@@ -533,9 +655,10 @@ export function createInvitationWriteModel<Config>(
     now: Date;
     request: Request;
     requestBody: WorkerCreateEnterpriseInvitationInput;
+    recoveryEncryptionKey?: string;
     requestId: string;
     tenantExternalKey: string;
-  }): Promise<WorkerEnterpriseInvitation>;
+  }): Promise<WorkerInvitationCreationResponse>;
   revokeEnterpriseInvitationInPostgres(input: {
     audience: string;
     config: Config;
@@ -749,6 +872,120 @@ export function createInvitationWriteModel<Config>(
     return dependencies.createAuthorizationError(409, code);
   }
 
+  async function assertInvitationAcceptanceCode(input: {
+    client: PostgresClientLike;
+    config: Config;
+    invitationId: string;
+    now: Date;
+    providedCode: string;
+    request: Request;
+    storedDigest: string;
+    tenantExternalKey: string;
+  }): Promise<void> {
+    if (!invitationCodeDigestIsCanonical(input.storedDigest)) {
+      throw dependencies.createAuthorizationError(
+        409,
+        "invitation_code_authority_invalid"
+      );
+    }
+
+    const providedDigest = await invitationAcceptanceCodeDigest(
+      input.providedCode
+    );
+
+    if (await timingSafeTokenMatch(providedDigest, input.storedDigest)) {
+      return;
+    }
+
+    await dependencies.enforceInvitationFailureRateLimit({
+      client: input.client,
+      config: input.config,
+      invitationId: input.invitationId,
+      now: input.now,
+      request: input.request,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    throw new WorkerPostgresCommittedTransactionError(
+      dependencies.createAuthorizationError(403, "invitation_code_invalid")
+    );
+  }
+
+  async function validateAcceptedInvitationSessionCredential(input: {
+    client: PostgresClientLike;
+    invitationId: string;
+    sessionId: string;
+    sessionToken: string;
+    tenantExternalKey: string;
+    tenantUuid: string;
+  }): Promise<{
+    invitation: WorkerEnterpriseInvitation;
+    session: EnterpriseSession;
+    sessionToken: string;
+  }> {
+    const invitationResult = await input.client.query(
+      enterpriseInvitationForAcceptForUpdateSql,
+      [input.tenantUuid, input.invitationId]
+    );
+    const invitation = invitationResult.rows[0]
+      ? workerEnterpriseInvitationFromRow({
+          row: invitationResult.rows[0],
+          tenantExternalKey: input.tenantExternalKey
+        })
+      : undefined;
+
+    if (
+      !invitation ||
+      invitation.id !== input.invitationId ||
+      invitation.status !== "accepted" ||
+      !invitation.acceptedByUserId
+    ) {
+      throw dependencies.createAuthorizationError(
+        409,
+        "invitation_accept_replay_invitation_unavailable"
+      );
+    }
+
+    const sessionResult = await input.client.query(
+      enterpriseInvitationAcceptReplaySessionAuthoritySql,
+      [
+        input.tenantUuid,
+        input.sessionId,
+        input.invitationId,
+        await workerSessionTokenHash(input.sessionToken),
+        input.tenantExternalKey
+      ]
+    );
+
+    if (sessionResult.rows.length !== 1) {
+      throw dependencies.createAuthorizationError(
+        409,
+        "invitation_accept_replay_session_unavailable"
+      );
+    }
+
+    const session = dependencies.enterpriseSessionFromRow(
+      sessionResult.rows[0]!,
+      input.tenantExternalKey
+    );
+
+    if (
+      session.id !== input.sessionId ||
+      session.tenantId !== input.tenantExternalKey ||
+      session.userId !== invitation.acceptedByUserId ||
+      session.status !== "active"
+    ) {
+      throw dependencies.createAuthorizationError(
+        409,
+        "invitation_accept_replay_session_authority_mismatch"
+      );
+    }
+
+    return {
+      invitation,
+      session,
+      sessionToken: input.sessionToken
+    };
+  }
   async function createEnterpriseInvitationInPostgres(input: {
     audience: string;
     config: Config;
@@ -757,9 +994,10 @@ export function createInvitationWriteModel<Config>(
     now: Date;
     request: Request;
     requestBody: WorkerCreateEnterpriseInvitationInput;
+    recoveryEncryptionKey?: string;
     requestId: string;
     tenantExternalKey: string;
-  }): Promise<WorkerEnterpriseInvitation> {
+  }): Promise<WorkerInvitationCreationResponse> {
     const sessionProof = dependencies.requiredSessionProof(input.request);
     const tenantUuid = await dependencies.tenantExternalKeyToUuid(
       "enterprise_tenant",
@@ -786,10 +1024,61 @@ export function createInvitationWriteModel<Config>(
           tenantUuid
         });
 
-        await client.query(dependencies.emailLockSql, [
-          input.tenantExternalKey,
-          input.requestBody.email
-        ]);
+        return runWorkerInvitationCreateIdempotency<WorkerEnterpriseInvitation>({
+          actorExternalKey: authority.userExternalKey,
+          actorUserUuid: authority.userUuid,
+          assertReplayInvitationAuthority: async ({ acceptanceCode, invitation }) => {
+            const replayAuthorityResult = await client.query(
+              enterpriseInvitationForAcceptForUpdateSql,
+              [tenantUuid, invitation.id]
+            );
+            const replayAuthority = replayAuthorityResult.rows[0]
+              ? workerEnterpriseInvitationFromRow({
+                  row: replayAuthorityResult.rows[0],
+                  tenantExternalKey: input.tenantExternalKey
+                })
+              : undefined;
+            const acceptanceCodeDigest = await invitationAcceptanceCodeDigest(acceptanceCode);
+
+            if (
+              replayAuthorityResult.rows.length !== 1 ||
+              !replayAuthority ||
+              replayAuthority.id !== invitation.id ||
+              replayAuthority.tenantId !== invitation.tenantId ||
+              replayAuthority.email !== invitation.email ||
+              replayAuthority.name !== invitation.name ||
+              replayAuthority.organizationUnitId !== invitation.organizationUnitId ||
+              replayAuthority.status !== "pending" ||
+              invitation.status !== "pending" ||
+              replayAuthority.createdAt !== invitation.createdAt ||
+              replayAuthority.expiresAt !== invitation.expiresAt ||
+              replayAuthority.invitedById !== invitation.invitedById ||
+              replayAuthority.invitedByName !== invitation.invitedByName ||
+              replayAuthority.acceptedAt !== undefined ||
+              replayAuthority.acceptedByUserId !== undefined ||
+              replayAuthority.revokedAt !== undefined ||
+              replayAuthority.revokedByName !== undefined ||
+              replayAuthority.roles.length !== invitation.roles.length ||
+              replayAuthority.roles.some((role, index) => role !== invitation.roles[index]) ||
+              !(await timingSafeTokenMatch(acceptanceCodeDigest, replayAuthority.tokenPreview))
+            ) {
+              throw dependencies.createAuthorizationError(
+                409,
+                "invitation_credential_recovery_authority_mismatch"
+              );
+            }
+          },
+          claimWorkerIdempotencyKey: dependencies.claimWorkerIdempotencyKey,
+          client,
+          completeWorkerIdempotencyKey: dependencies.completeWorkerIdempotencyKey,
+          createAuthorizationError(status, code) {
+            return dependencies.createAuthorizationError(status, code);
+          },
+          createInvitation: async () => {
+            await client.query(dependencies.emailLockSql, [
+              input.tenantExternalKey,
+              input.requestBody.email
+            ]);
 
         const tenantResult = await client.query(dependencies.tenantProfileSql, [tenantUuid]);
 
@@ -869,7 +1158,8 @@ export function createInvitationWriteModel<Config>(
         const expiresAt = new Date(
           input.now.getTime() + input.requestBody.expiresInDays * 24 * 60 * 60 * 1000
         ).toISOString();
-        const tokenPreview = generatedWorkerInvitationCode();
+        const invitationCode = generatedWorkerInvitationCode();
+        const tokenPreview = await invitationAcceptanceCodeDigest(invitationCode);
         const invitedTeacherName =
           input.requestBody.name ?? existingStaff?.name ?? input.requestBody.email.split("@")[0] ?? "Invited teacher";
         const staffMetadata = {
@@ -967,16 +1257,31 @@ export function createInvitationWriteModel<Config>(
           tenantUuid
         });
 
-        return persistedInvitation;
+            return {
+              acceptanceCode: invitationCode,
+              invitation: persistedInvitation
+            };
+          },
+          encryptionKey: input.recoveryEncryptionKey,
+          now: input.now,
+          request: input.request,
+          requestBody: input.requestBody,
+          tenantExternalKey: input.tenantExternalKey,
+          tenantUuid,
+          workerEnterpriseRequestHash: dependencies.workerEnterpriseRequestHash,
+          workerIdempotencyKeyFromRequest: dependencies.workerIdempotencyKeyFromRequest
+        });
       }
     });
   }
 
   async function acceptEnterpriseInvitationInPostgres(input: {
     audience: string;
+    config: Config;
     connectionString: string;
     createPostgresClient(connectionString: string): PostgresClientLike;
     now: Date;
+    recoveryEncryptionKey?: string;
     request: Request;
     requestBody: WorkerAcceptEnterpriseInvitationInput;
     requestId: string;
@@ -999,7 +1304,17 @@ export function createInvitationWriteModel<Config>(
       rollbackError: "invitation_accept_write_model_rollback_failed",
       run: async (client) => {
         await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+        await dependencies.enforceRateLimit({
+          client,
+          config: input.config,
+          now: input.now,
+          operation: "invitation-accept",
+          request: input.request,
+          tenantExternalKey: input.tenantExternalKey
+        });
 
+        const idempotency = await runWorkerInvitationAcceptIdempotency({
+          acceptInvitation: async () => {
         const existingResult = await client.query(enterpriseInvitationForAcceptForUpdateSql, [
           tenantUuid,
           input.requestBody.invitationId
@@ -1046,14 +1361,16 @@ export function createInvitationWriteModel<Config>(
           );
         }
 
-        const codeMatches = await timingSafeTokenMatch(
-          input.requestBody.acceptanceCode.trim().toUpperCase(),
-          existingInvitation.tokenPreview.toUpperCase()
-        );
-
-        if (!codeMatches) {
-          throw dependencies.createAuthorizationError(403, "invitation_code_invalid");
-        }
+        await assertInvitationAcceptanceCode({
+          client,
+          config: input.config,
+          invitationId: input.requestBody.invitationId,
+          now: input.now,
+          providedCode: input.requestBody.acceptanceCode,
+          request: input.request,
+          storedDigest: existingInvitation.tokenPreview,
+          tenantExternalKey: input.tenantExternalKey
+        });
 
         await client.query(dependencies.emailLockSql, [
           input.tenantExternalKey,
@@ -1167,6 +1484,7 @@ export function createInvitationWriteModel<Config>(
         });
         const sessionMetadata = {
           deviceTrustLevel,
+          invitationId: existingInvitation.id,
           legacyId: sessionId,
           reauthRequiredAt,
           roles: persistedRoles,
@@ -1267,11 +1585,48 @@ export function createInvitationWriteModel<Config>(
           tenantUuid
         });
 
+        assertEnterpriseSessionCredentialDelivery(
+          {
+            session,
+            sessionToken: issuedSession.sessionToken
+          },
+          input.now
+        );
+
         return {
           invitation: persistedInvitation,
           session,
           sessionToken: issuedSession.sessionToken
         };
+          },
+          claimWorkerIdempotencyKey: dependencies.claimWorkerIdempotencyKey,
+          client,
+          completeWorkerIdempotencyKey: dependencies.completeWorkerIdempotencyKey,
+          createAuthorizationError: (status, code) =>
+            dependencies.createAuthorizationError(status, code),
+          encryptionKey: input.recoveryEncryptionKey,
+          failWorkerIdempotencyKey: dependencies.failWorkerIdempotencyKey,
+          request: input.request,
+          requestBody: input.requestBody,
+          tenantExternalKey: input.tenantExternalKey,
+          tenantUuid,
+          validateRecoveredSessionCredential: ({
+            invitationId,
+            sessionId,
+            sessionToken
+          }) => validateAcceptedInvitationSessionCredential({
+            client,
+            invitationId,
+            sessionId,
+            sessionToken,
+            tenantExternalKey: input.tenantExternalKey,
+            tenantUuid
+          }),
+          workerEnterpriseRequestHash: dependencies.workerEnterpriseRequestHash,
+          workerIdempotencyKeyFromRequest: dependencies.workerIdempotencyKeyFromRequest
+        });
+
+        return idempotency.accepted;
       }
     });
   }

@@ -458,35 +458,39 @@ This is 25 package-closing waves, not 25 unsafe big-bang commits. A package may
 need several test-first atomic module commits, but its closure is one bounded
 domain outcome: routes, application flow, domain policy, persistence,
 integrations, tests, verifier, negative fixtures, target splits, and ratchet all
-close together. A wave cannot close on a line-count-only extraction.
+close together. A wave cannot close on a line-count-only extraction. The live
+ledger below is regenerated from the ownership analyzer: P06 is closed at
+24,514 lines (a seven-line actual shell ratchet from consolidating the helper
+and its direct imports into one port); its residual `1 → 1` row is therefore
+zero prospective reduction. The remaining 24 rows are pending projections.
 
 | Wave | Package | Owned lines | Replacement lines | Net reduction | Projected entrypoint |
 |---:|---|---:|---:|---:|---:|
-| 1 | P06-shared-contracts | 3 | 1 | 2 | 24,674 |
-| 2 | P02-postgres-tenancy | 6 | 4 | 2 | 24,672 |
-| 3 | P04-mutation-safety | 43 | 4 | 39 | 24,633 |
-| 4 | P05-audit-observability | 208 | 4 | 204 | 24,429 |
-| 5 | P01-http-runtime | 67 | 4 | 63 | 24,366 |
-| 6 | P03-identity-authority | 252 | 4 | 248 | 24,118 |
-| 7 | D12-tenant-administration | 1,475 | 8 | 1,467 | 22,651 |
-| 8 | D19-ai-jobs-outbox | 573 | 8 | 565 | 22,086 |
-| 9 | D10-identity-access | 1,116 | 8 | 1,108 | 20,978 |
-| 10 | D25-incident-operations | 1,272 | 8 | 1,264 | 19,714 |
-| 11 | D13-roster-people | 681 | 8 | 673 | 19,041 |
-| 12 | D21-data-governance | 540 | 8 | 532 | 18,509 |
-| 13 | D27-service-readiness | 485 | 8 | 477 | 18,032 |
-| 14 | D23-launch-implementation | 3,262 | 8 | 3,254 | 14,778 |
-| 15 | D22-compliance-policy | 1,183 | 8 | 1,175 | 13,603 |
-| 16 | D26-reporting-insights | 1,867 | 8 | 1,859 | 11,744 |
-| 17 | D14-curriculum-templates | 1,337 | 8 | 1,329 | 10,415 |
-| 18 | D15-assignments-assessment | 1,283 | 8 | 1,275 | 9,140 |
-| 19 | D24-customer-success-risk | 2,427 | 8 | 2,419 | 6,721 |
-| 20 | D18-ai-governance | 905 | 8 | 897 | 5,824 |
-| 21 | D28-trust-procurement | 1,534 | 8 | 1,526 | 4,298 |
-| 22 | D11-sso-directory | 1,966 | 8 | 1,958 | 2,340 |
-| 23 | D16-lms-integration | 817 | 8 | 809 | 1,531 |
-| 24 | D17-ai-generation | 190 | 8 | 182 | 1,349 |
-| 25 | D20-ai-media-webhooks | 122 | 8 | 114 | 1,235 |
+| 1 | P06-shared-contracts (closed) | 1 | 1 | 0 | 24,514 |
+| 2 | P02-postgres-tenancy | 6 | 4 | 2 | 24,512 |
+| 3 | P04-mutation-safety | 46 | 4 | 42 | 24,470 |
+| 4 | P05-audit-observability | 182 | 4 | 178 | 24,292 |
+| 5 | P01-http-runtime | 69 | 4 | 65 | 24,227 |
+| 6 | P03-identity-authority | 252 | 4 | 248 | 23,979 |
+| 7 | D12-tenant-administration | 1,475 | 8 | 1,467 | 22,512 |
+| 8 | D19-ai-jobs-outbox | 573 | 8 | 565 | 21,947 |
+| 9 | D10-identity-access | 1,119 | 8 | 1,111 | 20,836 |
+| 10 | D25-incident-operations | 1,272 | 8 | 1,264 | 19,572 |
+| 11 | D13-roster-people | 681 | 8 | 673 | 18,899 |
+| 12 | D21-data-governance | 540 | 8 | 532 | 18,367 |
+| 13 | D27-service-readiness | 485 | 8 | 477 | 17,890 |
+| 14 | D23-launch-implementation | 3,262 | 8 | 3,254 | 14,636 |
+| 15 | D22-compliance-policy | 1,183 | 8 | 1,175 | 13,461 |
+| 16 | D26-reporting-insights | 1,867 | 8 | 1,859 | 11,602 |
+| 17 | D14-curriculum-templates | 1,337 | 8 | 1,329 | 10,273 |
+| 18 | D15-assignments-assessment | 1,283 | 8 | 1,275 | 8,998 |
+| 19 | D24-customer-success-risk | 2,427 | 8 | 2,419 | 6,579 |
+| 20 | D18-ai-governance | 905 | 8 | 897 | 5,682 |
+| 21 | D28-trust-procurement | 1,534 | 8 | 1,526 | 4,156 |
+| 22 | D11-sso-directory | 1,849 | 8 | 1,841 | 2,315 |
+| 23 | D16-lms-integration | 817 | 8 | 809 | 1,506 |
+| 24 | D17-ai-generation | 190 | 8 | 182 | 1,324 |
+| 25 | D20-ai-media-webhooks | 123 | 8 | 115 | 1,209 |
 
 The ratchet is lowered to the actual post-extraction line count at each
 package-closing wave. The planned projection is an upper-bound check; it never

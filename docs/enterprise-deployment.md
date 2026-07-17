@@ -350,7 +350,10 @@ policy exception rows are rejected before promotion.
   `enterprise_invitations_status_timestamp_check`, and
   `enterprise_access_reviews_review_evidence_check`; the
   `identity-access-lifecycle-integrity-postgres` live gate proves malformed
-  role grant, invitation, and access review rows are rejected before promotion.
+  role grant, invitation, and access review rows are rejected before promotion;
+  `legacy-invitation-credential-cutover-postgres` additionally replays the
+  forward-only repair across two tenant fixtures and requires FORCE RLS to be
+  restored before promotion.
 - Roster/classroom lifecycle ledgers must keep classroom identity fields
   non-empty, JSON shapes bounded, lifecycle timestamps monotonic, and roster
   import/sync operational records aligned to payload identity/status evidence

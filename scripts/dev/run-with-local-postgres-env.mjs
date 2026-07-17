@@ -12,6 +12,52 @@ const localDefaults = {
   LOCAL_POSTGRES_MIGRATOR_PASSWORD: "digentra_migrator_local_password",
   LOCAL_POSTGRES_RESTORE_PASSWORD: "digentra_restore_local_password"
 };
+const localPostgresProfile = Object.freeze({
+  APP_ENV: "development",
+  CLOUDFLARE_ENV: "local",
+  DEPLOYMENT_TARGET: "local",
+  IS_ENTERPRISE_PRODUCTION_BUILD: "false",
+  MOBILE_RELEASE_CHANNEL: "development"
+});
+const localPostgresDeniedRuntimeKeys = new Set([
+  "CLOUDFLARE_ACCOUNT_ID",
+  "CLOUDFLARE_API_TOKEN",
+  "CLOUDFLARE_APPROVAL_EVIDENCE_PATH",
+  "CLOUDFLARE_APPROVAL_SIGNING_PUBLIC_KEY",
+  "CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE_PATH",
+  "ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH",
+  "ENTERPRISE_SSO_LIVE_EVIDENCE_JWT",
+  "ENTERPRISE_SSO_LIVE_EVIDENCE_TENANT_ID",
+  "MOBILE_STORE_RELEASE_EVIDENCE_PATH"
+]);
+
+function productionOnlyLocalPostgresRuntimeKey(key) {
+  return (
+    localPostgresDeniedRuntimeKeys.has(key) ||
+    (/\b(?:LIVE|PRODUCTION|PROTECTED)\b/u.test(key.replaceAll("_", " ")) &&
+      /(?:ENDPOINT|EVIDENCE|JSON|JWT|KEY|PATH|TOKEN|URL)/u.test(key))
+  );
+}
+
+function applyLocalPostgresProfile(env) {
+  for (const key of Object.keys(env)) {
+    if (
+      /^REQUIRE_.*EVIDENCE/u.test(key) ||
+      key === "REQUIRE_API_IMAGE_VULNERABILITY_SCAN" ||
+      key === "REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS"
+    ) {
+      env[key] = "false";
+      continue;
+    }
+
+    if (productionOnlyLocalPostgresRuntimeKey(key)) {
+      delete env[key];
+    }
+  }
+
+  Object.assign(env, localPostgresProfile);
+  return env;
+}
 
 export function parseEnvFile(filePath) {
   const env = {};
@@ -68,10 +114,10 @@ function nonEmptyRuntimeEnv(runtimeEnv) {
 
 export function buildLocalPostgresEnv(inputEnv, runtimeEnv = inputEnv ? {} : process.env) {
   const fileEnv = inputEnv ?? parseEnvFile(path.join(rootDir, ".env"));
-  const env = {
+  const env = applyLocalPostgresProfile({
     ...fileEnv,
     ...nonEmptyRuntimeEnv(runtimeEnv)
-  };
+  });
 
   for (const key of Object.keys(localDefaults)) {
     env[key] = env[key]?.trim() || localDefaults[key];

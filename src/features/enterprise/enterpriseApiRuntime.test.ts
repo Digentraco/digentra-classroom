@@ -509,7 +509,9 @@ describe("enterprise API runtime", () => {
 
     expect(window.localStorage.getItem("digentra.enterprise.sessionId")).toBe("session_browser");
     expect(window.localStorage.getItem("digentra.enterprise.sessionToken")).toBeNull();
-    expect(new Headers(runtime.enterpriseHeaders()).get("x-digentra-session-token")).toBeNull();
+    const headers = new Headers(runtime.enterpriseHeaders());
+    expect(headers.get("x-digentra-client-platform")).toBeNull();
+    expect(headers.get("x-digentra-session-token")).toBeNull();
   });
 
   it("drops malformed browser stored session ids before enterprise headers", async () => {
@@ -550,6 +552,21 @@ describe("enterprise API runtime", () => {
     );
   });
 
+  it("sends the native client selector before any session exists", async () => {
+    restoreWindow();
+    restoreDocument();
+    vi.resetModules();
+    const runtime = await import("./enterpriseApiRuntime");
+
+    const headers = new Headers(
+      runtime.enterpriseHeaders(true, { includeSession: false })
+    );
+
+    expect(headers.get("x-digentra-client-platform")).toBe("native");
+    expect(headers.get("x-digentra-session-id")).toBeNull();
+    expect(headers.get("x-digentra-session-token")).toBeNull();
+  });
+
   it("restores runtime sessions from native SecureStore before enterprise requests", async () => {
     restoreWindow();
     restoreDocument();
@@ -571,6 +588,7 @@ describe("enterprise API runtime", () => {
     });
     expect(headers.get("x-digentra-session-id")).toBe("session_restored_native");
     expect(headers.get("x-digentra-session-token")).toBe("token_restored_native");
+    expect(headers.get("x-digentra-client-platform")).toBe("native");
     expect(secureStore.getItemAsync).toHaveBeenCalledWith(
       "digentra.enterprise.sessionToken",
       expect.objectContaining({

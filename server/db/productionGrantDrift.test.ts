@@ -157,6 +157,36 @@ describe("production PostgreSQL grant drift evaluation", () => {
     expect(report.defaultPrivilegeDrift).toEqual([]);
   });
 
+  it("requires only the existing role-write capabilities plus UPDATE for runtime row locks", () => {
+    const input = validInput();
+    input.tableGrants = [
+      tableGrant(roleNames.runtime, {
+        canDelete: true,
+        canInsert: true,
+        canSelect: true,
+        canUpdate: true,
+        tableName: "enterprise_user_roles"
+      }),
+      tableGrant(roleNames.backup, {
+        tableName: "enterprise_user_roles"
+      })
+    ];
+
+    expect(evaluateProductionGrantDrift(input).tableGrantDrift).toEqual([]);
+
+    input.tableGrants = input.tableGrants.map((grant) =>
+      grant.roleName === roleNames.runtime ? { ...grant, canUpdate: false } : grant
+    );
+    expect(evaluateProductionGrantDrift(input).tableGrantDrift).toEqual([
+      {
+        missing: ["UPDATE"],
+        roleName: roleNames.runtime,
+        tableName: "enterprise_user_roles",
+        unexpected: []
+      }
+    ]);
+  });
+
   it("flags unsafe role attributes, owner drift, missing membership, table grant drift, and default privilege drift", () => {
     const input = validInput();
     input.roles = input.roles.map((item) =>

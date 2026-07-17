@@ -1,4 +1,8 @@
 import { z } from "zod";
+import {
+  enterpriseInvitationAcceptanceCodeRegex,
+  enterpriseInvitationRoleValues
+} from "../../src/features/enterprise/enterpriseInvitationCredentialRecoveryContract";
 import { generatedResourceSchema } from "../schemas/generatedResourceSchema";
 
 const enterpriseApiObject = <Shape extends z.ZodRawShape>(shape: Shape) => z.object(shape).strict();
@@ -27,12 +31,7 @@ export const enterpriseRoleSchema = z.enum([
   "reviewer"
 ]);
 
-export const invitationRoleSchema = z.enum([
-  "school_admin",
-  "curriculum_lead",
-  "teacher",
-  "reviewer"
-]);
+export const invitationRoleSchema = z.enum(enterpriseInvitationRoleValues);
 
 export const enterprisePermissionSchema = z.enum([
   "enterprise.read",
@@ -333,7 +332,7 @@ export const createInvitationSchema = enterpriseApiObject({
 
 export const acceptInvitationSchema = enterpriseApiObject({
   invitationId: safeEnterpriseIdSchema,
-  acceptanceCode: z.string().trim().min(4).max(40).regex(/^[A-Za-z0-9_-]+$/),
+  acceptanceCode: z.string().trim().regex(enterpriseInvitationAcceptanceCodeRegex),
   deviceName: safeEnterpriseDeviceNameSchema.default("New staff device")
 }).strict();
 
